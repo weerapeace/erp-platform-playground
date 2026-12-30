@@ -33,7 +33,9 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
   };
   web(0, sF, NU, NV, false); if (!one) { web(1, sB, NU, NV, false); web(2, sR, cols, NG + 1, loop); }
   const LA = Int32Array.from(a0), LB = Int32Array.from(b0), LT = Uint8Array.from(t0), LEN = new Float32Array(a0.length);
-  const S = () => m.get(), depth = () => S().P.D;
+  const S = () => m.get(), depth = () => (m.tub ? S().P.W : S().P.D);
+  /** ทรงถัง: คอลัมน์ของแถบที่อยู่ใต้ก้น (มุมซ้าย → มุมขวา) */
+  const B0 = NV - 1, B1 = NV + NU - 2, turn = (i: number) => ((clamp((i - B0) / (B1 - B0), 0, 1) * 2 - 1) * Math.PI) / 2;
   let flatF: Pt[] = [], flatB: Pt[] = [], gx: number[] = [], gd: number[] = [], split = 0, low = 1, total = 1;
 
   const grid = (s: Plate): Pt[] => Array.from({ length: oB }, (_, n): Pt => { const y = ROWS[Math.floor(n / NU)] * s.h; return [halfAt(s, y) * ((2 * (n % NU)) / (NU - 1) - 1), y]; });
@@ -45,9 +47,9 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
       gx = [0]; for (let i = 1; i <= (loop ? FULL : RIM - 1); i++) { const p = flatF[sF(...rimAt(i % FULL))], q = flatF[sF(...rimAt(i - 1))]; gx.push(gx[i - 1] + Math.hypot(p[0] - q[0], p[1] - q[1])); }
       total = gx[gx.length - 1]; const real = m.tote ? lineLen(m.lower(f)) : lineLen(m.lower(f)) + (m.ring ? lineLen(m.upper(f)) : 2 * halfAt(f, f.h)), k = total / real;
       low = lineLen(m.lower(f)) * k; split = m.ring ? ((lineLen(m.upper(f)) - 2 * halfAt(f, f.h)) / 2) * k : 0;
-      gd = gx.map((s) => (m.pouch ? (s <= low ? 0.12 : 1.1) : inG(s) ? m.gDep("G", clamp((s - split) / low, 0, 1)) : m.stripW() * 2));
+      gd = gx.map((s, i) => (m.tub ? Math.max(0.12, i >= B0 && i <= B1 ? 2 * m.disc() * Math.cos(turn(i)) : 0) : m.pouch ? (s <= low ? 0.12 : 1.1) : inG(s) ? m.gDep("G", clamp((s - split) / low, 0, 1)) : m.stripW() * 2));
     }
-    const pull = m.gus && !one ? m.gLen("G") / (lineLen(m.lower(f)) || 1) : 1, p = (g: number, i: number, j: number): Pt => (g === 0 ? flatF[j * NU + i] : g === 1 ? flatB[j * NU + i] : [(i >= gx.length ? total + gx[i - FULL] : gx[i]) * (inG(gx[i % cols]) ? pull : 1), (gd[i % cols] * j) / NG]);
+    const pull = m.gus && !one ? m.gLen("G") / (lineLen(m.lower(f)) || 1) : 1, p = (g: number, i: number, j: number): Pt => (g === 0 ? flatF[j * NU + i] : g === 1 ? flatB[j * NU + i] : m.tub ? [m.disc() * Math.sin(turn(i)) - (i < B0 ? gx[B0] - gx[i] : 0) + (i > B1 ? gx[i] - gx[B1] : 0), gd[i] * (j / NG - 0.5)] : [(i >= gx.length ? total + gx[i - FULL] : gx[i]) * (inG(gx[i % cols]) ? pull : 1), (gd[i % cols] * j) / NG]);
     for (let n = 0; n < len.length; n++) LEN[n] = len[n](p);
     pose();
   }
@@ -61,6 +63,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
     }
     const puff = (p: Pt, s: Plate) => { if (!m.pouch) return D / 2; const u = Math.min(1, Math.abs(p[0]) / (halfAt(s, p[1]) || 1)), v = Math.abs((2 * p[1]) / s.h - 1); return 0.06 + (D / 2) * Math.sqrt(Math.max(0, (1 - u ** 3) * (1 - v ** 3))); };
     const f = m.plate("F"), b = m.plate("B");
+    if (m.tub) { for (let n = 0; n < oB; n++) for (const [p, s, z, at] of [[flatF[n], f, 1, n], [flatB[n], b, -1, oB + n]] as const) { const a = (((n % NU) / (NU - 1)) * 2 - 1) * (Math.PI / 2), R = (halfAt(s, Math.max(0.2, p[1])) * 2) / Math.PI; home.set([Math.sin(a) * R, p[1], z * (Math.cos(a) * R + 0.06)], at * 3); } return; }
     for (let n = 0; n < oB; n++) { home.set([flatF[n][0], flatF[n][1], puff(flatF[n], f)], n * 3); home.set([flatB[n][0], flatB[n][1], -puff(flatB[n], b)], (oB + n) * 3); }
   }
   function place() {
@@ -85,7 +88,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
     const o: [number, number, number, number][] = [], h = m.plate("F").h, D = depth(), hb = one ? h : m.plate("B").h;
     if (one || view.grav !== 2) return o;
     if (S().shape === "box") for (const s of [split, split + low]) { const c = Math.round(colAt(s)), a = sR(c, 0) * 3; for (const k of [2, 3]) o.push([sR(c, k), home[a], home[a + 1], D * (0.5 - k / NG)]); }
-    else if (m.tote) { const g = m.gap() / 2, half = halfAt(m.plate("F"), h); for (const q of [-1, 1]) { const i = Math.round(((q * g) / half + 1) / 2 * (NU - 1)); o.push([sF(i, NV - 1), q * g, h, D * 0.28], [sB(i, NV - 1), q * g, hb, -D * 0.28]); } }
+    else if (m.tote) { const g = m.gap() / 2, half = halfAt(m.plate("F"), h); for (const q of [-1, 1]) { const i = Math.round(((q * g) / half + 1) / 2 * (NU - 1)); const a = sF(i, NV - 1), b = sB(i, NV - 1); if (m.tub) o.push([a, home[a * 3], h, home[a * 3 + 2]], [b, home[b * 3], hb, home[b * 3 + 2]]); else o.push([a, q * g, h, D * 0.28], [b, q * g, hb, -D * 0.28]); } }
     else { const c = (NU - 1) / 2; for (let i = c - 2; i <= c + 2; i++) { const k = sB(i, NV - 1); o.push([k, home[k * 3], hb, m.pouch ? -0.5 : -D / 2]); if (m.pouch) o.push([sF(i, NV - 1), home[k * 3], h, 0.5]); } }
     return o;
   }
@@ -109,7 +112,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
       for (const [n, x, y, z] of fix) { X[n * 3] = x; X[n * 3 + 1] = y; X[n * 3 + 2] += (z - X[n * 3 + 2]) * 0.6; }
       if (view.grav !== 2) {
         for (let k = 0; k < X.length; k += 3) if (X[k + 1] < 0.06) { X[k + 1] = 0.06; X[k] -= (X[k] - X0[k]) * 0.6; X[k + 2] -= (X[k + 2] - X0[k + 2]) * 0.6; }
-        if (!one) { const w = still ? 0.03 : 0.014; for (let j = NV - 8; j < NV; j++) for (let q = 0; q < 2; q++) { const k = (q ? sF : sB)(c, j) * 3; X[k] -= X[k] * w * 2; X[k + 2] += (home[k + 2] - X[k + 2]) * w; } if (m.gus) for (let i = 4; i < NU - 4; i++) for (const q of [sF, sB]) { const k = q(i, 0) * 3; X[k + 2] += ((q === sF ? D : -D) / 2 - X[k + 2]) * 0.1; } }
+        if (!one) { const w = still ? 0.03 : 0.014; for (let j = NV - 8; j < NV; j++) for (let q = 0; q < 2; q++) { const k = (q ? sF : sB)(c, j) * 3; X[k] -= X[k] * w * 2; X[k + 2] += (home[k + 2] - X[k + 2]) * w; } if (m.tub) { for (let i = 0; i < NU; i++) for (const q of [sF, sB]) for (const [j, w] of [[0, 0.2], [NV - 1, 0.05]] as const) { const k = q(i, j) * 3; X[k] += (home[k] - X[k]) * w; X[k + 2] += (home[k + 2] - X[k + 2]) * w; } } else if (m.gus) for (let i = 4; i < NU - 4; i++) for (const q of [sF, sB]) { const k = q(i, 0) * 3; X[k + 2] += ((q === sF ? D : -D) / 2 - X[k + 2]) * 0.1; } }
       }
     }
   }
@@ -171,6 +174,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
     const ins = LINING_IDS[id] ? -0.2 : 0;
     if (one && (id === "F" || id === "IN")) { const f = m.plate("F"); return on(sF, NU, NV, ((x / Math.max(0.5, halfAt(f, y)) + 1) / 2) * (NU - 1), rowOf(y / f.h), id === "IN" ? 0.16 + off : off, id === "IN" ? 1 : -1); }
     if (id === "F" || id === "LF" || id === "B" || id === "LB") { const s = m.plate(id as PlateId); return on(id === "F" || id === "LF" ? sF : sB, NU, NV, ((x / Math.max(0.5, halfAt(s, y)) + 1) / 2) * (NU - 1), rowOf(y / s.h), off + ins); }
+    if (m.tub && (id === "G" || id === "LG")) { const R = m.disc(), a = Math.asin(clamp(x / R, -0.999, 0.999)), c = 2 * R * Math.cos(a), [s0, s1] = under(); return onRing(s0 + (a / Math.PI + 0.5) * (s1 - s0), clamp(0.5 - (y - R) / c, 0, 1), off + ins); }
     if (id === "G" || id === "LG") { const t = clamp(x / m.gLen(id) + 0.5, 0, 1); return onRing(split + t * low, 1 - y / m.gDep(id, t), off + ins); }
     if (id === "ZF" || id === "ZB" || id === "LZ") { const w = m.stripW() * 2, L = m.zipLen(); return onRing(split - (x / L + 0.5) * (total - low), id === "ZB" ? 0.5 + y / w : y / w, off + ins, id === "ZB" ? -1 : 1); }
     if (id === "LP") return onRing(split, 0.5 + x / Math.max(3, depth()), off + 0.1 + y * 0.18);
@@ -183,8 +187,10 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
   const node = (n: number, s = 1): Spot => [X[n * 3], X[n * 3 + 1], X[n * 3 + 2] + Dp[n], N3[n * 3] * s, N3[n * 3 + 1] * s, N3[n * 3 + 2] * s];
   /** แนวขอบรอบใบ (กุ๊น/สีทาขอบ) · back = ขอบฝั่งหลัง */
   const edgeLoop = (back = false): Spot[] => (one || m.pouch ? Array.from({ length: m.pouch ? RIM : FULL + 1 }, (_, i) => node((back ? sB : sF)(...rimAt(i % FULL)))) : Array.from({ length: loop ? FULL + 1 : RIM }, (_, i) => node(sR(i, back ? NG : 0))));
+  /** ระยะบนแถบที่อยู่ใต้ก้น (ทรงถัง) */
+  const under = (): [number, number] => [gx[B0], gx[B1]];
   /** ช่วงของแถบที่เป็นข้าง+ก้น [เริ่ม, จบ] เป็นลำดับคอลัมน์ */
   const span = (): [number, number] => [colAt(split), colAt(Math.min(total, split + low))];
-  return { X, N3, Dp, gape, half, rests, place, step, normals, map3, sR, onRing, cords, edgeLoop, span, arc: () => ({ split, low, total }) };
+  return { X, N3, Dp, gape, half, rests, place, step, normals, map3, sR, onRing, cords, edgeLoop, under, span, arc: () => ({ split, low, total }) };
 }
 export type ShapeCloth = ReturnType<typeof createShapeCloth>;

@@ -10,10 +10,10 @@ import type { BagModel, L2, PartId, ReverseState } from "@/lib/bag-reverse";
 /** ส่วนที่ตั้งผิวแยกได้ · body = ทั้งใบ (ส่วนที่ไม่ได้ตั้งเองใช้ตามนี้) */
 export type SkinSlot = "body" | "F" | "B" | "G" | "FO" | "ZS" | "HD" | "PK";
 /** tex ว่าง = ตามเนื้อผ้าเดิม · photo = รูปผ้าของเรา (รหัสไฟล์ + กว้างจริง ซม.) · col ไม่มี = สีผ้านอก */
-export type PieceSkin = { tex: string; gloss: number; grain: number; col?: string; photo?: { key: string; cm: number } };
+export type PieceSkin = { tex: string; gloss: number; grain: number; col?: string; photo?: { key: string; cm: number; /** แผ่นลายที่ทำขอบให้ต่อกันแล้ว */ tile?: true } };
 export const SLOT_NAME: Record<SkinSlot, L2> = { body: ["ทั้งใบ", "Whole bag"], F: ["ชิ้นหน้า", "Front"], B: ["ชิ้นหลัง", "Back"], G: ["ข้าง+ก้น", "Gusset"], FO: ["ฝา", "Flap"], ZS: ["แถบซิป", "Zip strips"], HD: ["หูและสายผ้า", "Handles, straps"], PK: ["ช่องที่เพิ่ม", "Added pockets"] };
 const SLOT_OF: Partial<Record<PartId, SkinSlot>> = { F: "F", B: "B", G: "G", FO: "FO", FI: "FO", ZF: "ZS", ZB: "ZS", HD: "HD", SP: "HD", LP: "HD" };
-export const slotOf = (id: PartId): SkinSlot | null => (/^Q\d$/.test(id) ? "PK" : SLOT_OF[id] ?? null);
+export const slotOf = (id: PartId): SkinSlot | null => (/^[QW]\d$/.test(id) ? "PK" : SLOT_OF[id] ?? null);
 export const PLAIN_SKIN: PieceSkin = { tex: "", gloss: 30, grain: 100 };
 export const PHOTO_CM = { min: 1, max: 60 } as const;
 /** ผิวของชิ้นนี้ (ตั้งเอง → ทั้งใบ → ผ้าเดิม) */
@@ -72,7 +72,7 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v * 10) / 10)) : d);
 const cleanSkin = (raw: unknown, fileKey: (v: unknown) => string): PieceSkin | null => {
   if (!raw || typeof raw !== "object") return null; const o = obj(raw), tex = SKIN_CHOICES.find((c) => c.key === o.tex)?.key ?? "", ph = obj(o.photo), key = fileKey(ph.key);
-  return { tex, gloss: Math.round(num(o.gloss, 0, 100, glossOf(tex))), grain: Math.round(num(o.grain, GRAIN.min, GRAIN.max, 100)), ...(typeof o.col === "string" && /^#[0-9a-f]{6}$/i.test(o.col) ? { col: o.col.toLowerCase() } : {}), ...(key ? { photo: { key, cm: num(ph.cm, PHOTO_CM.min, PHOTO_CM.max, 10) } } : {}) };
+  return { tex, gloss: Math.round(num(o.gloss, 0, 100, glossOf(tex))), grain: Math.round(num(o.grain, GRAIN.min, GRAIN.max, 100)), ...(typeof o.col === "string" && /^#[0-9a-f]{6}$/i.test(o.col) ? { col: o.col.toLowerCase() } : {}), ...(key ? { photo: { key, cm: num(ph.cm, PHOTO_CM.min, PHOTO_CM.max, 10), ...(ph.tile === true ? { tile: true as const } : {}) } } : {}) };
 };
 export function cleanSkins(raw: unknown, fileKey: (v: unknown) => string): ReverseState["skin"] {
   const o = obj(raw), out: ReverseState["skin"] = {}; for (const k of Object.keys(SLOT_NAME) as SkinSlot[]) { const s = cleanSkin(o[k], fileKey); if (s) out[k] = s; } return out;
@@ -97,6 +97,7 @@ export type Placed = Stuff & { ok: boolean; /** จุดกลางก้น�
 export function roomOf(S: ReverseState, m: BagModel): [number, number, number] | null {
   if (m.shape === "wallet") return null; const f = m.plate("F");
   if (m.shape === "pouch") return [Math.min(f.wb, f.wt) - 2.4, f.h - 2.6, S.P.D * 0.6];   // ซองเย็บแบน ป่องแค่กลางใบ ขอบกับก้นบาง
+  if (m.shape === "bucket") { const w = ((f.wb + f.wt) / Math.PI) * 0.72; return [w, f.h - 0.5, w]; }
   return [Math.min(f.wb, f.wt) - 0.8, f.h - (m.shape === "tote" || m.shape === "flap" ? 0.5 : 1.2), Math.max(0, S.P.D - 0.3)];
 }
 /** วางของเรียงเป็นชั้นจากหลังมาหน้า ตั้งก่อน ไม่พอค่อยวางนอน · ok = false คือใส่พร้อมของที่เลือกไว้ไม่ได้ */

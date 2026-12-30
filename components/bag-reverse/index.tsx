@@ -19,7 +19,7 @@ import { loadThree } from "@/lib/three-loader";
 import { clamp, f1, newReverse, type BagModel, type BagSeam, type Handle, type PartId, type PieceId, type ReverseState, type ShotKey } from "@/lib/bag-reverse";
 import { modelFor } from "@/lib/bag-reverse-shapes";
 import { SHAPES } from "@/lib/bag-reverse-kinds";
-import { pocketOf } from "@/lib/bag-reverse-pockets";
+import { isPocket, pocketOf } from "@/lib/bag-reverse-pockets";
 import { addonOf, isAddon } from "@/lib/bag-reverse-addons";
 import { AddonPanel } from "./addon-panel";
 import type { Pt } from "@/lib/pattern-shape";
@@ -27,6 +27,7 @@ import { createBagScene, type BagScene } from "./scene";
 import { ACTIVE, HANDLE, PIN, PatternSheet, alongLine, gripPiece, pinAt, sheetPoint } from "./pattern-sheet";
 import { ShapeStrip } from "./shape-strip";
 import { menuFor, type Target } from "./right-click";
+import { InsidePanel } from "./inside-panel";
 import { LookPanel, StuffPanel } from "./look-panel";
 import { ZipBars } from "./zip-panel";
 import { StepList, StepStage, useStepPlay } from "./step-panel";
@@ -34,7 +35,7 @@ import { moodBg } from "@/components/bag-look-3d/mood";
 import type { StuffKey } from "@/lib/bag-reverse-look";
 import { FitPanel, HwPanel, PhotoPanel, SewPanel, type Change, type PanelProps } from "./panels";
 
-type Tab = "photo" | "fit" | "hw" | "look" | "sew" | "steps";
+type Tab = "photo" | "fit" | "in" | "hw" | "look" | "sew" | "steps";
 type Drag = { k: string; x: number; y: number; sel: PartId; h: Handle; v: number; from: ReverseState; J: [number, number, number, number] | null; px: number };
 const copy = (s: ReverseState): ReverseState => JSON.parse(JSON.stringify(s)) as ReverseState;
 /** ชิ้นนี้หันไปทางไหน (1 หน้า · −1 หลัง · 0 เห็นได้ทั้งสองทาง) */
@@ -56,14 +57,14 @@ export function BagReverseStudio({ initial, name = "", fresh, canEdit, canCost, 
 }) {
   const t = useT(), [S, setS] = useState(initial), cur = useRef(initial), m = useMemo(() => { void S.shape; return modelFor(() => cur.current); }, [S.shape]);
   const past = useRef<string[]>([]), next = useRef<string[]>([]), sliding = useRef(false);
-  const [picked, setSel] = useState<PartId | null>(null), [seamKey, setSeamKey] = useState<string | null>(null), [tab, setTab] = useState<Tab>(Object.keys(initial.shots).length ? "fit" : "photo"), [lining, setLining] = useState(false), [stuff, setStuff] = useState<StuffKey[]>([]);
+  const [picked, setSel] = useState<PartId | null>(null), [seamKey, setSeamKey] = useState<string | null>(null), [tab, setTab] = useState<Tab>(Object.keys(initial.shots).length ? "fit" : "photo"), [lining, setLining] = useState(false), [stuff, setStuff] = useState<StuffKey[]>([]), [host, setHost] = useState<PieceId | null>(null);
   const [grav, setGrav] = useState<0 | 1 | 2>(1), [ex, setEx] = useState(0), [open, setOpen] = useState(SHAPES[initial.shape].opens?.from ?? 0), [overlay, setOverlay] = useState<ShotKey | null>(null), [aligning, setAligning] = useState(false);
   const [err, setErr] = useState(false), [ready, setReady] = useState(0), [boot, setBoot] = useState(0), [ask, setAsk] = useState<"send" | "reset" | null>(null), [sending, setSending] = useState(false), [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const root = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), sheet = useRef<HTMLDivElement>(null), dots = useRef<HTMLDivElement>(null), link = useRef<SVGSVGElement>(null), scene = useRef<BagScene | null>(null), drag = useRef<Drag | null>(null);
   const wide = useMediaQuery("(min-width: 1180px)"), mid = useMediaQuery("(min-width: 700px)"), height = useFillHeight(root, { min: 560, gap: 8, enabled: wide });
   const sel = picked && (picked === "TR" || m.shown(picked)) ? picked : null, made = useRef(0), opens = m.shape === "flap" && !m.on("flap") ? null : m.opens, seams = m.seams(), making = tab === "steps", seam = seams.find((s) => s.key === seamKey) ?? null, sewing = tab === "sew", play = useStepPlay({ m, S, active: making && ready > 0, bag: scene }), shownSeam = making ? (play.step?.seam ?? null) : seam;
   /** แยกชิ้นให้เองตอนดูตะเข็บ → ออกจากแท็บวิธีเย็บแล้วประกอบกลับ */ const autoEx = useRef(false);
-  const seeLining = lining && m.on("lin"), ui = useRef({ sel, seam, lining: seeLining, sewing, stuff, tab }); ui.current = { sel, seam, lining: seeLining, sewing, stuff, tab };
+  const seeLining = lining && m.on("lin"), own = pocketOf(S, sel)?.on ?? host, peek = tab === "in" && own && !seeLining && m.isLin(own) && m.shape !== "wallet" ? own : null, ui = useRef({ sel, seam, lining: seeLining, sewing, stuff, tab, peek }); ui.current = { sel, seam, lining: seeLining, sewing, stuff, tab, peek };
 
   /* ── แก้ค่า + ย้อนกลับ ── */
   const push = useCallback((s: ReverseState) => { cur.current = s; setS(s); onChange(s); }, [onChange]);
@@ -81,13 +82,19 @@ export function BagReverseStudio({ initial, name = "", fresh, canEdit, canCost, 
 
   /* ── เลือกชิ้น / ตะเข็บ (สองจอใช้ชุดเดียวกัน) ── */
   const playRef = useRef(play); playRef.current = play;
+  /** หันไปดูชิ้นที่จะติดช่อง (ชิ้นซับ = ส่องจากด้านในของมัน ชิ้นอื่นจางลง) */
+  const showHost = useCallback((id: PieceId) => {
+    const sc = scene.current; setHost(id); setLining(false); setSeamKey(null); if (!sc) return; if (m.shape === "wallet") { setOpen((v) => Math.max(v, 0.62)); return; }
+    setEx(0); const back = id === "B" || id === "LF"; sc.cam.ry = back ? 2.85 : -0.3; sc.wake(1);
+  }, [m]);
   const pickPart = useCallback((id: PartId | null) => {
     setSeamKey(null); const n = id && ui.current.sel === id ? null : id; setSel(n); if (!n) return;
     if (ui.current.tab === "steps") { setSel(null); const q = playRef.current, i = q.steps.findIndex((s, k) => k > 0 && s.kind === "seam" && s.ids.includes(n)); if (i > 0) { q.go(i); q.setPlaying(true); } return; }
-    setTab(n === "TR" || isAddon(n) ? "hw" : ui.current.tab === "look" ? "look" : "fit"); const sc = scene.current; if (!sc) return;
+    setTab(n === "TR" || isAddon(n) ? "hw" : ui.current.tab === "look" ? "look" : isPocket(n) ? "in" : "fit"); const sc = scene.current; if (!sc) return;
+    if (isPocket(n)) { showHost(pocketOf(cur.current, n)!.on); return; }
     if (m.isLin(n) && m.shape !== "wallet") setEx((v) => (v < 0.3 ? 0.5 : v)); else setLining(false);
     const to = facing(m, cur.current, n), now = Math.cos(sc.cam.ry); if (to < 0 && now > 0) sc.cam.ry = 2.6; if (to > 0 && now < 0) sc.cam.ry = -0.5; if (m.shape === "wallet") setOpen((v) => Math.max(v, 0.62)); if (n === "FI") setOpen((v) => (v < 0.5 ? 1 : v));
-  }, [m]);
+  }, [m, showHost]);
   const pickSeam = useCallback((k: string | null) => {
     setSel(null); setTab("sew"); const s = k && k !== ui.current.seam?.key ? m.seams().find((q) => q.key === k) ?? null : null; setSeamKey(s?.key ?? null);
     if (s && scene.current) { setEx((v) => { if (v >= 0.3) return v; autoEx.current = true; return 0.45; }); scene.current.cam.ry = (m.shape === "wallet" ? s.edges.F : (s.edges.B && !s.edges.F) || (m.shape === "flap" && s.edges.BN)) ? 2.55 : -0.75; if (s && m.shape === "wallet") setOpen((v) => Math.max(v, 0.62)); }
@@ -121,7 +128,7 @@ export function BagReverseStudio({ initial, name = "", fresh, canEdit, canCost, 
     return () => { off = true; ro?.disconnect(); sc?.dispose(); scene.current = null; setReady(0); };
   }, [m, place, boot, canEdit]);
   const cloth0 = useRef(""); useEffect(() => { const sc = scene.current, k = `${ready}${JSON.stringify({ ...S, ad: 0, st: 0, ok: 0, mat: 0 })}`; if (!sc) return; if (k === cloth0.current) sc.relook(); else { cloth0.current = k; sc.refresh(); } }, [S, ready]);   // ขยับแค่อะไหล่ = ผ้าไม่ต้องเดินใหม่
-  useEffect(() => { const sc = scene.current; if (sc && tab !== "steps") { sc.view.ex = ex; sc.relook(); } }, [ex, sel, seamKey, seeLining, tab, stuff, ready]);
+  useEffect(() => { const sc = scene.current; if (sc && tab !== "steps") { sc.view.ex = ex; sc.relook(); } }, [ex, sel, peek, seamKey, seeLining, tab, stuff, ready]);
   useEffect(() => { const sc = scene.current; if (sc) { sc.view.open = open; sc.relook(); sc.wake(220); } }, [open, ready]);
   useEffect(() => { const sc = scene.current; if (sc) { sc.view.grav = grav; sc.replace(); } }, [grav, ready]);
   useEffect(() => { place(); });
@@ -153,7 +160,7 @@ export function BagReverseStudio({ initial, name = "", fresh, canEdit, canCost, 
 
   /* ── มุมมอง และเมนูคลิกขวา (มือถือแตะค้าง) ── */
   const turns = (m.shape === "wallet" ? ([[0, "ข้างใน", "Inside"], [Math.PI / 2, "ปก", "Cover"], [Math.PI, "ข้างนอก", "Outside"]] as const) : ([[0, "หน้า", "Front"], [Math.PI / 2, "ข้าง", "Side"], [Math.PI, "หลัง", "Back"]] as const)).map(([ry, th, en]) => ({ key: en, name: t(th, en), go: () => { const c = scene.current; if (c) { Object.assign(c.cam, { ry, rx: 0.06, zoom: 1 }); c.wake(1); } if (m.shape === "wallet") setOpen(en === "Cover" ? 0 : 1); } }));
-  const toggleLining = () => { setSel(null); setSeamKey(null); setLining((v) => !v); }, clearAll = () => { setSel(null); setSeamKey(null); };
+  const toggleLining = () => { setSel(null); setSeamKey(null); setLining((v) => !v); }, clearAll = () => { setSel(null); setSeamKey(null); setHost(null); };
   /** ใส่ของ = เปิดกระเป๋าให้เห็นข้างใน */
   const putStuff = (k: StuffKey[]) => { if (k.length > stuff.length) { scene.current?.zips.set("main", 1); if (m.shape === "flap") setOpen(1); setEx(0); const c = scene.current?.cam; if (c && c.rx < 0.45) c.rx = 0.62; } setStuff(k); };
   const ctx = useContextMenu(), toast = useToast(), spotAt = useRef<{ x: number; y: number; el: Element | null }>({ x: 0, y: 0, el: null }), note = (e: { clientX: number; clientY: number; target: EventTarget }) => { spotAt.current = { x: e.clientX, y: e.clientY, el: e.target as Element }; };
@@ -172,7 +179,7 @@ export function BagReverseStudio({ initial, name = "", fresh, canEdit, canCost, 
   const send = async () => { setSending(true); try { await onSend(cur.current); setAsk(null); } finally { setSending(false); } };
 
   /** มือถือ: ตรึงภาพ 3 มิติไว้บนสุดตอนเลือกผิว/อะไหล่ จะได้เห็นผลทันที (48px = แถบบนของแอป) */
-  const pin = !wide && !mid && (tab === "look" || tab === "hw" || making);
+  const pin = !wide && !mid && (tab === "look" || tab === "hw" || tab === "in" || making);
   return (<div className="space-y-3">
     <ShapeStrip S={S} canEdit={canEdit} change={change} startOpen={!!fresh} />
     <div ref={root} data-bag-reverse className="relative scroll-mt-14 overflow-clip rounded-xl border border-slate-200 bg-white" style={wide ? { height: height ?? 640 } : undefined}>
@@ -205,15 +212,15 @@ export function BagReverseStudio({ initial, name = "", fresh, canEdit, canCost, 
             {opens && <label className="flex flex-1 items-center gap-2">{t(...opens.name)}<input type="range" min={0} max={1} step={0.01} value={open} onChange={(e) => setOpen(Number(e.target.value))} className="min-w-16 flex-1 accent-blue-600" /></label>}
           </div>
         </section>
-        <section aria-label={making ? t("ท่ามือและแพทเทิร์น", "Close-up and pattern") : t("แพทเทิร์น", "Pattern")} className={`min-h-0 flex-col ${pin && tab === "look" ? "hidden" : "flex"} ${wide ? "border-r border-slate-200" : ""}`} style={wide ? undefined : mid ? { height: "62vh", minHeight: 380 } : making ? undefined : { maxHeight: "42vh" }}>
+        <section aria-label={making ? t("ท่ามือและแพทเทิร์น", "Close-up and pattern") : t("แพทเทิร์น", "Pattern")} className={`min-h-0 flex-col ${pin && (tab === "look" || tab === "in") ? "hidden" : "flex"} ${wide ? "border-r border-slate-200" : ""}`} style={wide ? undefined : mid ? { height: "62vh", minHeight: 380 } : making ? undefined : { maxHeight: "42vh" }}>
           {making && <StepStage p={play} m={m} S={S} className={wide ? "basis-[64%] border-b border-slate-200" : mid ? "h-full" : "h-[52vh] min-h-[380px]"} />}
           <div className={`min-h-12 items-center gap-2 border-b border-slate-100 px-3 py-2 ${making ? "hidden" : "flex"}`}><h2 data-sheet-title className="min-w-0 flex-1 text-sm font-semibold text-slate-800">{heading}</h2>{(sel || seam) && <button type="button" onClick={clearAll} className={`${btn} ${idle}`}>{t("ดูทุกชิ้น", "All pieces")}</button>}</div>
           <div ref={sheet} data-menu-sheet {...menuSheet} onPointerDownCapture={note} onContextMenuCapture={note} style={{ WebkitTouchCallout: "none" }} className={`min-h-0 flex-1 overflow-auto p-3 ${making && !wide ? "hidden" : ""}`}><PatternSheet m={m} sel={making ? null : sel} seam={shownSeam} sewing={sewing} canEdit={canEdit} onPick={pickPart} onSeam={pickSeam} onGrab={(e, k, px) => grab(e, k, px)} /></div>
         </section>
         <aside className={`flex min-h-0 flex-col ${wide ? "" : mid ? "col-span-2 border-t border-slate-200" : "border-t border-slate-200"}`}>
-          <ScrollTabs activeKey={tab} onChange={(k) => { setTab(k as Tab); if (k === "look" && !wide && !mid) requestAnimationFrame(() => root.current?.scrollIntoView({ block: "start" })); setSeamKey(null); if (k !== "sew" && autoEx.current) { autoEx.current = false; setEx(0); } if (k === "steps") { setLining(false); if (m.shape === "wallet") setOpen(1); play.setPlaying(!window.matchMedia("(prefers-reduced-motion: reduce)").matches); } setSel(k === "hw" ? "TR" : null); if (k !== "photo") { setOverlay(null); setAligning(false); } }} ariaLabel={t("ขั้นตอนแกะแบบ", "Steps")} items={[{ key: "photo", label: t("ถ่ายรูป", "Photos") }, { key: "fit", label: t("ปรับแบบ", "Fit") }, { key: "hw", label: t("อะไหล่", "Hardware") }, { key: "look", label: t("ผิวและแสง", "Look") }, { key: "sew", label: t("วิธีเย็บ", "Sewing") }, { key: "steps", label: t("ขั้นตอนทำ", "Steps") }]} />
+          <ScrollTabs activeKey={tab} onChange={(k) => { setTab(k as Tab); setHost(null); if ((k === "look" || k === "in") && !wide && !mid) requestAnimationFrame(() => root.current?.scrollIntoView({ block: "start" })); setSeamKey(null); if (k !== "sew" && autoEx.current) { autoEx.current = false; setEx(0); } if (k === "steps") { setLining(false); if (m.shape === "wallet") setOpen(1); play.setPlaying(!window.matchMedia("(prefers-reduced-motion: reduce)").matches); } setSel(k === "hw" ? "TR" : null); if (k !== "photo") { setOverlay(null); setAligning(false); } }} ariaLabel={t("ขั้นตอนแกะแบบ", "Steps")} items={[{ key: "photo", label: t("ถ่ายรูป", "Photos") }, { key: "fit", label: t("ปรับแบบ", "Fit") }, { key: "in", label: t("ช่องและข้างใน", "Pockets") }, { key: "hw", label: t("อะไหล่", "Hardware") }, { key: "look", label: t("ผิวและแสง", "Look") }, { key: "sew", label: t("วิธีเย็บ", "Sewing") }, { key: "steps", label: t("ขั้นตอนทำ", "Steps") }]} />
           <div key={tab} data-reverse-panel className={`p-4 ${wide ? "min-h-0 flex-1 overflow-y-auto" : ""}`}>
-            {tab === "photo" ? <PhotoPanel {...panel} overlay={overlay} setOverlay={setOverlay} aligning={aligning} setAligning={setAligning} /> : tab === "fit" ? <div className="space-y-5"><FitPanel {...panel} pick={pickPart} /><StuffPanel S={S} m={m} keys={stuff} setKeys={putStuff} /></div> : tab === "hw" ? <div className="space-y-6"><AddonPanel {...panel} m={m} pick={pickPart} failed={(id) => scene.current?.addonFailed(id) ?? false} /><HwPanel {...panel} moldFailed={(k) => scene.current?.moldFailed(k) ?? false} /></div> : tab === "look" ? <LookPanel {...panel} /> : tab === "sew" ? <SewPanel {...panel} /> : <StepList p={play} m={m} S={S} canEdit={canEdit} change={change} undo={() => jump(past.current, next.current)} onSeam={pickSeam} name={name} />}
+            {tab === "photo" ? <PhotoPanel {...panel} overlay={overlay} setOverlay={setOverlay} aligning={aligning} setAligning={setAligning} /> : tab === "fit" ? <FitPanel {...panel} pick={pickPart} /> : tab === "in" ? <div className="space-y-5"><InsidePanel {...panel} m={m} pick={pickPart} onHost={showHost} /><StuffPanel S={S} m={m} keys={stuff} setKeys={putStuff} /></div> : tab === "hw" ? <div className="space-y-6"><AddonPanel {...panel} m={m} pick={pickPart} failed={(id) => scene.current?.addonFailed(id) ?? false} /><HwPanel {...panel} moldFailed={(k) => scene.current?.moldFailed(k) ?? false} /></div> : tab === "look" ? <LookPanel {...panel} /> : tab === "sew" ? <SewPanel {...panel} /> : <StepList p={play} m={m} S={S} canEdit={canEdit} change={change} undo={() => jump(past.current, next.current)} onSeam={pickSeam} name={name} />}
           </div>
           {canEdit && <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200 p-2.5">
             <button type="button" onClick={() => jump(past.current, next.current)} disabled={!past.current.length} title="Ctrl+Z" className={`${btn} ${idle}`}><Icon value="i:arrow-back-up" />{t("ย้อนกลับ", "Undo")}</button>

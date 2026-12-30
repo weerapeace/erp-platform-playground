@@ -19,7 +19,7 @@ import {
   type EditId, type Fabric, type HwSizes, type HwSlot, type L2, type MatSlot, type MoldSlot, type PartId, type PieceId, type ReverseState, type ShotKey,
 } from "@/lib/bag-reverse";
 import { isPocket, type PocketModel } from "@/lib/bag-reverse-pockets";
-import { FinishPicker, PocketEdit, PocketList } from "./pocket-panel";
+import { FinishPicker, PocketEdit } from "./pocket-panel";
 import { SeamArt } from "./seam-art";
 import { PullPick, ZipPick } from "./zip-panel";
 
@@ -142,7 +142,6 @@ export function FitPanel(p: PanelProps & { pick: (id: PartId) => void }) {
         ))}
       </Section>
       <FinishPicker {...p} />
-      <PocketList {...p} />
       {m.groups.length > 0 && <Section title={t("ชิ้นที่มีในใบนี้", "Pieces in this bag")} hint={t("กดเพื่อเอาออกหรือเอากลับ วิธีเย็บและค่าเผื่อเปลี่ยนตาม", "Press to remove or bring back; sewing and allowance update")}>
         <div className="flex flex-wrap gap-1.5">{m.groups.map((g) => <button key={g} type="button" disabled={!canEdit} aria-pressed={m.on(g)} onClick={() => { if (sel && GROUP_OF[sel] === g) p.clearSel(); change((s) => toggleGroup(s, g)); }} className={`${BTN} ${m.on(g) ? picked : `${idle} line-through`}`}>{t(...GROUP_NAME[g])}</button>)}</div>
       </Section>}

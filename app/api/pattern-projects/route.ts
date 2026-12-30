@@ -2,6 +2,7 @@
  * /api/pattern-projects — แพทเทิร์นของแอปสตูดิโอแพทเทิร์น
  *
  * GET  ?q=&status=draft|ready|archived|all  → { data: แถวสรุป[], me: { can_edit, can_delete }, error }   (pattern_studio.view)
+ *      reverse=1 = เฉพาะงานที่แกะจากกระเป๋าจริง (คลังแม่แบบ "ใบที่เราแกะไว้")
  *      ค่าเริ่ม = ไม่รวมที่เก็บเข้ากรุ · ล่าสุดก่อน · ไม่ส่งชิ้น/ตะเข็บ (หน้ารายการใช้ช่องสรุป + ภาพย่อ)
  * POST { name, sku_code?, pieces?, seams?, basis?, template? }  → สร้างแพทเทิร์น (pattern_studio.edit) · เลขจาก erp_next_number('pattern_project')
  * ตรวจข้อมูลด้วย lib/pattern-project (cleanProjectPatch) · รูปทรงผิด = ไม่บันทึก
@@ -26,6 +27,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   let query = admin.from(PROJECT_TABLE).select(PROJECT_LIST_COLS).eq("is_active", true).order("updated_at", { ascending: false }).limit(500);
   if ((PATTERN_PROJECT_STATUSES as readonly string[]).includes(status)) query = query.eq("status", status);
   else if (status !== "all") query = query.neq("status", "archived");
+  if (sp.get("reverse") === "1") query = query.not("template->reverse", "is", null);
   if (q) query = query.or(`name.ilike.%${q}%,pattern_no.ilike.%${q}%,sku_code.ilike.%${q}%,owner_name.ilike.%${q}%`);
 
   const [list, actor] = await Promise.all([query, loadProjectActor(request, admin)]);

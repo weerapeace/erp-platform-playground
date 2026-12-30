@@ -21,7 +21,7 @@ export type MenuCtx = {
   zips: { get: (k: string) => number; set: (k: string, to: number) => void };
   undo: (() => void) | null; redo: (() => void) | null;
 };
-const KINDS = Object.keys(POCKET_NAME) as PocketKind[], POCKET_ICON: Record<PocketKind, string> = { zip: "minus", patch: "square", card: "stack-2" };
+const KINDS = Object.keys(POCKET_NAME) as PocketKind[], POCKET_ICON: Record<PocketKind, string> = { zip: "minus", patch: "square", card: "stack-2", flap: "mail", mesh: "layout-grid", elastic: "droplet", pen: "table", pad: "device-laptop" };
 
 export function menuFor(c: MenuCtx, q: Target): { title: string; items: Item[] } {
   const { S, m, t, canEdit, change } = c, full = S.pk.length >= MAX_POCKETS, seams = m.seams();

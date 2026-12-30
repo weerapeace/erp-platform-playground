@@ -10,6 +10,7 @@ import { colourFor } from "@/lib/bag-reverse-look";
 
 const OFFSET: Record<string, V3> = { TR: [0, 0, 15], F: [0, 0, 10.5], G: [0, 0, 4], ZF: [0, 4, 5.5], ZB: [0, 4, 2.5], LF: [0, 0, 0.5], LG: [0, 0, -3], LZ: [0, 4, -3], LB: [0, 0, -8], B: [0, 0, -12], BN: [0, 0, -15], LP: [0, 2, 4], HD: [0, 6, 0], SP: [0, 1, -18] };
 const WALLET: Record<string, V3> = { TR: [0, 0, -9], F: [0, 0, -5], IN: [0, 0, 5], BN: [0, 0, -8] };
+const TUB: Record<string, V3> = { ...OFFSET, G: [0, -9, 0], LG: [0, -5, 0] };
 const COLS = 110, ZCOLS = 72, EDGE = 200;
 
 export function shapeRig(kit: Kit): Rig {
@@ -36,8 +37,8 @@ export function shapeRig(kit: Kit): Rig {
     if (m.wallet) { const p = m.plate("IN" as "F"); done("IN", (i, j) => { const y = (j / (NV - 1)) * p.h, half = (i / (NU - 1)) * 2 - 1; return map3("IN", half * Math.max(0.5, m.plate("F").wb / 2 - (y < p.r ? p.r - Math.sqrt(Math.max(0, p.r ** 2 - (p.r - y) ** 2)) : 0)), y, -0.04); }); }
     else {
       done("B", node(sB)); done("LF", node(sF, -0.2)); done("LB", node(sB, -0.2));
-      const [s0, s1] = cloth.span(), a = cloth.arc();
-      for (const [k, o] of [["G", 0], ["LG", -0.2]] as const) done(k, (i, j) => cloth.onRing(a.split + (i / (COLS - 1)) * a.low, j / NG, o)); void s0; void s1;
+      const a = cloth.arc(), [s0, s1] = m.tub ? cloth.under() : [a.split, a.split + a.low];
+      for (const [k, o] of [["G", 0], ["LG", -0.2]] as const) done(k, (i, j) => cloth.onRing(s0 + (i / (COLS - 1)) * (s1 - s0), j / NG, o));
       if (m.ring) { const half = (lo: number, o: number) => (i: number, j: number) => cloth.onRing(a.split - (i / (ZCOLS - 1)) * (a.total - a.low), lo + (j / 3) * 0.5, o, lo ? -1 : 1); done("ZF", half(0, 0)); done("ZB", half(0.5, 0)); done("LZ", half(0, -0.2)); done("LZ2", half(0.5, -0.2), "LZ"); }
     }
     patch("label", ...m.labC(), ...m.labSize(), 0.12);
@@ -73,8 +74,8 @@ export function shapeRig(kit: Kit): Rig {
     parts.eF.material.color = parts.eB.material.color = F === "paint" ? colour(col.bind) : F === "fold" ? body : dark;
   }
   return {
-    cloth, draw, vis, paint, zip: () => (zip ? path() : null), offset: (k) => (m.wallet ? WALLET : OFFSET)[k], body: ["F", "B", "G", "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], plain: ["G", "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], lining: ["LF", "LB", "LG", "LZ", "LZ2", "IN"], inside: ["LF", "LB", "LG", "LZ", "LZ2"],
+    cloth, draw, vis, paint, zip: () => (zip ? path() : null), offset: (k) => (m.wallet ? WALLET : m.tub ? TUB : OFFSET)[k], body: ["F", "B", "G", "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], plain: ["G", "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], lining: ["LF", "LB", "LG", "LZ", "LZ2", "IN"], inside: ["LF", "LB", "LG", "LZ", "LZ2"],
     moldOn: (k: MoldSlot) => (k === "lab" ? S().hw.lab !== "none" : k === "pull" ? zip : k === "ring" ? strapOn() : false),
-    size: () => { const { P } = S(), f = m.plate("F"); if (m.wallet) { const A = ((1 - view.open) * Math.PI) / 2; return { w: 2 * P.W * Math.max(0.35, Math.cos(A)), h: P.H, d: P.W * Math.sin(A), up: 0, z: (P.W / 2) * Math.sin(A) }; } return { w: Math.max(f.wt, f.wb), h: f.h, d: P.D, up: m.tote && m.on("hand") ? m.X("hl") * 0.36 : pack ? 3 : 0, z: 0 }; },
+    size: () => { const { P } = S(), f = m.plate("F"); if (m.wallet) { const A = ((1 - view.open) * Math.PI) / 2; return { w: 2 * P.W * Math.max(0.35, Math.cos(A)), h: P.H, d: P.W * Math.sin(A), up: 0, z: (P.W / 2) * Math.sin(A) }; } if (m.tub) { const w = (Math.max(f.wt, f.wb) * 2) / Math.PI; return { w, h: f.h, d: w, up: m.on("hand") ? m.X("hl") * 0.36 : 0, z: 0 }; } return { w: Math.max(f.wt, f.wb), h: f.h, d: P.D, up: m.tote && m.on("hand") ? m.X("hl") * 0.36 : pack ? 3 : 0, z: 0 }; },
   };
 }

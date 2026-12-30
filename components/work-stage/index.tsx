@@ -266,6 +266,7 @@ export function useFillHeight(ref: RefObject<HTMLElement | null>, opts: { min?: 
     // ของข้างบนสูง/เตี้ยลง (เช่น ปิดกล่องโน้ต · แจ้งเตือนโผล่) → หน้ายืด/หด → คำนวณใหม่ (ค่าเท่าเดิม React ไม่วาดซ้ำ)
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(again) : null;
     ro?.observe(document.body);
+    if (ref.current?.parentElement) ro?.observe(ref.current.parentElement);   // body สูงเท่าจออยู่แล้ว (ของข้างบนพับลง body ไม่หด) → ดูกล่องแม่ด้วย
     return () => { cancelAnimationFrame(raf); ro?.disconnect(); window.removeEventListener("resize", onResize); };
   }, [ref, min, gap, enabled]);
   return h;

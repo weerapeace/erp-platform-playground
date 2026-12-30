@@ -15,9 +15,12 @@ import { MOODS } from "@/lib/bag-look";
 import { LOOK_SETS, PHOTO_CM, PLAIN_SKIN, SKIN_CHOICES, SLOT_NAME, STUFF, TEX_PU, applyLookSet, fitStuff, glossOf, roomOf, skinSlots, slotOf, type PieceSkin, type SkinSlot, type StuffKey } from "@/lib/bag-reverse-look";
 import { GRAIN_STEPS, grainText, grainToSlide, skinOf, slideToGrain } from "@/lib/surface-skins";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { clothTile } from "@/lib/bag-reverse-photo";
+import { toPixels } from "./photo-start";
 import { Slide, type PanelProps } from "./panels";
 import { ZipArt, tile } from "./zip-panel";
 
+const ImageEditor = dynamic(() => import("@/components/image-editor").then((x) => x.ImageEditor), { ssr: false });
 const AssetPicker = dynamic(() => import("@/components/asset-picker").then((x) => x.AssetPicker), { ssr: false });   // โหลดเมื่อกดเลือกจากคลัง
 const BTN = "inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50", H = "text-sm font-semibold text-slate-800";
 const pic = (tex: string, color: string, gloss: number, size = 100) => (tex ? { backgroundImage: `url("${surfaceThumb(tex as AnySurface, color, gloss)}")`, backgroundSize: `${size}% auto`, backgroundColor: color } : { background: color });
@@ -27,11 +30,20 @@ export function LookPanel({ S, m, canEdit, change, slide, slideEnd, sel }: Panel
   useEffect(() => { const k = sel ? slotOf(sel) : null; if (k) setSlot(k); }, [sel]);
   const own = S.skin[slot], q: PieceSkin = own ?? S.skin.body ?? PLAIN_SKIN, colour = q.col ?? S.col.body, [group, setGroup] = useState<"leather" | "fabric">(skinOf(q.tex)?.group ?? (q.tex === TEX_PU ? "leather" : "fabric"));
   const put = (how: typeof change, fn: (k: PieceSkin) => void) => how((s) => { const k = JSON.parse(JSON.stringify(s.skin[slot] ?? s.skin.body ?? PLAIN_SKIN)) as PieceSkin; fn(k); if (slot === "body" && !k.tex && !k.photo) delete s.skin.body; else s.skin[slot] = k; });
-  const takePhoto = (key: string) => put(change, (k) => { k.photo = { key, cm: k.photo?.cm ?? 10 }; k.gloss = k.tex ? k.gloss : 20; });
+  const takePhoto = (key: string, tile = false) => put(change, (k) => { k.photo = { key, cm: k.photo?.cm ?? 10, ...(tile ? { tile: true as const } : {}) }; k.gloss = k.tex ? k.gloss : 20; });
   const upload = async (files: File[]) => {
     const d = await rz.resolve(); if (!d) return; setBusy(true);
     try { const out = await uploadImagesWithDupCheck(files.slice(0, 1), { folder: "pattern-reverse", target: t("รูปผ้าของเรา", "Our cloth photos"), prepare: (f) => applyResize(f, d, "long"), onError: (f, e) => toast.error(t(`อัปรูป ${f.name} ไม่สำเร็จ`, `Could not upload ${f.name}`), { details: e }) }); if (out?.keys[0]) takePhoto(out.keys[0]); }
     catch (e) { toast.error(t("อัปรูปไม่สำเร็จ ลองใหม่", "Upload failed, try again"), { details: e }); } finally { setBusy(false); }
+  };
+  /** ตัดลายจากรูป → ปรับแสงเรียบ ต่อขอบ → เก็บเป็นรูปผ้าใหม่ (รูปเดิมไม่ถูกแก้) */
+  const [cut, setCut] = useState<string | null>(null), shotKeys = [...new Set([q.photo && !q.photo.tile ? q.photo.key : "", ...Object.values(S.shots).map((x) => x?.key ?? "")])].filter(Boolean);
+  const makeTile = async (blob: Blob) => {
+    const url = URL.createObjectURL(blob); try {
+      const c = await toPixels(url, 1000), g = c.getContext("2d")!, out = clothTile(g.getImageData(0, 0, c.width, c.height)); c.width = out.width; c.height = out.height; g.putImageData(new ImageData(out.data as Uint8ClampedArray<ArrayBuffer>, out.width, out.height), 0, 0);
+      const file = await new Promise<File>((ok, no) => c.toBlob((b) => (b ? ok(new File([b], "cloth-tile.jpg", { type: "image/jpeg" })) : no(new Error("canvas"))), "image/jpeg", 0.9)), up = await uploadImagesWithDupCheck([file], { folder: "pattern-reverse", target: t("ลายผ้าจากรูป", "Cloth cut from a photo") }); if (!up?.keys[0]) throw new Error(t("อัปรูปไม่สำเร็จ", "Upload failed"));
+      const old = JSON.stringify(S.skin); takePhoto(up.keys[0], true); setCut(null); toast.undo(t("ได้ลายผ้าต่อเนื่องแล้ว ปรับความกว้างให้ลายเท่าของจริง", "Seamless cloth ready. Adjust the width to match the real size"), () => change((s) => { s.skin = JSON.parse(old); }));
+    } finally { URL.revokeObjectURL(url); }
   };
   const unit = grainText(q.tex, q.grain), sized = !!skinOf(q.tex) && !q.photo, setGrain = (how: typeof change, g: number) => { sizes.current[q.tex] = g; put(how, (k) => { k.grain = g; }); };
   return (
@@ -52,6 +64,8 @@ export function LookPanel({ S, m, canEdit, change, slide, slideEnd, sel }: Panel
         {q.photo && <div className="flex items-center gap-2"><ImageThumbnail url={r2ImageUrl(q.photo.key, 160) ?? ""} size={48} alt={t("รูปผ้าที่ใช้อยู่", "Cloth photo in use")} enlargeable />{canEdit && <button type="button" data-photo-off onClick={() => { const old = q.photo!; put(change, (k) => { delete k.photo; }); toast.undo(t("เลิกใช้รูปผ้าแล้ว", "Cloth photo removed"), () => put(change, (k) => { k.photo = old; })); }} className={BTN}><Icon value="i:trash" />{t("เลิกใช้รูปนี้", "Stop using it")}</button>}</div>}
         {q.photo && <Slide label={t("ผ้ากว้าง", "Cloth width")} value={q.photo.cm} min={PHOTO_CM.min} max={PHOTO_CM.max} step={0.5} unit={t("ซม.", "cm")} disabled={!canEdit} onSlide={(v) => put(slide, (k) => { if (k.photo) k.photo.cm = v; })} onEnd={slideEnd} />}
         {canEdit && <><div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">{t("ขนาดรูป", "Image size")}{rz.toggle}<button type="button" data-photo-library onClick={() => setLib(true)} className={BTN}><Icon value="i:photo" />{t("เลือกจากคลังไฟล์", "From the file library")}</button></div><ImageDropBox rz={rz} compact multiple={false} busy={busy} title={q.photo ? t("เปลี่ยนรูปผ้า", "Replace cloth photo") : t("ใส่รูปผ้า", "Add a cloth photo")} onFiles={(f) => void upload(f)} /></>}
+        {canEdit && shotKeys.length > 0 && <div className="space-y-1.5 rounded-lg border border-slate-200 p-2"><p className="text-xs font-medium text-slate-700">{t("ตัดลายจากรูปที่มี ระบบทำขอบให้ต่อกันเอง", "Cut cloth from these photos; edges are joined for you")}</p><div className="flex flex-wrap gap-1.5">{shotKeys.map((k) => <button key={k} type="button" data-cut-cloth onClick={() => setCut(k)} title={t("ตัดลายจากรูปนี้", "Cut cloth from this photo")} aria-label={t("ตัดลายจากรูปนี้", "Cut cloth from this photo")} className="overflow-hidden rounded-lg border border-slate-200 hover:border-blue-400"><ImageThumbnail url={r2ImageUrl(k, 160) ?? ""} size={52} alt="" /></button>)}</div></div>}
+        {cut && <ImageEditor open mode="crop-rotate" src={r2ImageUrl(cut) ?? ""} title={t("ลากกรอบเฉพาะเนื้อผ้าที่เรียบ", "Frame a flat piece of cloth only")} saveLabel={t("ทำเป็นลายผ้า", "Make cloth")} outType="image/jpeg" onClose={() => setCut(null)} onSave={(r) => makeTile(r.blob)} />}
         {lib && <AssetPicker open onClose={() => setLib(false)} typeFilter="image" rememberAlbum favoriteKey="bag_reverse_cloth" title={t("เลือกรูปผ้า", "Pick a cloth photo")} onSelect={(a) => { setLib(false); if (a[0]?.r2_key) takePhoto(a[0].r2_key); }} />}</section>
       <section className="space-y-2"><h2 className={H}>{t("แสง", "Light")}</h2>
         <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={t("บรรยากาศแสง", "Light mood")}>{MOODS.map((k) => <button key={k.key} type="button" data-mood={k.key} disabled={!canEdit} aria-pressed={S.light.mood === k.key} onClick={() => { if (k.key !== S.light.mood) change((s) => { s.light.mood = k.key; }); }} className={tile(S.light.mood === k.key)}><span className="grid h-10 w-full place-items-center rounded-md border border-slate-200" style={{ background: MOOD[k.key].bg }}><span className="h-7 w-7 rounded-full" style={{ background: `radial-gradient(circle at 30% 25%, ${MOOD[k.key].sun}, ${colour} ${k.key === "soft" ? 70 : 45}%, #0008 130%)`, boxShadow: k.key === "soft" ? "0 3px 6px #0002" : "3px 4px 5px #0005" }} /></span>{t(k.th, k.en)}</button>)}</div>

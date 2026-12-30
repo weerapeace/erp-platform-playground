@@ -6,16 +6,20 @@
  */
 import type { EdgeKey, Fabric, GroupId, HwSizes, L2, PieceId, ReverseState, ShotKey, SizeKey } from "@/lib/bag-reverse";
 
-export type ShapeKey = "flap" | "box" | "wallet" | "tote" | "pouch" | "backpack";
+export type ShapeKey = "flap" | "box" | "wallet" | "tote" | "pouch" | "backpack" | "bucket";
 /** ค่าเฉพาะทรง (ซม.): r มุมล่าง · rt มุมบน · fl ปากกว้างกว่าก้น · zd ซิปลงมาข้าง · hl/hw/hg หูยาว/กว้าง/ห่าง · sl/sw สายบ่ายาว/กว้าง */
 export type XKey = "r" | "rt" | "fl" | "zd" | "hl" | "hw" | "hg" | "sl" | "sw";
 export type Finish = "bind" | "turn" | "fold" | "paint";
-export type PocketKind = "zip" | "patch" | "card";
+export type PocketKind = "zip" | "patch" | "card" | "flap" | "mesh" | "elastic" | "pen" | "pad";
 /** ช่องที่เพิ่มเอง: k = เลขช่อง · on = ชิ้นที่ติด · x,y = จุดกลางเป็นส่วนของกว้าง/สูงของชิ้นนั้น (x −0.5…0.5 · y 0 ล่าง…1 บน) · w,h = ซม. · n = จำนวนชั้น (ช่องบัตร) */
 export type Pocket = { k: number; kind: PocketKind; on: PieceId; x: number; y: number; w: number; h: number; n: number };
 export const MAX_POCKETS = 8;
 export const POCKET_LIM = { w: [3, 40], h: [2, 40], n: [1, 6] } as const;
-export const POCKET_NAME: Record<PocketKind, L2> = { zip: ["ช่องซิป", "Zip pocket"], patch: ["ช่องแปะ", "Patch pocket"], card: ["ช่องบัตร", "Card slots"] };
+export const POCKET_NAME: Record<PocketKind, L2> = { zip: ["ช่องซิป", "Zip pocket"], patch: ["ช่องแปะ", "Patch pocket"], card: ["ช่องบัตร", "Card slots"], flap: ["ช่องมีฝา", "Flap pocket"], mesh: ["ช่องตาข่าย", "Mesh pocket"], elastic: ["ช่องยางยืด", "Elastic pocket"], pen: ["ช่องแบ่งซอย", "Divided pocket"], pad: ["ช่องบุนวม", "Padded sleeve"] };
+/** ช่องที่มีจำนวนย่อย (ชั้นของช่องบัตร · ช่องซอยของช่องแบ่ง) */
+export const COUNTED: PocketKind[] = ["card", "pen"];
+/** แผ่นฝาของช่องมีฝา (ชิ้นคู่กับช่อง Qk) */
+export const flapId = (k: number) => `W${k}` as PieceId;
 export const pocketId = (k: number) => `Q${k}` as PieceId;
 export const pocketEdge = (k: number) => `q${k}` as EdgeKey;
 
@@ -77,6 +81,12 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
     hw: { clo: "none", lab: "woven", strap: "none" }, hz: { labW: 45, labH: 20 }, pk: [], hosts: PLATES,
     shots: { front: zipShots.front!, back: { how: ["เห็นโคนหูและแนวเย็บชัด ๆ", "Show the handle bases and stitching clearly"] }, top: { how: ["ถ่ายตรงลงมา เห็นปากกระเป๋า", "Shoot straight down into the mouth"] }, inside: { how: ["อ้าปากออก เห็นข้างใน", "Hold the mouth open to show the inside"], view: { ry: 0, rx: 0.9 } }, lining: zipShots.lining! },
   },
+  bucket: {
+    key: "bucket", word: "bucket", name: ["ถัง", "Bucket"], parts: ["ตัวหน้า ตัวหลัง ก้นกลม หู", "Front and back wall, round base, handles"], icon: "M10 16c0-5 24-5 24 0c0 5-24 5-24 0zM10 16l2 18c0 5 20 5 20 0l2-18M14 13C15 3 29 3 30 13",
+    P: { W: 18, H: 24, D: 18, F: 5.7 }, lim: LIM({ W: [6, 40, 0.1] }), sizes: ["W", "H"], size: { W: ["เส้นผ่านศูนย์กลางก้น", "Base diameter"] }, X: { fl: 1, hl: 45, hw: 2.5, hg: 11 }, groups: ["lin", "hand"], fin: "turn", fab: "pu", soft: 35, fill: 45,
+    hw: { clo: "none", lab: "metal", strap: "none" }, hz: { labW: 40, labH: 14 }, pk: [], hosts: PLATES,
+    shots: { front: zipShots.front!, bottom: { how: ["คว่ำใบ วัดเส้นผ่านศูนย์กลางก้น", "Turn it over and measure the base across"] }, top: { how: ["ถ่ายตรงลงมา เห็นปากกลม", "Shoot straight down into the round mouth"] }, inside: { how: ["อ้าปากออก เห็นก้นข้างใน", "Hold the mouth open to show the base"], view: { ry: 0, rx: 0.9 } }, lining: { how: ["ดึงซับออกมา เห็นตะเข็บข้างใน", "Pull the lining out to show the inner seams"], view: { ry: -0.4, rx: 0.3, ex: 0.45 } } },
+  },
   pouch: {
     key: "pouch", word: "pouch", name: ["ซองซิป", "Zip pouch"], parts: ["หน้า หลัง ซิปปาก", "Front, back, mouth zip"], icon: "M7 14h30v18H7zM7 18h30M33 18v6",
     P: { W: 19, H: 12, D: 4, F: 5.7 }, lim: LIM({ D: [0.5, 14, 0.1] }), sizes: ["W", "H", "D"], size: { D: ["หนาตอนใส่ของ", "Depth when filled"] }, X: { r: 1.5 }, groups: ["lin"], fin: "turn", fab: "nylon", soft: 45, fill: 45,
@@ -88,4 +98,4 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
     hw: { zip: "coil", clo: "none", lab: "pu", strap: "none", pull: "tab" }, hz: { labW: 50, labH: 22 }, pk: [{ k: 1, kind: "patch", on: "F", x: 0, y: 0.3, w: 20.4, h: 14, n: 1 }], hosts: PLATES, shots: zipShots,
   },
 };
-export const SHAPE_KEYS: ShapeKey[] = ["box", "wallet", "tote", "pouch", "backpack", "flap"];
+export const SHAPE_KEYS: ShapeKey[] = ["box", "wallet", "tote", "bucket", "pouch", "backpack", "flap"];

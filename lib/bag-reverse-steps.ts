@@ -72,8 +72,8 @@ export function autoSteps(m: BagModel): BagStep[] {
   if (S.fab === "pu" && fin !== "turn") prep.push({ ...base, key: "skive", kind: "prep", title: ["เจียนริมหนัง", "Skive the edges"], how: ["เจียนด้านหลังตรงริมที่จะพับหรือซ้อนหลายชั้น", "Thin the wrong side wherever edges fold or stack"], ops: ["skive"], ids: pieces.filter((i) => !m.isLin(i)) });
   const list = [...prep, ...seams];
   if (S.shape !== "flap" && S.shape !== "wallet" && (fin === "turn" || fin === "bind")) {
-    const gap = m.on("lin") && fin === "turn" && S.shape !== "tote", t: BagStep = { ...base, key: "turn", kind: "end", title: ["พลิกกลับตัว", "Turn right side out"], how: gap ? ["พลิกทั้งใบออกทางช่องที่เว้นไว้ในซับ ดันมุมให้คม แล้วเย็บปิดช่อง", "Turn the bag through the gap in the lining, push the corners out, then close the gap"] : ["พลิกด้านสวยออกมาทางปาก แล้วดันมุมให้คม", "Turn right side out through the mouth and push the corners sharp"], ops: ["turn"], ids: pieces };
-    const at = S.shape === "tote" ? list.findIndex((q) => q.key === "around") + 1 : 0; if (at) list.splice(at, 0, t); else list.push(t);
+    const gap = m.on("lin") && fin === "turn" && S.shape !== "tote" && S.shape !== "bucket", t: BagStep = { ...base, key: "turn", kind: "end", title: ["พลิกกลับตัว", "Turn right side out"], how: gap ? ["พลิกทั้งใบออกทางช่องที่เว้นไว้ในซับ ดันมุมให้คม แล้วเย็บปิดช่อง", "Turn the bag through the gap in the lining, push the corners out, then close the gap"] : ["พลิกด้านสวยออกมาทางปาก แล้วดันมุมให้คม", "Turn right side out through the mouth and push the corners sharp"], ops: ["turn"], ids: pieces };
+    const at = S.shape === "tote" || S.shape === "bucket" ? list.findIndex((q) => q.key === "around") + 1 : 0; if (at) list.splice(at, 0, t); else list.push(t);
   }
   list.push({ ...base, key: "finish", kind: "end", title: ["ใส่สายและตรวจ", "Fit the strap and check"], how: ["คล้องสายและอะไหล่ที่ถอดได้ ตัดปลายด้าย เช็ดกาว วัดขนาดเทียบใบจริง", "Clip on the strap and removable parts, trim threads, clean off glue and measure against the real bag"], ops: ["check"], ids: ["TR"] });
   return list;

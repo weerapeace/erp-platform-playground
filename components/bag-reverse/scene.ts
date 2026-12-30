@@ -22,7 +22,7 @@ import { fitStuff, skinFor, type StuffKey } from "@/lib/bag-reverse-look";
 import type { Build } from "@/lib/bag-reverse-steps";
 import type { Pt } from "@/lib/pattern-shape";
 
-export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean; stuff: StuffKey[] };
+export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean; stuff: StuffKey[]; /** ส่องชิ้นซับชิ้นเดียวพร้อมช่องของมัน (ชิ้นอื่นจางเกือบหมด) */ peek?: PieceId | null };
 /** ซิปที่รูดได้: main = ซิปหลัก · q1… = ช่องที่เพิ่ม */
 export type ZipRef = { key: string; id: PartId };
 const HOT = 22;
@@ -224,7 +224,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
 
   /* ── สี วัสดุ และชิ้นที่โชว์ ── */
   function look() {
-    const st = S(), { hw, col } = st, ui = build ? { ...opts.ui(), sel: null, seam: null, lining: !build.whole && build.hot.size > 0 && [...build.hot].every(m.isLin), stuff: [] } : opts.ui(), act = ui.seam, at = addonOf(st, ui.sel)?.on ?? ui.sel, hi: PartId[] | null = act ? act.ids : ui.sel && at && (view.ex > 0.05) ? [at] : null;
+    const st = S(), { hw, col } = st, ui = build ? { ...opts.ui(), sel: null, seam: null, peek: null, lining: !build.whole && build.hot.size > 0 && [...build.hot].every(m.isLin), stuff: [] } : opts.ui(), act = ui.seam, at = addonOf(st, ui.sel)?.on ?? ui.sel, peek = !act && ui.peek && m.shown(ui.peek) ? ui.peek : null, dim = peek ? 0.045 : 0.13, hi: PartId[] | null = act ? act.ids : peek ? [peek, ...m.ids().filter((d) => pocketOf(st, d)?.on === peek)] : ui.sel && at && (view.ex > 0.05) ? [at] : null;
     stripes.paint(col.lining, (g) => { g.fillStyle = col.lining; g.fillRect(0, 0, 64, 64); g.strokeStyle = shade(col.lining, 0.68); g.lineWidth = 9; for (let i = -64; i < 128; i += 32) { g.beginPath(); g.moveTo(i, 64); g.lineTo(i + 64, 0); g.stroke(); } });
     const bg = hw.lab === "metal" ? "#c9c6bd" : col.label, n = parseInt(bg.slice(1), 16), dark = ((n >> 16) * 3 + ((n >> 8) & 255) * 6 + (n & 255)) / 10 < 140;
     label.paint(`${bg}|${st.text}`, (g) => {
@@ -235,9 +235,9 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
     const tex = fabricTex(st.fab), feel = FABRIC_FEEL[st.fab], bodyC = lin(col.body), vis = pk.vis(rig.vis());
     for (const [k, o] of Object.entries(parts)) {
       const id = o.userData.id as PartId | "hot"; if (id === "hot") continue;
-      const b = (hi && !hi.includes(id)) || (!act && ui.lining && !m.isLin(id)) ? 0.13 : 1, w = o.material;
+      const b = (hi && !hi.includes(id)) || (!act && ui.lining && !m.isLin(id)) ? dim : 1, w = o.material;
       o.visible = (k in vis ? vis[k] || (!!build && !build.whole && /^(PB|pk)/.test(k) && m.shown(id) && build.hot.has(id)) : m.shown(id)) && partIn(k, id); w.opacity = b; w.depthWrite = b === 1; o.castShadow = b === 1; o.renderOrder = b === 1 ? 0 : 2;
-      if (rig.inside.includes(k)) w.side = view.ex > 0.05 || build || ui.lining ? T.DoubleSide : T.BackSide;
+      if (rig.inside.includes(k)) w.side = view.ex > 0.05 || build || ui.lining || peek ? T.DoubleSide : T.BackSide;
       if (rig.body.includes(k)) {
         const t = tex[rig.plain.includes(k) ? 1 : 0], s = st.fab === "pu" ? 0.35 : 0.4 + st.soft / 160, sk = skinFor(st, id); w.color = lin(sk.col ?? col.body);
         const d = skins.dress(w, sk); tiles.set(k, d); if (!d) { w.map = t[1]; w.normalMap = t[0]; w.bumpMap = null; w.normalScale.set(s, s); w.roughness = feel.rough; w.clearcoat = st.fab === "pu" ? 0.35 : 0; w.envMapIntensity = 0.6; }
@@ -246,10 +246,10 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
       w.needsUpdate = true;
     }
     for (const k of ["clo", "lab", "pull", "ring"] as MoldSlot[]) if (molds[k]) molds[k]!.group.visible = rig.moldOn(k) && partIn(k === "pull" ? "lab" : k, "TR");
-    ads.look(adIn, (p) => ((hi && !hi.includes(p.on)) || (!act && ui.lining && !m.isLin(p.on)) ? 0.13 : 1));
+    ads.look(adIn, (p) => ((hi && !hi.includes(p.on)) || (!act && ui.lining && !m.isLin(p.on)) ? dim : 1));
     rig.paint?.(); pk.paint(bodyC, (k) => { const o = parts[k], sk = skinFor(st, o.userData.id as PartId); if (sk.col) o.material.color = lin(sk.col); const d = skins.dress(o.material, sk); tiles.set(k, d); if (!d) { o.material.bumpMap = null; o.material.roughness = 0.75; o.material.clearcoat = 0; } o.material.needsUpdate = true; });
-    for (const z of zipRefs()) { const fade = (hi && !hi.includes(z.id)) || (!act && ui.lining && !m.isLin(z.id)) ? 0.13 : 1; zipOf(z).z.paint(fade, z.key === "main" && hasMold("pull")); }
-    const reach = m.shape === "tote" || (m.shape === "flap" ? view.open > 0.2 || !m.on("flap") : (zips.get("main")?.to ?? 0) > 0.15); stuff.set(fitStuff(st, m, ui.stuff), (reach || ui.lining) && view.ex < 0.05, calm); lights(); uvOld = true;
+    for (const z of zipRefs()) { const fade = (hi && !hi.includes(z.id)) || (!act && ui.lining && !m.isLin(z.id)) ? dim : 1; zipOf(z).z.paint(fade, z.key === "main" && hasMold("pull")); }
+    const reach = m.shape === "tote" || m.shape === "bucket" || (m.shape === "flap" ? view.open > 0.2 || !m.on("flap") : (zips.get("main")?.to ?? 0) > 0.15); stuff.set(fitStuff(st, m, ui.stuff), (reach || ui.lining) && view.ex < 0.05, calm); lights(); uvOld = true;
     floor.visible = view.grav !== 2;
   }
 
