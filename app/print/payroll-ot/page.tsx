@@ -14,12 +14,19 @@ import { ListPrintPanel } from "@/components/report/list-print-panel";
 import { SaveImageButton } from "@/components/report/save-image-button";
 import { useListPrintSettings } from "@/components/report/use-list-print-settings";
 import { useAuth } from "@/components/auth";
+import { ColorInput } from "@/components/color-picker";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { estimateListPages } from "@/lib/list-print";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { buildOtPrint, otPrintColumns, otPrintDefaults, otPrintGroups, otPrintPresets, otPrintSorts, otPrintTitle, type OtDailyData } from "@/lib/payroll-ot-print";
+import { OT_SUNDAY_COLOR, buildOtPrint, otSundayColor, otPrintColumns, otPrintDefaults, otPrintGroups, otPrintPresets, otPrintSorts, otPrintTitle, type OtDailyData } from "@/lib/payroll-ot-print";
+
+const sundaySwatches = (t: (th: string, en: string) => string) => [
+  { color: OT_SUNDAY_COLOR, label: t("เทาอ่อน", "Light grey") }, { color: "#fde2e2", label: t("แดงอ่อน", "Light red") },
+  { color: "#fef3c7", label: t("เหลืองอ่อน", "Light yellow") }, { color: "#dcfce7", label: t("เขียวอ่อน", "Light green") },
+  { color: "#dbeafe", label: t("ฟ้าอ่อน", "Light blue") }, { color: "#fce7f3", label: t("ชมพูอ่อน", "Light pink") },
+];
 
 function Inner() {
   const t = useT();
@@ -43,6 +50,8 @@ function Inner() {
   const defaults = useMemo(() => otPrintDefaults(), []);
   const print = useListPrintSettings({ reportKey: "payroll-ot", family: "payroll-ot", available, defaults });
   const s = print.settings;
+  const sunday = otSundayColor(s);
+  const setSunday = (c: string) => print.setSettings({ ...s, opts: { ...s.opts, sundayColor: c } });
   const result = useMemo(() => (data ? buildOtPrint({
     data, settings: s,
     printedAt: new Date().toLocaleDateString(t("th-TH", "en-GB"), { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Bangkok" }),
@@ -71,12 +80,16 @@ function Inner() {
           <ListPrintPanel state={print} available={available} companies={[]} sorts={otPrintSorts()} groups={otPrintGroups()} builtinPresets={otPrintPresets()}
             estimatedPages={estimateListPages(result.groupCounts, s)} pageGroups={result.groupCounts} defaultTitle={otPrintTitle()} canSaveTeam={can("admin.users")}
             signatureHint={t("ผู้จัดทำ / ผู้ตรวจสอบ", "Prepared by / Checked by")}
-            extra={
+            extra={<div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm text-slate-700">
+                <span className="flex-1">{t("สีช่องวันอาทิตย์", "Sunday colour")}{sunday ? "" : ` (${t("ไม่มีสี", "none")})`}</span>
+                <span className="w-24"><ColorInput value={sunday || "#ffffff"} allowText={false} swatches={sundaySwatches(t)} onChange={setSunday} onNone={() => setSunday("")} /></span>
+              </div>
               <label className="flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" checked={s.opts.showAll === true} onChange={(e) => print.setSettings({ ...s, opts: { ...s.opts, showAll: e.target.checked } })} />
                 {t("พิมพ์คนที่ไม่มี OT ด้วย", "Include people with no OT")}
               </label>
-            } />
+            </div>} />
         </aside>
       </div>
     </div>
