@@ -351,6 +351,12 @@ export function PatternProjectEditor({ id }: { id: string }) {
           className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40">
           <Icon value="i:download" className="text-sm" />{t("ไฟล์โปรเจกต์", "Project file")}
         </button>
+        {/* ปุ่มเปิดงานแกะจากใบจริง (3 มิติ + วิธีเย็บ) — บันทึกของกระดานก่อน แล้วค่อยไป */}
+        <button type="button" data-open-reverse onClick={() => router.push(`/pattern-studio/${id}/reverse`)} disabled={dirty}
+          title={dirty ? t("รอบันทึกก่อน แล้วค่อยเปิด", "Wait for the save, then open") : t("ถ่ายกระเป๋าจริง ปรับ 3 มิติให้ตรง แล้วได้แพทเทิร์นกับวิธีเย็บ", "Photograph a real bag, match it in 3D, get the pattern and sewing steps")}
+          className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40">
+          <Icon value="i:shopping-bag" className="text-sm" />{t("แกะจากใบจริง", "From a real bag")}
+        </button>
         {lookKp && <button type="button" data-look-open onClick={() => setLookOpen(true)} title={t("ผิววัสดุ ซิป อะไหล่ ซับใน แสง และถ่ายภาพ 4 มุม", "Material, zip, hardware, lining, light and 4-view photos")}
           className="inline-flex h-9 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs text-blue-700 hover:bg-blue-100">
           <Icon value="i:sparkles" className="text-sm" />{t("แต่งพรีเมียม 3D", "Premium 3D look")}

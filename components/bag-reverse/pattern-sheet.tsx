@@ -1,0 +1,87 @@
+"use client";
+/** ฝั่งแพทเทิร์นของงานแกะ: ชิ้นที่เกี่ยวกับสิ่งที่เลือก เส้นตัด เส้นเย็บ เลขตะเข็บ และจุดดัด */
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useT } from "@/components/i18n";
+import { LINING_IDS, PART_NAME, PIECE_IDS, clamp, f1, lineLen, type BagModel, type BagSeam, type PartId, type PieceDraw, type PieceId } from "@/lib/bag-reverse";
+import type { Pt } from "@/lib/pattern-shape";
+
+export const HANDLE = "#2b8fd0", ACTIVE = "#ff7a1a", PIN = "#b42335";
+const bounds = (p: PieceDraw) => { const x = p.cut.map((q) => q[0]), y = p.cut.map((q) => q[1]); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)]; };
+/** จุดที่ระยะ f (0-1) ของความยาวเส้น — เลขตะเข็บของคนละตะเข็บจึงไม่ทับกันแม้ใช้ขอบเดียวกัน */
+export function alongLine(l: Pt[], f: number): Pt {
+  let left = lineLen(l) * clamp(f, 0, 1);
+  for (let i = 1; i < l.length; i++) { const d = lineLen([l[i - 1], l[i]]); if (d >= left && d > 0) { const k = left / d; return [l[i - 1][0] + (l[i][0] - l[i - 1][0]) * k, l[i - 1][1] + (l[i][1] - l[i - 1][1]) * k]; } left -= d; }
+  return l[l.length - 1];
+}
+/** ตำแหน่งเลขของตะเข็บที่ n */
+export const pinAt = (n: number) => 0.12 + ((n * 0.17) % 0.7);
+/** ความกว้างข้อความโดยประมาณ (สระบน/ล่างของไทยไม่กินที่) */
+const glyphs = (s: string) => s.replace(/[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/g, "").length;
+
+export function PatternSheet({ m, sel, seam, sewing, canEdit, onPick, onSeam, onGrab }: {
+  m: BagModel; sel: PartId | null; seam: BagSeam | null; sewing: boolean; canEdit: boolean;
+  onPick: (id: PartId) => void; onSeam: (key: string) => void; onGrab: (e: PointerEvent, k: string, pxPerCm: number) => void;
+}) {
+  const t = useT(), box = useRef<HTMLDivElement>(null), [width, setWidth] = useState(520);
+  useEffect(() => { const el = box.current; if (!el) return; const ro = new ResizeObserver(() => setWidth(Math.max(280, el.clientWidth))); ro.observe(el); return () => ro.disconnect(); }, []);
+  const st = m.get(), seams = m.seams();
+  let ids = PIECE_IDS.filter(m.shown), VW = 56;
+  if (seam) ids = ids.filter((i) => seam.edges[i]);
+  else if (sel === "TR") ids = (["F", "FI"] as PieceId[]).filter(m.shown);
+  else if (sel) { const mates = new Set(seams.filter((s) => s.edges[sel as PieceId]).flatMap((s) => Object.keys(s.edges))); ids = [sel as PieceId, ...ids.filter((i) => i !== sel && mates.has(i))]; }
+  const list = ids.map((i) => m.piece(i));
+  if (list.length && sel && !seam) { const b = bounds(list[0]); VW = clamp((b[2] - b[0]) * 1.35, 24, 56); }
+  else if (seam) VW = Math.min(56, Math.max(34, ...list.map((p) => Math.min(56, p.w + 4))));
+  if (width < 430) VW = Math.min(VW, 44);
+  const px = width / VW, fs = Math.max(0.6, 13 / px), pin = Math.min(1.6, 12 / px), out: ReactNode[] = [];
+  let x = 0.4, y = 0.4, rowH = 0;
+  const press = (f: () => void) => ({ role: "button" as const, tabIndex: 0, onClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); f(); }, onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); f(); } } });
+  for (const p of list) {
+    const b = bounds(p), cw = b[2] - b[0], ch = b[3] - b[1], k = Math.min(1, (VW - 0.8) / cw), id = p.id, main = !seam && sel === id, note = t(...p.allow), full = (main || !!seam) && ch > 5, bw = Math.max(cw * k, fs * 7.5, full ? glyphs(note) * fs * 0.55 : 0);
+    if (x + bw > VW && x > 1) { x = 0.4; y += rowH + fs * 1.2; rowH = 0; }
+    const x0 = x, top = y + fs * 2.9, PX = (v: number) => x0 + (v - b[0]) * k, PY = (v: number) => top + b[3] - v, d = (a: Pt[]) => a.map((q, i) => `${i ? "L" : "M"}${PX(q[0]).toFixed(2)} ${PY(q[1]).toFixed(2)}`).join(""), c = st.col;
+    const fill = LINING_IDS[id] ? "url(#bagrev-lining)" : id === "BN" ? c.bind : c.body;
+    out.push(
+      <g key={id} {...press(() => onPick(id))} aria-label={t(...PART_NAME[id].name)} aria-pressed={main} className="cursor-pointer outline-none focus-visible:opacity-80">
+        <text data-piece={id} x={x0} y={y + fs} fontSize={fs} fontWeight={600} className="fill-slate-800">{t(...PART_NAME[id].name)}</text>
+        <text x={x0} y={y + fs * 2.2} fontSize={fs * 0.93} className="fill-slate-500">{t("ตัด", "Cut")} {f1(cw)}×{f1(ch)}</text>
+        <path d={`${d(p.cut)}Z`} fill="#fff" stroke={main ? HANDLE : "#334155"} strokeWidth={(main ? 2.6 : 1.2) / px} />
+        <path d={`${d(p.cut)}Z`} fill={fill} fillOpacity={LINING_IDS[id] ? 1 : id === "BN" ? 0.6 : 0.16} />
+        <path d={d(p.sew)} fill="none" stroke="#334155" strokeWidth={1 / px} strokeDasharray={`${5 / px} ${3 / px}`} />
+        {ch > 7 && id !== "PB" && (() => { const gx = PX(-(p.plate ? Math.min(p.plate.wt, p.plate.wb) : p.w) / 2 + 0.9), g1 = PY(p.h * 0.3), g2 = PY(p.h * 0.62); return <path d={`M${gx} ${g1}V${g2}M${gx - 0.35} ${g2 + 0.6}L${gx} ${g2}L${gx + 0.35} ${g2 + 0.6}`} fill="none" stroke="#64748b" strokeWidth={1 / px} />; })()}
+        {id === "F" && m.on("pock") && <path d={d(m.edge("F", "zip")[0])} fill={c.zip} fillOpacity={0.45} stroke="#334155" strokeWidth={1 / px} />}
+        {id === "F" && st.hw.lab !== "none" && <path d={d(m.edge("F", "lab")[0])} fill={c.label} fillOpacity={0.75} />}
+        {(id === "F" || id === "FI") && m.on("flap") && st.hw.clo !== "none" && <path d={d(m.edge(id, "clo")[0])} fill="#64748b" fillOpacity={0.6} />}
+        {full && <text x={x0} y={PY(b[1]) + fs * 1.5} fontSize={fs * 0.93} className="fill-slate-600">{note}</text>}
+      </g>,
+    );
+    const marks = seam ? [seam] : sewing ? seams : [];
+    for (const s of marks) {
+      const e = s.edges[id]; if (!e) continue;
+      const n = seams.findIndex((q) => q.key === s.key) + 1, ls = m.edge(id, e), l = ls[0], q = alongLine(l, pinAt(n));
+      out.push(
+        <g key={`${id}-${s.key}`} {...press(() => onSeam(s.key))} aria-label={`${t("ตะเข็บ", "Seam")} ${n} ${t(...s.title)}`} className="cursor-pointer outline-none">
+          {seam && ls.map((a, i) => <path key={i} d={d(a)} fill="none" stroke={ACTIVE} strokeWidth={5 / px} strokeLinejoin="round" />)}
+          <circle data-pin={s.key} cx={PX(q[0])} cy={PY(q[1])} r={pin} fill={seam ? PIN : "#fff"} stroke={PIN} strokeWidth={1 / px} />
+          <text x={PX(q[0])} y={PY(q[1]) + pin * 0.4} textAnchor="middle" fontSize={pin * 1.15} fill={seam ? "#fff" : PIN}>{n}</text>
+        </g>,
+      );
+    }
+    if (canEdit && !seam && !sewing && sel && (main || (sel === "TR" && id === "F"))) for (const h of m.handles(sel)) out.push(
+      <g key={`h-${h.k}`} data-grab={h.k} className="cursor-move" style={{ touchAction: "none" }} onPointerDown={(e) => onGrab(e, h.k, px)}>
+        <title>{t(`ดึง${h.name[0]}`, `Drag ${h.name[1].toLowerCase()}`)}</title>
+        <circle cx={PX(h.p[0])} cy={PY(h.p[1])} r={20 / px} fill="transparent" /><circle cx={PX(h.p[0])} cy={PY(h.p[1])} r={9 / px} fill="#fff" stroke={HANDLE} strokeWidth={3 / px} />
+      </g>,
+    );
+    x += bw + fs * 1.2; rowH = Math.max(rowH, ch + fs * (full ? 4.4 : 3));
+  }
+  const VH = y + rowH + 1, dark = st.col.lining;
+  return (
+    <div ref={box}>
+      <svg viewBox={`0 0 ${VW} ${VH}`} style={{ aspectRatio: `${VW}/${VH}` }} className="block w-full select-none">
+        <defs><pattern id="bagrev-lining" width="1.3" height="1.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.3" height="1.3" fill={dark} fillOpacity={0.3} /><rect width=".5" height="1.3" fill={dark} fillOpacity={0.7} /></pattern></defs>
+        {out}
+      </svg>
+    </div>
+  );
+}

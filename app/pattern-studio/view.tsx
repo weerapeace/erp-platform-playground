@@ -70,6 +70,16 @@ export function PatternStudioList() {
   }, [filter, q]);
   useEffect(() => { const id = setTimeout(() => { void load(); }, q ? 300 : 0); return () => clearTimeout(id); }, [load, q]);
 
+  /** สร้างแพทเทิร์นใหม่แล้วไปหน้าแกะจากกระเป๋าจริงเลย (เปลี่ยนชื่อได้ที่กระดาน) */
+  const startReverse = async () => {
+    setBusy(true); setImportMsg(null);
+    try {
+      const res = await apiFetch("/api/pattern-projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: `แกะจากใบจริง ${new Date().toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" })}` }) });
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
+      router.push(`/pattern-studio/${j.data.id}/reverse`);
+    } catch (e) { setImportMsg((e as Error).message); setBusy(false); }
+  };
   const create = async () => {
     if (!name.trim()) { setFormErr(t("ใส่ชื่อแพทเทิร์นก่อน", "Enter a pattern name first")); return; }
     setBusy(true); setFormErr(null);
@@ -100,6 +110,12 @@ export function PatternStudioList() {
           <button type="button" data-import-project disabled={busy} onClick={() => importRef.current?.click()} title={t("สร้างแพทเทิร์นใหม่จากไฟล์โปรเจกต์ (.json) ที่ส่งออกไว้", "Create a new pattern from an exported project file (.json)")}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Icon value="i:upload" className="text-base" />{t("นำเข้าไฟล์โปรเจกต์", "Import project file")}
+          </button>
+        )}
+        {me?.can_edit && (
+          <button type="button" data-start-reverse disabled={busy} onClick={() => void startReverse()} title={t("ถ่ายกระเป๋าจริง ปรับ 3 มิติให้ตรง แล้วได้แพทเทิร์นกับวิธีเย็บ", "Photograph a real bag, match it in 3D, get the pattern and sewing steps")}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            <Icon value="i:shopping-bag" className="text-base" />{t("แกะจากกระเป๋าจริง", "From a real bag")}
           </button>
         )}
         <input ref={importRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />

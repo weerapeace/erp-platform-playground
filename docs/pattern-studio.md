@@ -723,6 +723,10 @@ three.js r128 (MIT) วางที่ `public/vendor/three-r128.min.js` โห�
 - `app/pattern-studio/` (รายการ + สตูดิโอ) · `app/api/pattern-projects/` · migration `202611300100_pattern_projects.sql` · กฎสิทธิ์ตามเมนูใน `lib/menu-permissions`
 - ทะเบียนของกลาง key `pattern-studio` · `pattern-3d` · ตัววาดเดิมดู [pattern-sheet.md](pattern-sheet.md)
 
+## แกะแบบจากกระเป๋าใบจริง (2026-12-30)
+
+หน้า `/pattern-studio/<id>/reverse` — ปรับกระเป๋า 3 มิติให้ตรงใบจริง แล้วส่งชิ้นกับตะเข็บเข้ากระดานนี้ · ดู [bag-reverse.md](bag-reverse.md)
+
 ## กล่องซิปรอบ หน้าใส (2026-12-23)
 
 ทรงที่ 13 ของแม่แบบ (`zipbox` ใน `lib/bag-kits.ts`) เลือกท่าเปิดได้: ฝาหน้าเปิดขึ้น (`up: 1`) หรือพับหน้าลง (`up: 0`) — แถบซิปกับบานพับเปลี่ยนตามท่า · ภาพพรีเมียมและการแต่ง ดู [bag-look-3d.md](bag-look-3d.md)
