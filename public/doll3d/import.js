@@ -231,6 +231,7 @@ const picM = (r, u, pick) => { const [o] = PIECE[r.base][0].material.SO, y0 = r.
   return m };
 // a shape of its own: texture by its own coordinates
 const objO = r => r.kind === 'hair' ? { hair: 1, sway: 1 } : r.kind === 'hat' ? { hair: 1 } : r.kind === 'cape' ? { noc: 2, clo: '.10' } : r.kind === 'top' ? { noc: 2 } : r.kind === 'bot' ? {} : { drs: 1, skt: 1, arma: 1 };
+const NEOJ = `if(uNeJ<.5){vec2 q_=uv*1024.;if((q_.x>=658.&&q_.y<422.)||(q_.x>=390.&&q_.x<514.&&q_.y>=938.&&q_.y<998.))gl_Position=vec4(2.,2.,2.,1.);}\n}`;
 // neon clothes (r.neo): one picture of small colour fields; what a field is made of is decided by its place in that picture. pass 0 = solid cloth, pass 1 = clear plastic and light in the air
 const NEOB = pass => `{vec2 q=vTv*1024.;
  #define IN(a,b,c,d) (q.x>=float(a)&&q.x<float(a+c)&&q.y>=float(b)&&q.y<float(b+d))
@@ -242,7 +243,8 @@ const NEOB = pass => `{vec2 q=vTv*1024.;
  if(nHalo){vec3 h=c*nP*(q.x<780.?1.7:q.x<902.?.55:.8);outgoingLight=h;diffuseColor.a=0.;}
  else{float v=nR.y+.30*sin(nR.x*3.7+vP.y*7.+(nFilm?c.r*4.:0.)),st=smoothstep(.30,.42,v)*(1.-smoothstep(.52,.66,v))+.55*smoothstep(-.42,-.34,v)*(1.-smoothstep(-.28,-.18,v)),sp=pow(max(dot(N,nH),0.),46.);
   vec3 ir=.5+.5*cos(6.2832*(nF*1.15+(nFilm?c.g*.9:0.)+vec3(0.,.36,.68))),cl_=nFilm?mix(vec3(1.,.60,.80),ir,.42):vec3(1.,.93,.97);float a_=nFilm?.20+.42*nF*nF:.30+.35*nF;
-  a_=clamp(a_+st*.10,0.,.9);outgoingLight=cl_*vec3(1.,.70,.86)*pow(a_,2.2)*mix(.75,1.1,l)+vec3(1.,.58,.78)*(st*.024+sp*.34);diffuseColor.a=clamp(a_+sp*.5,0.,1.);}` : `if(nFilm||nHalo||nClr)discard;
+  a_=clamp(a_+st*.10,0.,.9);outgoingLight=cl_*vec3(1.,.70,.86)*pow(a_,2.2)*mix(.75,1.1,l)+vec3(1.,.58,.78)*(st*.024+sp*.34);diffuseColor.a=clamp(a_+sp*.5,0.,1.);}
+ if(uWx>.5){vec3 w_=vWc.r+vWc.g+vWc.b>.01?vWc:wnCol;float m_=smoothstep(.015,.16,vWa);outgoingLight=nHalo?vec3(0.):mix(vec3(.45),w_,m_)*mix(.75,1.05,l)*.62;diffuseColor.a=nHalo?0.:.62;}` : `if(nFilm||nHalo||nClr)discard;
  if(IN(410,0,240,900)){if(max(o_.r,o_.g)<.34)discard;outgoingLight*=mix(1.,1.18,nF);nE+=c*c*.16*nP;}
  else if(IN(0,0,400,700)){float sh=pow(max(dot(N,nH),0.),14.);vec3 ir=.5+.5*cos(6.2832*(nF*.9+vP.y*.10+vec3(.55,.22,.0)));outgoingLight*=.52;outgoingLight+=(ir*vec3(.10,.24,.32))*nF*nF*.8+vec3(.16,.30,.38)*sh*.30;}
  else if(IN(660,430,320,320)){float nr=length((q-vec2(820.,590.))/320.);outgoingLight=c*light*.62+vec3(.35)*pow(max(dot(N,nH),0.),30.);nE+=(mix(vec3(1.,.62,.86),vec3(.80,.90,1.),smoothstep(.10,.36,nr))*c*c*.44+vec3(1.,.42,.16)*smoothstep(.20,.03,nr)*.55)*nP;}
@@ -251,7 +253,7 @@ const NEOB = pass => `{vec2 q=vTv*1024.;
  else if(IN(136,940,56,56)||IN(520,940,56,56)){float v=nR.y+.2*sin(nR.x*3.+vP.y*9.);outgoingLight=c*(.45+.75*smoothstep(-.05,.35,v)+.3*smoothstep(-.7,-.3,v)*(1.-smoothstep(-.2,-.05,v)))+vec3(.5)*pow(max(dot(N,nH),0.),40.);nE+=c*.14*nP;}
  else outgoingLight+=vec3(.30)*pow(max(dot(N,nH),0.),26.);`}}`;
 // the light is added after the scene's own light, so that it still shines in the dark
-const neoOn = m => { const f = m.onBeforeCompile, k = m.customProgramCacheKey; m.onBeforeCompile = (s, r) => { f.call(m, s, r); s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight+=nE;\n#include <opaque_fragment>') }; m.customProgramCacheKey = () => k.call(m) + 'neo'; return m };
+const neoOn = m => { const f = m.onBeforeCompile, k = m.customProgramCacheKey; m.onBeforeCompile = (s, r) => { f.call(m, s, r); s.vertexShader = 'uniform float uNeJ;\n' + s.vertexShader.replace(/}\s*$/, () => NEOJ); s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight+=nE*step(uWx,.5);\n#include <opaque_fragment>') }; m.customProgramCacheKey = () => k.call(m) + 'neo'; return m };
 // see-through cloth (r.sh = [first see-through corner, how solid, from height, to height, how solid up there]): denser where it turns away and where it is embroidered
 const SHB = a => `{float a_=mix(${fx(a[1])},${fx(a[4])},smoothstep(${fx(a[2])},${fx(a[3])},vRP.y)),b_=${a[5] ? '.96' : '0.'}*smoothstep(2.2,3.5,vRP.y)*step(abs(vRP.x),.72),f_=1.-abs(dot(N,E)),e_=max(max(o_.r,o_.g),o_.b)-min(min(o_.r,o_.g),o_.b);a_=max(a_,b_);a_=mix(a_,1.,.28*f_*f_+.75*smoothstep(.14,.34,e_)*(1.-.28*f_*f_));outgoingLight=mix(outgoingLight,c*.97,.55*smoothstep(1.,.85,a_));diffuseColor.a=clamp(a_,0.,1.);}`;
 const objM = (r, u, pick, air) => { const hr = r.kind === 'hair', y0 = hr ? 7.9 : r.kind === 'bot' || r.kind === 'skirt' ? 4.95 : 5.85, body = `/*${pick ? 'pk' : 'obj'}*/vec4 o4=texture2D(uTx,vTv);if(o4.a<.4)discard;` + (pick === 2 ? `outgoingLight=vId;diffuseColor.a=7.;` : pick ? `outgoingLight=vec3(fract(vTv),1.);diffuseColor.a=7.;` : `vec4 w=texture2D(uMs,vTv);vec3 o_=o4.rgb,c=o_;${MIXC}float l=lam(gl_FrontFacing?N:-N);float light=mix(.66,1.08,smoothstep(.12,.86,l));if(!gl_FrontFacing)light=${r.kind==='dress'?'mix(.78,.95,light)':r.kind==='top'?'light*.87':'light*.5'};outgoingLight=c*light*mix(.72,1.,vAo);${r.chr?'{float mt=smoothstep(.82,.62,dot(o_,vec3(.3,.55,.15)))*(gl_FrontFacing?1.:0.);vec3 mR=reflect(-E,N);float mv=mR.y+.20*sin(mR.x*3.1+vP.y*9.+vP.x*7.),mb=smoothstep(.02,.40,mv)+.5*smoothstep(-.70,-.25,mv)*(1.-smoothstep(-.16,-.02,mv));outgoingLight=mix(outgoingLight,c*mix(.42,1.42,min(mb,1.))+vec3(.55)*pow(max(dot(N,normalize(E+uLw)),0.),40.),mt*.85);}':''}${r.neo?NEOB(air):''}${air===2?SHB(r.sh):''}${LKF}`);
