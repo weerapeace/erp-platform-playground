@@ -13,13 +13,18 @@ window.rigInit=()=>{const {poses,HS,base}=__x,P2=Math.PI*2;
  window.rigShot=(look,clip,t,yaw,pit)=>{window.RT=t;return shot({...LOOKS[look],expr:'smile',pose:clip},yaw,pit)}};
 /* แผ่นดูท่า */
 window.rigSheet=(L,w=200,h=333)=>{const C=[CAP.W,CAP.H];CAP.W=w;CAP.H=h;const n=Math.ceil(L.length/2),b=document.getElementById('rs')||document.createElement('canvas');b.id='rs';b.width=w*n;b.height=h*2;const g=b.getContext('2d');g.fillStyle='#bcd';g.fillRect(0,0,b.width,b.height);L.forEach((a,i)=>g.drawImage(rigShot('jean',...a).k,(i%n)*w,(i/n|0)*h));b.style.cssText='position:fixed;left:0;top:0;z-index:99999;width:'+b.width+'px;max-width:none;height:'+b.height+'px';document.body.append(b);[CAP.W,CAP.H]=C};
+/* ใส่ชุดแล้วรอชิ้นส่วน/ลายโหลดครบ */
+window.rigWear=async k=>{for(let i=0;i<2;i++){rigShot(k,'work',0,0,.1);await new Promise(r=>setTimeout(r,500));for(let j=0;j<80&&(DOLLA.busy()||!DOLLA.dressed());j++)await new Promise(r=>setTimeout(r,150));await __ready()}};
+window.peopleSheet=async(ks,w=150,h=250)=>{ks=ks.length?ks:Object.keys(LOOKS);const C=[CAP.W,CAP.H],b=document.createElement('canvas');b.width=w*ks.length;b.height=h*4;const g=b.getContext('2d');g.fillStyle='#bcd';g.fillRect(0,0,b.width,b.height);let i=0;for(const k of ks){await rigWear(k);CAP.W=w;CAP.H=h;[['work',0,.5],['work',1,-1.2],['sew',0,.5],['sew',1,-1.4]].forEach((a,j)=>g.drawImage(rigShot(k,...a,.2).k,i*w,j*h));[CAP.W,CAP.H]=C;i++}return b.toDataURL('image/png')};
+/* แถบหน้าตาทุกตัว (ช่องละ w×h ยืนหน้าตรงเอียงนิด) → people-faces.webp */
+window.peopleFaces=async(ks,w=96,h=160)=>{const C=[CAP.W,CAP.H],b=document.createElement('canvas');b.width=w*ks.length;b.height=h;const g=b.getContext('2d');g.imageSmoothingQuality='high';let i=0;for(const k of ks){await rigWear(k);CAP.W=w*3;CAP.H=h*3;g.drawImage(rigShot(k,'idle',.3,.35,.08).k,i++*w,0,w,h);[CAP.W,CAP.H]=C}return b.toDataURL('image/webp',.9)};
 window.rigWarm=async()=>{capInit();rigInit();rigShot('jean','work',0,0,.1);await new Promise(r=>setTimeout(r,2500));await __ready()};
 /* อบ 1 ตัว 1 ท่า → <look>-<clip>.bin (json + ข้อมูลดิบ): จุด/สี/น้ำหนักกระดูก ณ เวลา 0 + ท่าทั้งรอบของทุกกระดูก */
 window.rigBake=async(look,clip,N=32)=>{const T=THREE,{R,girl,scene}=__x,tt=CLIPS[clip].T;
  rigShot(look,clip,0,0,.05);girl.updateMatrixWorld(true);
  const M=[];girl.traverseVisible(o=>{if(o.isMesh)M.push(o)});let sk;for(const o of M)if(o.isSkinnedMesh)sk??=o.skeleton;const bones=sk.bones;
  const vis=[];scene.traverse(o=>{if((o.isMesh||o.isLine||o.isPoints)&&o.visible)vis.push(o)});
- const mode=window.ZM??={value:0},W=512,rt=new T.WebGLRenderTarget(W,W,{type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:false});
+ const mode=window.ZM??={value:0},W=1024,rt=new T.WebGLRenderTarget(W,W,{type:T.FloatType,minFilter:T.NearestFilter,magFilter:T.NearestFilter,depthBuffer:false});
  const cam=new T.PerspectiveCamera(20,1,.1,100);cam.position.set(0,6,16);cam.lookAt(0,5,0);cam.updateMatrixWorld();
  const parts=[],chunks=[];let off=0;const put=a=>{const o=off;const u=new Uint8Array(a.buffer,a.byteOffset,a.byteLength);chunks.push(u);off+=u.length;return[o,a.length]};
  for(const o of M){const g0=o.geometry,m0=o.material,n=g0.attributes.position.count,g=new T.BufferGeometry();

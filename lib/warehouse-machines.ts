@@ -44,7 +44,7 @@ export function swapMachine(it: WhFloorItem, key: string, items: WhFloorItem[], 
   const seat: SeatKind = it.bin_cfg?.seat ?? (c.seat ? "back" : "none");
   // สีที่ตั้งเองคงไว้ · สีเดิมของเครื่องเก่า = ใช้สีของเครื่องใหม่
   const color = it.color && old && it.color.toUpperCase() !== old.color.toUpperCase() ? it.color : c.color.toUpperCase();
-  const base: WhFloorItem = { ...it, kind: MOUNT_KIND[c.mount], ref: key, width, depth, height: c.h, elev: 0, color, levels: 1, bins: 1, bin_cfg: { seat } };
+  const base: WhFloorItem = { ...it, kind: MOUNT_KIND[c.mount], ref: key, width, depth, height: c.h, elev: 0, color, levels: 1, bins: 1, bin_cfg: { seat, ...(it.bin_cfg?.who ? { who: it.bin_cfg.who } : {}) } };
   const x0 = it.pos_x + (it.width - width) / 2, y0 = it.pos_y + (it.depth - depth) / 2, tries: [number, number][] = [];
   for (let a = -6; a <= 6; a++) for (let b = -6; b <= 6; b++) tries.push([a / 10, b / 10]);
   tries.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));

@@ -29,7 +29,7 @@ export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT
 
 const TOP_KEY = "wh3d.topView";
 
-export type Wh3dStageApi = { screenDir: (right: number, up: number) => { x: number; y: number } };
+export type Wh3dStageApi = { screenDir: (right: number, up: number) => { x: number; y: number }; focusOn: (x: number, y: number, span?: number) => void; pickAt: (clientX: number, clientY: number) => string | null };
 
 export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, constrainDrag, onDragEnd, onDropBlocked, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, boxDraw, drawLine, onDrawBox, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, onHover, onContext, tool = "select", toolbox, corner, cornerLeft = false, bare = false, bottomBar, anchorBar, children, className = "" }: {
   /** คำสั่งที่หน้าเรียกใช้ได้ (ทิศบนจอ → ทิศในผัง สำหรับปุ่มลูกศร) */
@@ -138,7 +138,7 @@ export function Warehouse3D({ stageApi, blockedWhy, model, onPick, canPlace, con
         let saved = false;
         try { saved = window.localStorage.getItem(TOP_KEY) === "1"; } catch { /* เครื่องไม่ให้เก็บค่า */ }
         if (saved) { stage.current.setTopView(true); setTop(true); }
-        if (stageApi) stageApi.current = { screenDir: (r, u) => stage.current?.screenDir(r, u) ?? { x: r, y: -u } };
+        if (stageApi) stageApi.current = { screenDir: (r, u) => stage.current?.screenDir(r, u) ?? { x: r, y: -u }, focusOn: (x, y, span) => stage.current?.focusOn(x, y, span), pickAt: (x, y) => stage.current?.pickAt(x, y) ?? null };
         stage.current.setTool(toolRef.current);
         stage.current.setModel(latest.current);
         setState("ready");

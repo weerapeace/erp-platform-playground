@@ -10,7 +10,8 @@
 import { tr } from "@/lib/lang";
 import type { WhBoxType } from "@/lib/warehouse-box-types";
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh, StageRoll, StageActor } from "./engine";
-import { rigArt } from "./people";
+import { rigArt, staffActor, TAG_Z, type StagePerson } from "./people";
+import { personSpots, seatMap, spotPoint, whoOf } from "@/lib/warehouse-people";
 import { stationDir } from "@/lib/warehouse-flow-station";
 import { drawFillSlot } from "./models-fill";
 import { fillAt } from "@/lib/warehouse-fill";
@@ -27,7 +28,7 @@ import { solidFloorRects, voidHoles, ZONE_KIND_LABEL, ZONE_KIND_EN,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
-  buildingStyle, DECOR_DEF, isWheeled, wheelAng, atHome, wheelBox,
+  buildingStyle, DECOR_DEF, isWheeled, wheelAng, atHome, wheelBox, canPlace, structureBlockers, itemBlockers,
 } from "@/lib/warehouse-layout";
 
 const BASE_H = 0.08;             // ขาตั้งใต้แผ่นชั้นล่างสุด
@@ -130,6 +131,12 @@ type Opts = {
   windRefs?: Record<string, boolean>;
   /** โชว์มุมมองกล้องวงจรปิดบนพื้น (ข้อเสนอ 6 · รอบ 4) — กล้องที่เลือกอยู่โชว์เสมอ */
   camCones?: boolean;
+  /** พนักงานประจำที่ (id → หน้าตา+ชื่อ) — ไม่ส่ง = ไม่วาดคน */
+  people?: Map<string, StagePerson>;
+  /** ป้ายชื่อเหนือหัวพนักงาน */
+  personNames?: boolean;
+  /** ชิ้นที่ยังว่างตอนกำลังวางคน: กดตรงไหนในกรอบก็ติด (ช่องว่างใต้โต๊ะด้วย) */
+  freeSeats?: string[];
   /** เครื่องมือทาสีผนัง: ทุกด้านผนังกดได้ (wf:…) */
   paintWalls?: boolean;
 };
@@ -836,6 +843,8 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o0: Opts): Stag
       handles = { id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, h: it.height, edges: ["n", "s", "e", "w"], rotate: true, min: 0.1 };
   }
   const racks = tree.racks.filter((x) => x.floor_id === floorId);
+  for (const it of tree.items ?? []) if (o.freeSeats?.includes(it.id)) { const z = lampElev(it); boxes.push({ x: it.pos_x, y: it.pos_y, z, w: it.width, d: it.depth, h: it.height, color: "#000000", opacity: 0, pick: `i:${it.id}` }); }
+  if (o.people?.size) staffLayer(tree, tree0.items ?? [], floorId, racks, parts, o, boxes, labels, actors, area);
   // ชั้นซ้อน (lib/warehouse-stack): วาดชั้นบนลอยเหนือหลังคาชั้นล่าง · ลากชั้นล่าง = ชั้นบนตามไปด้วย (carry)
   const rackBy = new Map(racks.map((r) => [r.id, r]));
   const stackBase = (r: WhRack) => { const b = r.stack_on ? rackBy.get(r.stack_on) : undefined; return b && !b.stack_on && !b.parked && !isWheeled(b) && !r.parked ? b : undefined; };
@@ -895,6 +904,25 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o0: Opts): Stag
     for (let i = labels.length - 1; i >= 0; i--) { const ow = labels[i].own; if (ow && !keep.has(ow)) labels.splice(i, 1); }
   }
   return lockModel(full, { viewKey: `floor:${floorId}:${b?.width ?? 12}x${b?.depth ?? 8}`, area, boxes, plates, labels, rolls: ROLLS, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, actors, spinStep: o.editable ? undefined : 15 }, o.lockLayers);
+}
+
+/** พนักงานประจำเครื่อง/โต๊ะ (2026-12-30): ตัวละครหันเข้าหางาน + ป้ายชื่อ · โต๊ะ = ยืน/นั่งด้านหน้า ถ้าด้านหน้าไม่ว่างย้ายไปด้านหลัง */
+function staffLayer(tree: WhLayoutTree, all: WhFloorItem[], floorId: string, racks: WhRack[], parts: WhFloorPart[], o: Opts, boxes: StageBox[], labels: StageLabel[], actors: StageActor[], area: { w: number; d: number }) {
+  const at = seatMap(all), here = (tree.items ?? []).filter((x) => x.floor_id === floorId && !x.parked);
+  const solid = [...racks.filter((r) => !r.parked), ...structureBlockers(parts, area.w, area.d), ...itemBlockers(here.filter((x) => x.elev < 1.2))];
+  for (const it of here) {
+    const who = whoOf(it).filter((id, i) => { const s = at.get(id); return s?.item.id === it.id && s.idx === i && o.people!.has(id); });
+    if (!who.length) continue;
+    const free = (side: 1 | -1) => personSpots(it, side).slice(0, who.length).every((s) => { const p = spotPoint(it, s); return canPlace({ pos_x: p.x - 0.18, pos_y: p.y - 0.18, width: 0.36, depth: 0.36 }, solid.filter((b) => !("id" in b) || b.id !== it.id), area.w, area.d); });
+    const spots = personSpots(it, catSeatable(it.ref) || free(1) || !free(-1) ? 1 : -1);
+    who.forEach((id, i) => {
+      const s = spots[Math.min(i, spots.length - 1)], per = o.people!.get(id)!, back = per.own && s.clip === "sew" ? 0.5 * s.side : 0, p = spotPoint(it, { x: s.x, y: s.y + back }), z = lampElev(it), a = staffActor(per, s.clip), pick = `i:${it.id}`, dragId = o.editable || isWheeled(it) ? it.id : undefined;
+      actors.push({ ...p, z, h: a.h, face: stationDir(((it.rot % 4) + 4) % 4, -s.side), art: a.art, dragId, ...(a.art.kind === "rig" ? {} : { pick }) });
+      boxes.push({ x: p.x - 0.2, y: p.y - 0.2, z, w: 0.4, d: 0.4, h: TAG_Z[per.own ? "own" : s.clip] - 0.3, color: "#000000", opacity: 0, pick, dragId });
+      if (s.chair) boxes.push({ x: p.x - 0.2, y: p.y - 0.2, z: z + 0.42, w: 0.4, d: 0.4, h: 0.07, color: "#4B5563", edges: true, pick, dragId }, { x: p.x - 0.03, y: p.y - 0.03, z, w: 0.06, d: 0.06, h: 0.42, color: METAL, pick, dragId });
+      if (o.personNames !== false) labels.push({ text: per.label, x: p.x, y: p.y, z: z + TAG_Z[per.own ? "own" : s.clip] + (i % 2 ? 0.22 : 0), size: 0.34, color: "#3C3489" });
+    });
+  }
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */

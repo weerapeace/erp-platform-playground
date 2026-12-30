@@ -198,6 +198,10 @@ export type Stage = {
   screenDir: (right: number, up: number) => { x: number; y: number };
   /** ช่องตารางบนจอเล็กจนกดยาก → ขยายภาพให้พอเล็งได้ (เรียกตอนเลือกเครื่องมือวาด/ปรับช่องถี่ขึ้น) */
   zoomToCell: () => void;
+  /** เลื่อนกล้องไปที่จุดในผัง (ม.) แล้วขยายให้เห็นราว span เมตร — ค้นชื่อพนักงาน */
+  focusOn: (x: number, y: number, span?: number) => void;
+  /** ชิ้นที่อยู่ใต้จุดบนจอ (ลากของจากแผงมาวาง) · นอกภาพ/ที่ว่าง = null */
+  pickAt: (clientX: number, clientY: number) => string | null;
   setTopView: (on: boolean) => void; setTool: (t: StageTool) => void; dispose: () => void;
 };
 
@@ -258,7 +262,10 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of ms) if (!m.isMeshStandardMaterial && m.toneMapped !== false) { m.toneMapped = false; m.needsUpdate = true; }
   });
-  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.render(scene, cam()); if (magAt) drawMag(); placeAnchor(); }); };
+  // เงาทั้งชั้นคำนวณใหม่เฉพาะตอนฉาก/กล้องเปลี่ยน — ภาพที่แค่คนขยับมือใช้เงาเดิม (คน 20 คน = ลื่นขึ้นมาก)
+  let shadowDue = true;
+  const draw = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.shadowMap.autoUpdate = shadowDue; shadowDue = false; renderer.render(scene, cam()); renderer.shadowMap.autoUpdate = true; if (magAt) drawMag(); placeAnchor(); }); };
+  const render = () => { shadowDue = true; draw(); };
   // ── เล็งเป็นช่อง (2026-12-29): ช่องใต้เมาส์สว่าง + แว่นขยายตอนลากด้วยนิ้ว + ซูมให้เอง ──
   const cellG = new THREE.Group(); scene.add(cellG);
   let cellMesh: Three | null = null;
@@ -316,6 +323,14 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const r0 = orbit.radius, r1 = Math.max(3, r0 * (px / want)), t0 = orbit.target.clone(), t1 = t0.clone();
     // จุดที่มองอยู่นอกตึก (เช่น ตรงที่พักชั้นวาง) → เลื่อนเข้าในตึกก่อนขยาย
     t1.x = Math.min(dc.w * 0.75, Math.max(dc.w * 0.25, t0.x + ox)) - ox; t1.z = Math.min(dc.d * 0.75, Math.max(dc.d * 0.25, t0.z + oy)) - oy;
+    glide(r0, r1, t0, t1);
+  }
+  function focusOn(x: number, y: number, span = 5) {
+    stopZoom(); if (!host.clientHeight) return;
+    const r0 = orbit.radius, r1 = Math.min(r0, Math.max(3, r0 * (span / viewH()))), t0 = orbit.target.clone(), t1 = t0.clone();
+    t1.x = x - ox; t1.z = y - oy; glide(r0, r1, t0, t1);
+  }
+  function glide(r0: number, r1: number, t0: Three, t1: Three) {
     const ms = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 280, st = performance.now();
     const step = (now: number) => {
       const k = ms ? Math.min(1, Math.max(0, (now - st) / ms)) : 1, q = 1 - (1 - k) ** 3;
@@ -411,7 +426,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       holder.position.copy(W(m.x + m.w / 2, m.y + m.d / 2, m.z));
       groupFor(m.dragId).add(holder);
       // ลมพัด: แก้วัสดุของโมเดลนี้ (ใช้ร่วมกับทุกตัวที่โคลนจากไฟล์เดียวกัน) + เริ่มตัวจับเวลาของฉากนี้
-      if (m.wind && applyWind(inner) && !stopWind) stopWind = windTicker(live, { el: host });
+      if (m.wind && applyWind(inner)) { windy = true; if (!stopWind) stopWind = windTicker(live, { el: host }); }
       render();
     });
   }
@@ -422,7 +437,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const key = art.kind === "flat" ? art.key : art.url;
     let e = actorTex.get(key);
     if (!e) {
-      const img: Promise<HTMLCanvasElement | HTMLImageElement> = art.kind === "flat" ? art.load() : new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = art.url; });
+      const img: Promise<HTMLCanvasElement | HTMLImageElement> = art.kind === "flat" ? art.load() : new Promise((ok, no) => { const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => ok(im); im.onerror = no; im.src = art.url; });
       const made: { got: ActorTex | null; wait: Promise<ActorTex | null> } = { got: null, wait: Promise.resolve(null) };
       made.wait = img.then((im) => {
         const tex = new THREE.Texture(im); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4; tex.needsUpdate = true;
@@ -436,11 +451,15 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   }
   // ── คนโมเดลจริงขยับได้ (.glb มีกระดูก) — ไฟล์จำไว้ใช้ร่วมกัน · โครงกระดูกแยกต่อคน จังหวะไม่ตรงกัน
   const rigCache = new Map<string, Promise<Three | null>>();
-  const rigs: { mixer: Three; dur: number; phase: number; skins: Three[] }[] = [];
+  const rigs: { mixer: Three; dur: number; phase: number; skins: Three[]; ball: Three }[] = [];
+  let windy = false;   // มีต้นไม้/ผ้าไหวลม = วาดตลอด
+  const seen = new THREE.Frustum(), seenM = new THREE.Matrix4();
   function live() {
-    const t = performance.now() / 1000;
-    for (const p of rigs) p.mixer.setTime((t + p.phase) % p.dur);
-    render();
+    const t = performance.now() / 1000, c = cam(); let any = windy;
+    seen.setFromProjectionMatrix(seenM.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse));
+    // คนที่อยู่นอกจอไม่ต้องขยับ · ไม่มีใครอยู่ในจอ = ไม่ต้องวาดใหม่
+    for (const p of rigs) if (seen.intersectsSphere(p.ball)) { any = true; p.mixer.setTime((t + p.phase) % p.dur); }
+    if (any) draw();
   }
   function addRig(a: StageActor, art: { url: string; unit: number }, seq: number) {
     let p = rigCache.get(art.url);
@@ -458,7 +477,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         if (!n.isSkinnedMesh) return;
         const s = from[i].skeleton;
         n.bind(new THREE.Skeleton(s.bones.map((b: Three) => to[from.indexOf(b)]), s.boneInverses), from[i].bindMatrix);
-        n.frustumCulled = false; n.castShadow = true; skins.push(n);
+        // ท่าขยับอยู่ในกรอบท่ายืน ×1.4 → นอกจอไม่ต้องวาด
+        if (!n.geometry.userData.roomy) { n.geometry.computeBoundingSphere(); n.geometry.boundingSphere.radius *= 1.4; n.geometry.userData.roomy = true; }
+        n.castShadow = true; skins.push(n);
       });
       const holder = new THREE.Group(); holder.add(body);
       holder.scale.setScalar(art.unit * a.h); holder.rotation.y = Math.atan2(a.face.x, a.face.y); holder.position.copy(W(a.x, a.y, a.z + 0.02));
@@ -467,7 +488,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (clip) {
         const mixer = new THREE.AnimationMixer(body); mixer.clipAction(clip).play();
         const phase = ((a.x * 7.3 + a.y * 3.1) % clip.duration + clip.duration) % clip.duration; mixer.setTime(phase);
-        rigs.push({ mixer, dur: clip.duration, phase, skins });
+        rigs.push({ mixer, dur: clip.duration, phase, skins, ball: new THREE.Sphere(W(a.x, a.y, a.z + a.h / 2), a.h * 0.8) });
         if (!stopWind) stopWind = windTicker(live, { el: host });
       }
       render();
@@ -508,7 +529,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
   }
   function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
-  function clear() { stopRun(); stopWind?.(); stopWind = null; for (const p of rigs) { p.mixer.stopAllAction(); for (const s of p.skins) s.skeleton.dispose(); } rigs.length = 0; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; actors.length = 0; clearOverlay(); clearMeasure(); }
+  function clear() { stopRun(); stopWind?.(); stopWind = null; windy = false; for (const p of rigs) { p.mixer.stopAllAction(); for (const s of p.skins) s.skeleton.dispose(); } rigs.length = 0; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; actors.length = 0; clearOverlay(); clearMeasure(); }
   function updateFades() {
     if (!fades.length) return;
     const c = persp.position;
@@ -1518,7 +1539,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     setAnchor: (e2, at) => { anchor = e2 && at ? { el: e2, at } : null; render(); },
     setModel,
     rotate: (deg) => { if (top) return; orbit.theta += (deg * Math.PI) / 180; applyCamera(); },
-    zoomToCell,
+    zoomToCell, focusOn,
+    pickAt: (cx, cy) => { const r = el.getBoundingClientRect(); return cx < r.left || cx > r.right || cy < r.top || cy > r.bottom ? null : (hitAt(cx, cy)?.userData.pick as string | undefined) ?? null; },
     zoom: (f) => { stopZoom(); orbit.radius = Math.min(400, Math.max(3, orbit.radius * f)); applyCamera(); },
     resetCamera: () => { stopZoom(); fitCamera(); },
     screenDir: (right, up) => {

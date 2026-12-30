@@ -73,6 +73,10 @@ export const holdKey = (h: HoldSpec) => (h.kind === "group" ? h.id : h.kind === 
 export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
 
 export type EditApi = {
+  /** พนักงานประจำชิ้นนี้ · null = ชิ้นนี้มีคนประจำไม่ได้ */
+  peopleAt: (itemId: string) => { id: string; label: string }[] | null;
+  /** เปิดป๊อปเลือกคนมาอยู่ที่ชิ้นนี้ · เอาคนออก */
+  pickPerson: (itemId: string) => void; removePerson: (personId: string) => void;
   /** ถือของ (กดซ้ำตัวเดิม = วางลง/เลิกถือ) · null = เลิกถือ */
   hold: (h: HoldSpec | null) => void;
   /** ของที่ถืออยู่ (holdKey) — ไว้ไฮไลต์ปุ่มในแผง */
@@ -1478,6 +1482,18 @@ function ItemPriceLine({ item }: { item: WhFloorItem }) {
   if (!p) return null;
   return <div className="-mt-1 mb-1 text-xs text-slate-500">{t("ราคาประมาณ", "Est. price")} <span className="font-medium tabular-nums text-slate-700">{baht(p)}</span> <span className="text-slate-400">· {t("ราคากลางโดยประมาณ", "rough estimate")}</span></div>;
 }
+/** พนักงานประจำเครื่อง/โต๊ะนี้ */
+function ItemPeople({ item, api }: { item: WhFloorItem; api: EditApi }) {
+  const list = item.parked ? null : api.peopleAt(item.id);
+  if (!list) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm">
+      <span className="text-xs text-slate-500">{tr("พนักงานประจำ", "Assigned")}</span>
+      {list.map((p) => <span key={p.id} className="inline-flex items-center gap-1 rounded-full bg-violet-50 py-0.5 pl-2.5 pr-1 text-violet-800">{p.label}<button type="button" className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-violet-200" aria-label={tr(`เอา${p.label}ออก`, `Remove ${p.label}`)} title={tr("เอาออก", "Remove")} onClick={() => api.removePerson(p.id)}><Icon value="i:x" /></button></span>)}
+      <button type="button" className={btn} onClick={() => api.pickPerson(item.id)}><Icon value="i:users" />{tr("เลือกคน", "Pick person")}</button>
+    </div>
+  );
+}
 function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[]; binSizes?: WhBoxSize[] }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
@@ -1496,6 +1512,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
           {api.seatBlocked(item) && <p className="text-xs text-amber-700">{tr("เก้าอี้ชนของอื่นหรือผนัง ขยับเครื่องหรือหมุนด้านก่อน", "The chair hits something or a wall. Move or rotate the machine.")}</p>}
         </div>
       )}
+      <ItemPeople item={item} api={api} />
       {isMachine(item.ref) && !item.parked && <button type="button" className={`${btn} mt-1.5 w-full`} onClick={() => api.openSwap(item.id)}><Icon value="i:needle-thread" />{tr("เปลี่ยนชนิดเครื่อง", "Change machine type")}</button>}
       {!def.wall && !item.parked && <WheelField p={item} onChange={(w, l) => api.updateItem(item.id, { wheels: w }, l)} />}
       {hook ? <HookFields key={item.id} item={item} api={api} /> : bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (

@@ -6,6 +6,10 @@ const inv=m=>{const [a,b,c,d,e,f,g,h,i,j,k,l,x,y,z]=[m[0],m[1],m[2],0,m[4],m[5],
 const trs=m=>{const s=[0,4,8].map(o=>Math.hypot(m[o],m[o+1],m[o+2])),R=[0,4,8].map((o,i)=>[m[o]/s[i],m[o+1]/s[i],m[o+2]/s[i]]),[[a,b,c],[d,e,f],[g,h,i]]=R,t=a+e+i;let q;
  if(t>0){const S=Math.sqrt(t+1)*2;q=[(f-h)/S,(g-c)/S,(b-d)/S,S/4]}else if(a>e&&a>i){const S=Math.sqrt(1+a-e-i)*2;q=[S/4,(d+b)/S,(g+c)/S,(f-h)/S]}else if(e>i){const S=Math.sqrt(1+e-a-i)*2;q=[(d+b)/S,S/4,(h+f)/S,(g-c)/S]}else{const S=Math.sqrt(1+i-a-e)*2;q=[(g+c)/S,(h+f)/S,S/4,(b-d)/S]}
  return{t:[m[12],m[13],m[14]],q,s}};
+// ทิ้งจุดที่ไม่มีสามเหลี่ยมใช้ + รวมจุดที่เหมือนกันทุกอย่าง (บางชุดมีจุดลอยหลายหมื่นจุด)
+for(const p of H.parts){const seen=new Map(),o={pos:[],col:[],bi:[],bw:[]};p.idx=p.idx.map(v=>{const c=[p.pos.slice(v*3,v*3+3).map(x=>Math.round(x*2000)/2000),p.col.slice(v*3,v*3+3).map(x=>Math.round(x*255)/255),p.bi.slice(v*4,v*4+4),p.bw.slice(v*4,v*4+4).map(x=>Math.round(x*50)/50)],k=c.join("|");
+ let n=seen.get(k);if(n===undefined){n=seen.size;seen.set(k,n);o.pos.push(...p.pos.slice(v*3,v*3+3));o.col.push(...p.col.slice(v*3,v*3+3));o.bi.push(...c[2]);o.bw.push(...p.bw.slice(v*4,v*4+4))}return n});
+ const t=[];for(let i=0;i<p.idx.length;i+=3){const[x,y,z]=p.idx.slice(i,i+3);if(x!==y&&y!==z&&x!==z)t.push(x,y,z)}p.idx=t;Object.assign(p,o)}
 const used=[...new Set(H.parts.flatMap(p=>p.bi.filter((_,i)=>p.bw[i]>0)))].sort((a,b)=>a-b),J=new Map(used.map((b,i)=>[b,i]));
 let nv=0;const pos=[],col=[],bi=[],bw=[],idx=[];
 for(const p of H.parts){for(const v of p.idx)idx.push(v+nv);const n=p.pos.length/3;for(let i=0;i<n;i++){col.push(...[0,1,2].map(j=>Math.round(p.col[i*3+j]*65535)),65535)}for(const x of p.pos)pos.push(x);p.bi.forEach((b,i)=>{bi.push(p.bw[i]>0?J.get(b):0)});for(let i=0;i<n;i++){const w=[0,1,2,3].map(j=>Math.round(p.bw[i*4+j]*255));w[0]+=255-w.reduce((a,b)=>a+b);bw.push(...w)}nv+=n}

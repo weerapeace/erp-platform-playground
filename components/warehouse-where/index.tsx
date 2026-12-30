@@ -14,7 +14,7 @@
  * ค้นสินค้า = /api/pickers/skus (ระบบค้นกลาง ตัวพิมพ์ตรงขึ้นก่อน) · ที่เก็บ = /api/inventory/where · กติกา lib/warehouse-where
  * ไม่มีเงิน/ต้นทุน — สิทธิ์ดูสต๊อก (stock.view)
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -120,10 +120,12 @@ function NothingPlaced() {
   );
 }
 
-export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = true, className = "" }: {
+export function WarehouseWherePanel({ initialQuery = "", onOpen, extra, autoFocus = true, className = "" }: {
   initialQuery?: string;
   /** กดแถว: ไม่ส่ง = ไปหน้าผัง 3D (ลิงก์ ?loc= / ?box=) · ส่ง = ผู้เรียกพาไปเอง (ในผัง 3D) */
   onOpen?: (p: WherePlace) => void;
+  /** ผลค้นเพิ่มเหนือรายการของ (ผัง 3D: ชื่อพนักงาน) — รับคำที่ค้น */
+  extra?: (query: string) => ReactNode;
   autoFocus?: boolean; className?: string;
 }) {
   const t = useT();
@@ -212,7 +214,7 @@ export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = tru
     <div className={`space-y-3 ${className}`}>
       <div className="space-y-2">
         <ScanInput onScan={(c) => void search(c)} autoFocus={autoFocus} keepFocus={false} paused={busy === "photo"}
-          placeholder={t("พิมพ์รหัส/ชื่อสินค้า หรือยิงบาร์โค้ด แล้วกด Enter", "Type a code/name or scan a barcode, then Enter")} />
+          placeholder={extra ? t("รหัส/ชื่อสินค้า บาร์โค้ด หรือชื่อพนักงาน", "Item code/name, barcode or person") : t("พิมพ์รหัส/ชื่อสินค้า หรือยิงบาร์โค้ด แล้วกด Enter", "Type a code/name or scan a barcode, then Enter")} />
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!!busy} onClick={cap.touch ? cap.openCamera : cap.openLibrary} className={photoBtn}>
             <Icon name="camera" /> {t("ค้นจากรูป", "Search by photo")}
@@ -224,6 +226,7 @@ export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = tru
         </div>
       </div>
 
+      {mode === "text" && query && extra?.(query)}
       {anyPlaced === false && <NothingPlaced />}
 
       {busy ? <LoadingState label={busy === "photo" ? t("กำลังหาจากรูป…", "Searching by photo…") : t("กำลังค้น…", "Searching…")} rows={2} />
@@ -249,11 +252,11 @@ export function WarehouseWherePanel({ initialQuery = "", onOpen, autoFocus = tru
 
 const photoBtn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50";
 
-export function WarehouseWhereModal({ open, onClose, initialQuery = "", onOpen }: { open: boolean; onClose: () => void; initialQuery?: string; onOpen?: (p: WherePlace) => void }) {
+export function WarehouseWhereModal({ open, onClose, initialQuery = "", onOpen, extra }: { open: boolean; onClose: () => void; initialQuery?: string; onOpen?: (p: WherePlace) => void; extra?: (query: string) => ReactNode }) {
   const t = useT();
   return (
     <ERPModal open={open} onClose={onClose} size="lg" title={t("ของอยู่ไหน", "Where is it?")}>
-      {open && <WarehouseWherePanel initialQuery={initialQuery} onOpen={onOpen} />}
+      {open && <WarehouseWherePanel initialQuery={initialQuery} onOpen={onOpen} extra={extra} />}
     </ERPModal>
   );
 }

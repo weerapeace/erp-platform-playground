@@ -12,6 +12,7 @@ import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { lookSig, normalizeShot, type A3dRow, type Avatar3dPhoto } from "@/lib/avatar3d";
 import { dollReady, startDollSync, type DollPage, type DollSync, type DollSyncState, type DollWindow } from "./doll3d-sync";
+import { syncAround } from "./doll3d-around";
 import { postDollPhoto, setDollPhoto, shootDoll, type DollPhotoResult } from "./doll3d-photo";
 
 const Photo3dDialog = dynamic(() => import("./photo-3d-dialog").then((m) => m.Photo3dDialog), { ssr: false });
@@ -63,6 +64,16 @@ export function Doll3dFrame({ photo: hooks, active = true }: { photo?: Doll3dPho
     })();
   }, []);
   useEffect(() => { if (st?.mode !== "ok" || !st.photo?.follow) return; const id = setTimeout(() => follow(), 5000); return () => clearTimeout(id); }, [st?.mode, st?.at, st?.photo, follow]);
+
+  // ตัวฉันในผังโกดัง 3D: หยุดแก้ 6 วิแล้วถ่ายรอบตัวเก็บไว้ (ไม่เกี่ยวกับการใช้เป็นรูปโปรไฟล์)
+  useEffect(() => {
+    if (st?.mode !== "ok" || !active) return;
+    const id = setTimeout(() => {
+      const p = page.current; if (!p) return;
+      try { const s = p.get(); if (s.isNew) return; const { tab: _t, ...look } = s.look; void _t; void syncAround(p, lookSig(look)); } catch { /* รอบหน้า */ }
+    }, 6000);
+    return () => clearTimeout(id);
+  }, [st?.mode, st?.at, active, ready]);
 
   // กลับไปดู 2D: กรอบยังอยู่ แต่ให้รูปโปรไฟล์ตามทันทีเหมือนตอนปิด
   useEffect(() => { if (!active) follow(true); }, [active, follow]);

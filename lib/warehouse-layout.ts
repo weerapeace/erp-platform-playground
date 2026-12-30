@@ -2737,11 +2737,24 @@ export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อข�
   /** ชั้น/ตู้จากคลังที่เก็บของ: ด้านบนวางของได้ = ระดับ "บนสุด" เพิ่ม (2026-12-18) */
   top?: boolean;
   /** เครื่องจักรจากคลัง: เก้าอี้หน้าเครื่อง (ดู lib/warehouse-machines) · ไม่มีค่า = ของเดิมก่อนมีตัวเลือกนี้ */
-  seat?: SeatKind };
+  seat?: SeatKind;
+  /** พนักงานประจำที่เครื่อง/โต๊ะนี้ (id พนักงาน · ดู lib/warehouse-people) */
+  who?: string[] };
+const WHO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** ล้างรายชื่อพนักงานประจำที่ (ไม่ซ้ำ · สูงสุด 8) · ว่าง = null */
+export function cleanWho(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const l = [...new Set(v.filter((x): x is string => typeof x === "string" && WHO_ID.test(x)))].slice(0, 8);
+  return l.length ? l : null;
+}
 export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
 export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
 /** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
 export function cleanBinCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
+  const cfg = cleanCfg(kind, v, ref), who = kind === "pc_desk" || kind === "worktable" || isObjKind(kind) ? cleanWho((v as BinCfg | null)?.who) : null;
+  return who ? { ...cfg, who } : cfg;
+}
+function cleanCfg(kind: WhItemKind, v: unknown, ref?: unknown): BinCfg | null {
   if (kind === "hook_rack") return cleanHookCfg(v);
   if (isObjKind(kind) && catSeatable(ref)) { const s = v && typeof v === "object" ? (v as BinCfg).seat : null; return SEAT_KINDS.includes(s as SeatKind) ? { seat: s as SeatKind } : null; }
   if (isObjKind(kind)) return v && typeof v === "object" && (v as BinCfg).store === true && catStorable(ref) ? { store: true, ...((v as BinCfg).top === true ? { top: true } : {}) } : null;
