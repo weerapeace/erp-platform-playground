@@ -82,7 +82,7 @@ export function FileTypePickerModal({ open, onClose, onDone, initial, confirmTex
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700">{t("ยกเลิก", "Cancel")}</button>
             <button type="button" disabled={!sel.length} onClick={() => onDone(sel, hideLabel ? "" : finalLabel.trim() || autoLabel)}
-              className="h-9 rounded-lg bg-violet-600 px-4 text-sm text-white hover:bg-violet-700 disabled:opacity-50">
+              className="h-9 shrink-0 whitespace-nowrap rounded-lg bg-violet-600 px-4 text-sm text-white hover:bg-violet-700 disabled:opacity-50">
               {confirmText ?? t("วางลงกระดาน", "Place on board")}
             </button>
           </div>

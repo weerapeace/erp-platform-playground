@@ -114,6 +114,9 @@ export const FILE_TYPES: FileTypeDef[] = [
   { ext: "xml",  group: "code", th: "ข้อมูล XML", en: "XML data" },
 ];
 
+/** ตัวที่ใช้บ่อย (ขึ้นก่อนในแผงเลือก) */
+export const COMMON_EXTS = ["jpg", "png", "psd", "ai", "pdf", "cr2", "svg", "docx", "xlsx", "mp4"];
+
 /** ชื่อเรียกอื่นที่หมายถึงตัวเดียวกัน */
 const ALIAS: Record<string, string> = { jpeg: "jpg", jpe: "jpg", tiff: "tif", htm: "html", mpeg: "mp4", m4v: "mp4", aiff: "wav", psdt: "psd" };
 const BY_EXT = new Map(FILE_TYPES.map((d) => [d.ext, d]));

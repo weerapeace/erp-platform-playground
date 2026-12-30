@@ -108,8 +108,26 @@ export const isBoardIconImg = (v: unknown): v is string => typeof v === "string"
 export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ica]:[\w\-.:/#%~]+$/.test(v);
 /** play = กล่องไอคอนที่เป็นไอคอนขยับ (a:) — "loop" ขยับตลอด · ไม่มี = ชี้แล้วขยับ */
 /** uid/eid = กล่อง "คน": user_profiles.id / employees.id (อย่างน้อย 1 ตัว · label = ชื่อที่โชว์) — ไม่เก็บข้อมูลพนักงานอื่นในกระดาน */
-export type FlowNodeData = { uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string; tr?: FlowLabelTr };
+/** fileKind = กล่อง "ไฟล์" แบบประเภทงาน (key ใน lib/file-kinds) · kindLabel = ชื่อประเภทตอนวาง (label ยังเท่ากัน = ชื่อตามชุดกลาง) · icon/exts = สำเนาตอนวาง */
+/** ประเภทย่อย 1 แถวในกล่อง "ไฟล์" (สำเนาตอนติ๊ก · ชื่อล่าสุดดูจาก lib/file-kinds) — key ใช้เป็นจุดต่อเส้นรายแถวแบบเดียวกับข้อในรายการงาน */
+export type FlowFileSub = { key: string; name: string; exts?: string[]; place?: string };
+export type FlowNodeData = { fileKind?: string; kindLabel?: string; /** ประเภทย่อยที่ติ๊กไว้ในกล่อง */ subs?: FlowFileSub[]; /** พับรายการประเภทย่อย */ subsFold?: true; /** กล่องประเภทงาน: โชว์แถวนามสกุล (ไม่มี = ซ่อน) */ showExts?: true; uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string; tr?: FlowLabelTr };
 /** tr = คำแปลชื่อกล่องที่ระบบตั้งให้ (เช่น ผังเริ่มต้น) — เก็บชื่อไทยใน label เสมอ · คนเปิดภาษาอังกฤษเห็น en ตราบที่ label ยังเป็นคำเดิม (th) · แก้ชื่อแล้ว = เห็นที่พิมพ์ (2026-12-20) */
+export const FILE_SUBS_MAX = 20;
+const fileSubsData = (d: { subs?: unknown; subsFold?: unknown }): Pick<FlowNodeData, "subs" | "subsFold"> => {
+  const out: FlowFileSub[] = [];
+  for (const x of Array.isArray(d.subs) ? d.subs : []) {
+    const o = (x ?? {}) as Record<string, unknown>;
+    if (typeof o.key !== "string" || !/^[a-z0-9_-]{1,40}$/.test(o.key) || typeof o.name !== "string" || !o.name.trim() || out.length >= FILE_SUBS_MAX || out.some((s) => s.key === o.key)) continue;
+    const exts = cleanExtList(o.exts);
+    out.push({ key: o.key, name: o.name.trim().slice(0, 60), ...(exts.length ? { exts } : {}), ...(isPlaceKey(o.place) ? { place: o.place } : {}) });
+  }
+  return out.length ? { subs: out, ...(d.subsFold === true ? { subsFold: true as const } : {}) } : {};
+};
+/** ช่องของกล่องไฟล์แบบประเภทงาน (ไม่ใช่/ไม่ถูกต้อง = {}) */
+const cleanFileKindData = (d: Partial<Record<keyof FlowNodeData, unknown>>): Partial<FlowNodeData> =>
+  typeof d.fileKind === "string" && /^[a-z0-9_-]{1,40}$/.test(d.fileKind)
+    ? { fileKind: d.fileKind, ...(typeof d.kindLabel === "string" && d.kindLabel ? { kindLabel: d.kindLabel.slice(0, 60) } : {}), ...(isIconValue(d.icon) ? { icon: d.icon } : {}), ...(d.showExts === true ? { showExts: true as const } : {}), ...fileSubsData(d) } : {};
 export type FlowLabelTr = { th: string; en: string };
 /** ชื่อกล่องที่จะแสดง (ภาษาตามคนดู) — t = useT() / tr() */
 export const shownFlowLabel = (d: Pick<FlowNodeData, "label" | "tr">, t: (th: string, en: string) => string): string => (d.tr && d.tr.th === d.label && d.tr.en ? t(d.label, d.tr.en) : d.label);
@@ -208,6 +226,16 @@ export function nextNodePos(src: Rect, side: FlowSide, size: { w: number; h: num
   return { x: snap(x), y: snap(y) };
 }
 
+/** ที่ว่างใกล้จุดกลางที่สุดสำหรับกล่องใหม่ (ไม่ทับกล่องอื่น) — คืนจุดกลาง · หาไม่ได้ = จุดเดิม */
+export function freeSpotNear(center: { x: number; y: number }, size: { w: number; h: number }, others: Rect[]): { x: number; y: number } {
+  const M = 16, dx = Math.max(GRID, snap(size.w / 2)), dy = Math.max(GRID, snap(size.h / 2));
+  const spots: { x: number; y: number; d: number }[] = [];
+  for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) spots.push({ x: center.x + i * dx, y: center.y + j * dy, d: Math.hypot(i * dx, j * dy) });
+  spots.sort((a, b) => a.d - b.d);
+  const free = spots.find((s) => !others.some((o) => s.x - size.w / 2 < o.x + o.w + M && s.x + size.w / 2 + M > o.x && s.y - size.h / 2 < o.y + o.h + M && s.y + size.h / 2 + M > o.y));
+  return free ? { x: free.x, y: free.y } : { ...center };
+}
+
 const isKind = (v: unknown): v is FlowKind => typeof v === "string" && (FLOW_KINDS as readonly string[]).includes(v);
 const isColor = (v: unknown): v is FlowColor => typeof v === "string" && (FLOW_COLORS as readonly string[]).includes(v);
 const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -248,6 +276,7 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (exts.length) data.exts = exts;
     if (isPlaceKey(d.place)) data.place = d.place;
     if (o.type === "page") Object.assign(data, cleanPageData(d));
+    if (o.type === "file") Object.assign(data, cleanFileKindData(d));
     if (o.type === "storage" && isRuleKey(d.rule)) data.rule = d.rule;
     if (o.type === "todo" || o.type === "bullet") { const items = cleanTodos(d.items); if (items.length) data.items = items; }
     if (o.type === "bullet" && d.num === true) data.num = true;
@@ -456,6 +485,26 @@ export function storageNodeSize(hasPlace: boolean, extCount: number): { w: numbe
   return { w: Math.max(base.w, snap(Math.min(6, extCount) * 23 + 40)), h: snap(base.h + rows * 26 + (hasPlace ? 0 : 20)) };
 }
 
+/** ขนาดกล่องไฟล์แบบประเภทงาน — แคบกว่ากล่องที่เก็บ เส้นจะได้เริ่มชิดไอคอน */
+export function fileKindNodeSize(extCount: number): { w: number; h: number } {
+  return { w: Math.max(120, snap(Math.min(6, extCount) * 23 + 20)), h: storageNodeSize(true, extCount).h };
+}
+
+/** กล่องไฟล์ที่มีประเภทย่อย: หัวกล่อง + แถวสูงคงที่ (บนจอ · เส้น · รูปที่บันทึก ใช้ชุดเดียวกัน) */
+export const FILE_SUB_BOX = { w: 270, head: 52, row: 28, pad: 6 } as const;
+export const hasFileSubs = (d: Partial<FlowNodeData> | undefined): boolean => !!d?.fileKind && !!d.subs?.length;
+export function fileSubsSize(d: Pick<FlowNodeData, "subs" | "subsFold">): { w: number; h: number } {
+  const B = FILE_SUB_BOX;
+  return { w: B.w, h: d.subsFold ? B.head : B.head + (d.subs?.length ?? 0) * B.row + B.pad };
+}
+/** พับ/กางประเภทย่อย — กล่องหด/ยืดตาม · กล่องอื่น = null */
+export function setFileSubsFold(n: Pick<FlowSceneNode, "type" | "data" | "width" | "height">, fold: boolean): { data: FlowNodeData; width: number; height: number } | null {
+  if (n.type !== "file" || !hasFileSubs(n.data)) return null;
+  const data: FlowNodeData = { ...n.data, subsFold: true };
+  if (!fold) delete data.subsFold;
+  return { data, width: n.width, height: fileSubsSize(data).h };
+}
+
 /** กล่องที่อยู่ในกรอบโซนทั้งกล่อง (ไว้ย้ายตามตอนลากกรอบ) — ไม่นับตัวกรอบเอง */
 export function nodesInsideZone(zone: Pick<FlowSceneNode, "id" | "position" | "width" | "height">, nodes: Pick<FlowSceneNode, "id" | "position" | "width" | "height">[]): string[] {
   const x0 = zone.position.x, y0 = zone.position.y, x1 = x0 + zone.width, y1 = y0 + zone.height;
@@ -484,7 +533,8 @@ const clampIconScale = (s: number) => Math.min(ICON_SCALE_MAX, Math.max(ICON_SCA
 /** ขนาดกล่องตอนไอคอน 100% · null = กล่องนี้ไม่มีไอคอนให้ปรับ */
 export function iconBoxBaseSize(n: IconBoxLike): { w: number; h: number } | null {
   const exts = n.data.exts?.length ?? 0;
-  if (n.type === "file") return fileNodeSize(exts);
+  if (n.type === "file" && hasFileSubs(n.data)) return null;   // มีรายการย่อย = แถวสูงคงที่ ไม่มีไอคอนให้ปรับขนาด
+  if (n.type === "file") return n.data.fileKind ? fileKindNodeSize(n.data.showExts ? exts : 0) : fileNodeSize(exts);   // ประเภทงาน = ไอคอนใหญ่ 1 ตัว + แถวนามสกุล
   if (n.type === "storage") {
     const place = isPlaceKey(n.data.place);
     return place || exts ? storageNodeSize(place, exts) : null;
@@ -545,9 +595,22 @@ export function resizeIconBox(n: IconBoxSized & Pick<FlowSceneNode, "position">,
 /** เปลี่ยนไอคอน/ประเภทไฟล์ของกล่องเดิม → ขยายกล่องให้พอดี โดยไอคอนคงขนาดเดิม (ไม่ย่อกล่อง) */
 export function refitIconBox(prev: IconBoxSized, nextData: FlowNodeData): { width: number; height: number } {
   const s = iconBoxBaseSize(prev) ? flowIconScale(prev) : 1;
+  const had = hasFileSubs(prev.data);
+  if (hasFileSubs(nextData)) { const z = fileSubsSize(nextData); return { width: had ? Math.max(prev.width, z.w) : z.w, height: z.h }; }
   const base = iconBoxBaseSize({ type: prev.type, data: nextData });
+  if (base && had) return { width: base.w, height: base.h };
   if (!base) return { width: prev.width, height: prev.height };
   return { width: Math.max(prev.width, Math.round(base.w * s)), height: Math.max(prev.height, Math.round(base.h * s)) };
+}
+
+/** เปิด/ปิดแถวนามสกุลของกล่องไฟล์แบบประเภทงาน — กล่องยืด/หดตาม ไอคอนขนาดเดิม · กล่องอื่น = null */
+export function setFileExtsShown(n: IconBoxSized, on: boolean): { data: FlowNodeData; width: number; height: number } | null {
+  if (n.type !== "file" || !n.data.fileKind) return null;
+  const data: FlowNodeData = { ...n.data, showExts: true };
+  if (!on) delete data.showExts;
+  if (!!n.data.showExts === on || hasFileSubs(data)) return { data, width: n.width, height: n.height };
+  const s = flowIconScale(n), b = iconBoxBaseSize({ type: n.type, data })!;
+  return { data, width: Math.round(b.w * s), height: Math.round(b.h * s) };
 }
 
 /** สร้างกล่องใหม่ตามชนิด (ตำแหน่งชิดตาราง) */
@@ -556,7 +619,7 @@ export function makeFlowNode(kind: FlowKind, at: { x: number; y: number }, t: (t
   const exts = kind === "file" || kind === "storage" ? cleanExtList(data?.exts) : [];
   const place = kind === "storage" && isPlaceKey(data?.place) ? data!.place! : "";
   const shp = kind === "shape" ? flowShapeOf(data?.shape) : null;
-  const { w, h } = kind === "file" ? fileNodeSize(exts.length) : place ? STORAGE_ICON_SIZE : shp ? { w: shp.w, h: shp.h } : { w: meta.w, h: meta.h };
+  const { w, h } = kind === "file" ? (data && hasFileSubs(data) ? fileSubsSize(data) : data?.fileKind ? fileKindNodeSize(data.showExts ? exts.length : 0) : fileNodeSize(exts.length)) : place ? STORAGE_ICON_SIZE : shp ? { w: shp.w, h: shp.h } : { w: meta.w, h: meta.h };
   const defLabel = shp ? t(shp.th, shp.en) : place ? t(storagePlaceOf(place)!.th, storagePlaceOf(place)!.en) : t(meta.th, meta.en);
   return {
     id: newFlowId("n"), type: kind,
@@ -564,6 +627,7 @@ export function makeFlowNode(kind: FlowKind, at: { x: number; y: number }, t: (t
     width: w, height: h,
     data: {
       label: data?.label ?? defLabel, ...(data?.color ? { color: data.color } : {}), ...(data?.path ? { path: data.path } : {}), ...(exts.length ? { exts } : {}), ...(place ? { place } : {}),
+      ...(kind === "file" && data ? cleanFileKindData(data) : {}),
       ...(kind === "page" && data ? cleanPageData(data as Record<string, unknown>) : {}),
       ...(kind === "todo" ? { label: data?.label ?? t("สิ่งที่ต้องทำ", "To do"), items: cleanTodos(data?.items) } : {}),
       ...(kind === "bullet" ? { label: data?.label ?? t("หัวข้อ", "Points"), items: cleanTodos(data?.items), ...(data?.num ? { num: true } : {}) } : {}),
@@ -638,6 +702,11 @@ export function handlePoint(n: Pick<FlowSceneNode, "position" | "width" | "heigh
   const { x, y } = n.position; const w = n.width; const hh = n.height;
   const item = itemOfHandle(h);
   if (item) {   // ข้อในรายการงาน: ริมขวา ตามแถวของข้อ (ประมาณ — หัวการ์ด ~38px · แถวละ ~22px)
+    const subs = n.data?.fileKind ? n.data.subs ?? [] : [];
+    if (subs.length) {   // ประเภทย่อยของกล่องไฟล์: แถวสูงคงที่ · พับอยู่ = กลางหัวกล่อง
+      const l = itemSideOf(h) === "l", at = subs.findIndex((r) => r.key === item), B = FILE_SUB_BOX;
+      return { x: l ? x : x + w, y: n.data?.subsFold || at < 0 ? y + B.head / 2 : y + B.head + at * B.row + B.row / 2, side: l ? "l" : "r" };
+    }
     const idx = Math.max(0, (n.data?.items ?? []).findIndex((i) => i.id === item));
     const left = itemSideOf(h) === "l";
     return { x: left ? x : x + w, y: Math.min(y + hh - 8, y + 38 + idx * 22 + 11), side: left ? "l" : "r" };

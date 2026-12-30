@@ -9,8 +9,10 @@
 import { useEffect, useState } from "react";
 import { FlowchartBoard } from "@/components/flowchart-board";
 import type { FlowScene } from "@/lib/flowchart";
+import { cleanFileKinds, readFileKindSet } from "@/lib/file-kinds";
 
 const KEY = "flowchart-board-preview";
+const KINDS_KEY = "flowchart-board-preview:file-kinds";
 
 /** เมนูตัวอย่าง (ป๊อปเลือก "หน้าใน ERP") — ของจริงมาจาก /api/menu + /api/menu/apps */
 const MOCK_APPS = [
@@ -37,6 +39,15 @@ function installMock(viewer: boolean) {
     const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
     if (path === "/api/menu") return json({ data: MOCK_MENUS, error: null });
     if (path === "/api/menu/apps") return json({ data: MOCK_APPS, error: null });
+    if (path === "/api/flowchart/file-kinds") {
+      let set = readFileKindSet(null);
+      try { set = readFileKindSet(JSON.parse(localStorage.getItem(KINDS_KEY) ?? "null")); } catch { /* ใช้ชุดเริ่มต้น */ }
+      if ((init?.method ?? "GET").toUpperCase() === "PUT") {
+        set = { rev: set.rev + 1, kinds: cleanFileKinds(JSON.parse(String(init?.body ?? "{}")).kinds) };
+        localStorage.setItem(KINDS_KEY, JSON.stringify(set));
+      }
+      return json({ data: set, can_edit: !viewer, error: null });
+    }
     if (!url.includes("/api/canvas-sketch")) return orig(input, init);
     let st: { scene: unknown; rev: number } = { scene: null, rev: 0 };
     try { st = JSON.parse(localStorage.getItem(KEY) ?? "") ?? st; } catch { /* ว่าง */ }

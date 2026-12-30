@@ -13,6 +13,8 @@ import { PrintFrame, printReportHtmlInNewWindow } from "@/components/report";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { flowSceneToHtml } from "@/components/flowchart-board/export-html";
 import { apiFetch } from "@/lib/api";
+import { applyFileKinds } from "@/lib/file-kinds";
+import { useFileKinds } from "@/components/flowchart-board/use-file-kinds";
 import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { buildReportHtmlMulti, type ReportTemplate } from "@/lib/template";
@@ -64,11 +66,15 @@ function FlowchartPrint() {
     return () => { alive = false; };
   }, [type, id]);
 
+  // กล่องไฟล์แบบประเภทงาน → ชื่อ/ไอคอนล่าสุดจากชุดกลาง (โหลดไม่ได้ = ใช้สำเนาในกล่อง)
+  const hasKinds = !!scene?.nodes.some((n) => n.data.fileKind);
+  const kinds = useFileKinds(hasKinds);
+  const waiting = hasKinds && !kinds.set && !kinds.error;
   const html = useMemo(() => {
-    if (!scene) return "";
+    if (!scene || waiting) return "";
     const printed = new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
-    return buildReportHtmlMulti(TEMPLATE, [{ title: name, printed_at: printed, body: flowchartPrintBody(scene) }], name);
-  }, [scene, name]);
+    return buildReportHtmlMulti(TEMPLATE, [{ title: name, printed_at: printed, body: flowchartPrintBody(applyFileKinds(scene, kinds.set?.kinds ?? null, (th) => th)) }], name);
+  }, [scene, name, waiting, kinds.set]);
 
   useEffect(() => {
     if (!html) return;
@@ -80,7 +86,7 @@ function FlowchartPrint() {
   }, [html]);
 
   if (err) return <div className="min-h-screen bg-slate-100 p-6"><ErrorState title="พิมพ์แผนผังไม่ได้" hint={err} /></div>;
-  if (!scene) return <div className="min-h-screen bg-slate-100 p-6"><LoadingState className="text-sm" /></div>;
+  if (!scene || waiting) return <div className="min-h-screen bg-slate-100 p-6"><LoadingState className="text-sm" /></div>;
   return (
     <div className="min-h-screen bg-slate-100 py-4">
       <div className="mx-auto mb-3 flex max-w-[1180px] flex-wrap items-center gap-2 px-4">

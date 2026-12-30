@@ -27,6 +27,13 @@ import { FileTypeIcon, FileTypePickerModal } from "@/components/file-type-icon";
   onDone={(exts, label) => save(exts, label)} />
 ```
 
+ช่องเลือกนามสกุลแบบกะทัดรัด (ป้ายเล็ก กดแล้วมีแผงเล็กให้ติ๊ก · ค้นหา · พิมพ์เพิ่มเองได้) ใช้ในแถว/ฟอร์มที่มีหลายแถว:
+
+```tsx
+import { ExtPickField } from "@/components/file-type-icon/ext-picker";
+<ExtPickField value={exts} onChange={setExts} max={12} className="w-[140px]" />
+```
+
 ตอนต้องการ SVG เป็นข้อความ (เช่น ทำรูป/ส่งออก) → `fileTypeSvg(ext, size)` จาก `lib/file-types` (ตัวเดียวกับบนจอ)
 
 ## กลุ่มและนามสกุล (65 ชนิด)

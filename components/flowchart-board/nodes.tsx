@@ -3,7 +3,7 @@
 // กล่อง + เส้นของกระดาน flowchart กลาง (ใช้ภายใน components/flowchart-board เท่านั้น)
 // สี/ขนาด/ชนิด อ่านจาก lib/flowchart (FLOW_PALETTE / FLOW_KIND_META) — ที่เดียวกับตอนบันทึกเป็นรูป
 
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, NodeToolbar, Position, useReactFlow, useStore, useUpdateNodeInternals, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { flowEdgePath } from "./edge-path";
 import { Icon } from "@/components/icon";
@@ -23,7 +23,7 @@ import { richToPlain as richPlain } from "@/lib/flowchart-rich";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { splitIconColor } from "@/lib/icon-registry";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
-import { DEFAULT_TODO_TAGS, sortTodosByTag, itemHandleId, itemOfHandle, type FlowTodoTag } from "@/lib/flowchart";
+import { FILE_SUB_BOX, fileSubsSize, hasFileSubs, type FlowFileSub, DEFAULT_TODO_TAGS, sortTodosByTag, itemHandleId, itemOfHandle, type FlowTodoTag } from "@/lib/flowchart";
 import { bentEdgePath, cleanBend, edgeRuns, isWorkStatus, type FlowEdgeAnim, type FlowEdgeBend, type FlowWorkStatus } from "@/lib/flowchart";
 import { PERSON_ROLE_META, isPersonRole } from "@/lib/flowchart";
 import { OwnerBadge, RoleSwitch } from "./person-node";
@@ -125,6 +125,7 @@ const RichInline = ({ html, text, className = "" }: { html?: string; text: strin
 import { FLOW_STYLE_EDGE, effectiveStyle, flowStyleBoxCss, flowStyleLook, type FlowStyleKey, type FlowStyleLook } from "@/lib/flowchart-styles";
 /** สีตัวหนังสือตามสไตล์กล่อง (null = ตามชุดสีปกติ) */
 const ToneCtx = createContext<{ text: string; sub: string } | null>(null);
+import { fileKindOwnName, fileKindView, type FileKind } from "@/lib/file-kinds";
 import { themePalette } from "@/lib/flowchart-themes";
 /** สีทั้ง 7 ตามชุดสีของกระดาน */
 const usePal = () => themePalette(useBoard().boardTheme);
@@ -164,6 +165,10 @@ export type FlowBoardActions = {
   clearAutoEdit: () => void;
   /** กล่อง "ไฟล์" (และไฟล์ที่เก็บในกล่อง "ที่เก็บ"): เปิดป๊อปเลือกประเภทไฟล์ */
   editFileTypes: (id: string) => void;
+  /** ชุดประเภทงานของไฟล์ (lib/file-kinds) · null = ยังไม่โหลด → ใช้สำเนาในกล่อง */
+  fileKinds: FileKind[] | null;
+  /** พับ/กางรายการประเภทย่อยของกล่องไฟล์ */
+  foldFileSubs: (ids: string[], fold: boolean) => void;
   /** กล่อง "ที่เก็บ": เปิดป๊อปเลือกไอคอนที่เก็บ (Google Drive · R2 · NAS ...) */
   editPlace: (id: string) => void;
   /** กล่อง "หน้าใน ERP": เปิดป๊อปเลือกหน้าจากเมนูจริง (components/menu-page-picker) */
@@ -254,6 +259,71 @@ function LabelText({ label, color, align = "center" }: { label: string; color: F
     <div className="pointer-events-none w-full whitespace-pre-wrap break-words leading-snug" style={{ textAlign: align }}>
       <div className="text-[13px] font-semibold" style={{ color: pal.text }}>{title || "\u00a0"}</div>
       {sub && <div className="mt-0.5 text-[11px]" style={{ color: pal.sub }}>{sub}</div>}
+    </div>
+  );
+}
+
+/** ช่องพิมพ์ชื่อใต้ประเภทไฟล์ (ดับเบิลคลิก) — Enter/คลิกข้างนอก = เสร็จ · Esc = ยกเลิก (null) · ว่าง = ไม่มีชื่อ */
+function KindNameInput({ initial, onDone, left }: { initial: string; onDone: (name: string | null) => void; left?: boolean }) {
+  const { t } = useBoard();
+  const [v, setV] = useState(initial);
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  const finish = (name: string | null) => { if (done.current) return; done.current = true; onDone(name); };
+  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  return (
+    <input ref={ref} value={v} maxLength={80} onChange={(e) => setV(e.target.value)} onBlur={() => finish(v.trim())}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter") { e.preventDefault(); finish(v.trim()); }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(null); }
+      }}
+      onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+      aria-label={t("ชื่อใต้ประเภท", "Name under the kind")} placeholder={t("ใส่ชื่อ", "Add a name")}
+      className={`nodrag nopan pointer-events-auto h-6 w-full min-w-[110px] rounded-md border border-violet-300 bg-white px-1.5 ${left ? "" : "text-center"} text-[12px] text-slate-800 outline-none focus:ring-2 focus:ring-violet-200`} />
+  );
+}
+
+/** กล่องไฟล์ที่มีประเภทย่อย: หัว (ไอคอน · ประเภท · ชื่อเอง · ปุ่มพับ) + แถวละประเภทย่อย (ชื่อ · นามสกุล · ที่เก็บ) — ลากเส้นจากแต่ละแถวได้
+ *  ความสูงแถวคงที่ = FILE_SUB_BOX (จุดเริ่มเส้นในรูปที่บันทึกคิดจากค่าเดียวกัน) · พับอยู่ = เส้นทุกแถวออกจากหัวกล่อง */
+function FileSubCard({ id, rows, fold, icon, kindName, name, color, fill, text, selected }: { id: string; rows: FlowFileSub[]; fold: boolean; icon: string; kindName: string; name: ReactNode; color: string; fill: string; text: string; selected: boolean }) {
+  const { t, readOnly, foldFileSubs, itemLinks, linkFrom } = useBoard();
+  const updateInternals = useUpdateNodeInternals();
+  const order = rows.map((r) => r.key).join("|");
+  useEffect(() => { updateInternals(id); }, [order, fold, updateInternals, id]);
+  const handles = (key: string) => (["r", "l"] as const).map((side) => {
+    const hid = itemHandleId(key, side);
+    return (
+      <Handle key={hid} id={hid} type="source" position={side === "l" ? Position.Left : Position.Right} isConnectable={!readOnly && !fold}
+        className={`fc-h ${fold ? "!opacity-0" : "fc-item-h"} ${side === "l" ? "fc-item-h-l" : ""} ${!fold && itemLinks(id, key, side).length ? "fc-item-h-on" : ""} ${linkFrom?.nodeId === id && linkFrom.handle === hid ? "fc-item-h-pick" : ""}`}
+        title={t("ลากเส้นจากแถวนี้ · แตะ = เลือกแล้วแตะกล่องปลายทาง", "Drag a line from this row · tap, then tap the target box")} />
+    );
+  });
+  return (
+    <div className="relative h-full w-full text-left" style={{ color: text }}>
+      <div className="absolute inset-0 rounded-xl shadow-sm" style={{ background: fill, border: `1.5px solid ${color}` }} />
+      <div className="relative flex items-center gap-2 px-2.5" style={{ height: FILE_SUB_BOX.head }}>
+        <Icon value={icon} size={30} animate={selected ? "loop" : "hover"} className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-semibold leading-tight">{kindName}</div>
+          {name}
+        </div>
+        <button type="button" aria-expanded={!fold} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); foldFileSubs([id], !fold); }}
+          title={fold ? t("กางรายการย่อย", "Expand the list") : t("พับรายการย่อย", "Collapse the list")} aria-label={fold ? t("กางรายการย่อย", "Expand the list") : t("พับรายการย่อย", "Collapse the list")}
+          className="nodrag nopan inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11.5px] opacity-70 hover:bg-black/5 hover:opacity-100">{rows.length}<Icon value={fold ? "i:chevron-down" : "i:chevron-up"} /></button>
+        {fold && rows.map((r) => <Fragment key={r.key}>{handles(r.key)}</Fragment>)}
+      </div>
+      {!fold && rows.map((r) => {
+        const p = storagePlaceOf(r.place);
+        return (
+          <div key={r.key} className="group relative flex items-center gap-1.5 border-t border-black/5 px-2.5 text-[12px]" style={{ height: FILE_SUB_BOX.row }}>
+            <span className="min-w-0 flex-1 truncate" title={r.name}>{r.name}</span>
+            {!!r.exts?.length && <span className="flex shrink-0 gap-0.5">{r.exts.slice(0, 3).map((e) => <FileTypeIcon key={e} ext={e} size={18} title={e.toUpperCase()} />)}</span>}
+            {p && <span className="inline-flex max-w-[96px] shrink-0 items-center gap-1 text-[11px] opacity-75" title={t(`เก็บที่ ${p.th}`, `Store in ${p.en}`)}><span aria-hidden="true">→</span><span className="truncate">{t(p.th, p.en).split(" / ")[0]}</span></span>}
+            {handles(r.key)}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -385,7 +455,8 @@ export function FlowTools({ ids, single }: { ids: string[]; single?: { kind: Flo
           <Icon value="i:category" />{t("รูปทรง", "Shape")}
         </button>
       )}
-      {single && <button type="button" className={btn} onClick={single.onEdit} title={single.kind === "file" ? t("เลือกประเภทไฟล์ / แก้ชื่อ (หรือดับเบิลคลิกกล่อง)", "Choose file types / rename (or double-click)") : t("แก้ข้อความ (หรือดับเบิลคลิกกล่อง)", "Edit text (or double-click)")}><Icon value="i:pencil" />{t("แก้", "Edit")}</button>}
+      {single && <button type="button" className={btn} onClick={single.onEdit} title={single.data.fileKind ? t("ใส่/แก้ชื่อใต้ประเภท (หรือดับเบิลคลิกกล่อง)", "Add or edit the name (or double-click)") : single.kind === "file" ? t("เลือกประเภทไฟล์ / แก้ชื่อ (หรือดับเบิลคลิกกล่อง)", "Choose file types / rename (or double-click)") : t("แก้ข้อความ (หรือดับเบิลคลิกกล่อง)", "Edit text (or double-click)")}><Icon value="i:pencil" />{t("แก้", "Edit")}</button>}
+      {single?.data.fileKind && <button type="button" className={btn} onClick={() => editFileTypes(ids[0])} title={t("เปลี่ยนประเภทไฟล์", "Change file kind")}><Icon value="i:files" />{t("ประเภท", "Kind")}</button>}
       {single?.kind === "storage" && (
         <>
           <button type="button" className={btn} onClick={() => editPlace(ids[0])} title={t("เลือกไอคอนที่เก็บ เช่น Google Drive · R2 · NAS", "Choose a storage icon, e.g. Google Drive · R2 · NAS")}><Icon value="i:database" />{t("ไอคอน", "Icon")}</button>
@@ -853,7 +924,7 @@ function ShapeBg({ kind, color, fill, stroke, shape, look }: { kind: FlowKind; c
 /** กล่องทุกชนิด (ชนิดดูจาก type ของโหนด) */
 export function FlowNodeView({ id, type, data, selected, width, height }: NodeProps<FlowRFNode>) {
   const PAL = usePal();
-  const { readOnly, t, updateData, growNode, autoEditId, clearAutoEdit, openFolder, selectedIds, editFileTypes, editPage, openPage, pageInfo, ruleCheck, editRule, boardStyle, peekPage, openPagePreview, capturePage, capturingId, nodeBadge } = useBoard();
+  const { readOnly, t, updateData, growNode, autoEditId, clearAutoEdit, openFolder, selectedIds, editFileTypes, editPage, openPage, pageInfo, ruleCheck, editRule, boardStyle, peekPage, openPagePreview, capturePage, capturingId, nodeBadge, fileKinds } = useBoard();
   const kind = type as FlowKind;
   const extraBadge = kind === "zone" ? null : nodeBadge?.(id) ?? null;
   const onlyMe = selected && selectedIds.length === 1;   // เลือกหลายกล่อง → ใช้แถบกลุ่มแทน
@@ -865,8 +936,8 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
   const [editing, setEditing] = useState(false);
   const [typing, setTyping] = useState(false);   // กำลังพิมพ์ในช่องจัดรูปแบบของกล่อง → แถบเครื่องมือกล่องหลบ
   const meta = FLOW_KIND_META[kind];
-  // กล่องไฟล์ = ป๊อปเลือกประเภท · กล่องหน้าใน ERP ที่ยังไม่ได้เลือกหน้า = ป๊อปเลือกหน้า (เลือกแล้ว = แก้ข้อความ)
-  const startEdit = () => (kind === "file" ? editFileTypes(id) : kind === "page" && !data.href ? editPage(id) : setEditing(true));
+  // กล่องไฟล์แบบประเภทงาน = พิมพ์ชื่อใต้ประเภทในกล่องเลย · แบบนามสกุล = ป๊อปเลือกประเภท · กล่องหน้าใน ERP ที่ยังไม่ได้เลือกหน้า = ป๊อปเลือกหน้า (เลือกแล้ว = แก้ข้อความ)
+  const startEdit = () => (kind === "file" && !data.fileKind ? editFileTypes(id) : kind === "page" && !data.href ? editPage(id) : setEditing(true));
   useEffect(() => { if (autoEditId === id && !readOnly) { clearAutoEdit(); startEdit(); } }, [autoEditId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const place = kind === "storage" ? storagePlaceOf(data.place) : null;
@@ -906,7 +977,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
     : { background: data.fill ?? pal.fill, border: `2px solid ${data.stroke ?? pal.stroke}`, borderRadius: kind === "start" ? 999 : kind === "note" ? 4 : 10 };
   const fontFamily = data.font ?? look?.font;
   // ระยะขอบข้อความ (ข้าวหลามตัด/ทรงกระบอก ต้องเว้นมากกว่า)
-  const pad = kind === "shape" ? flowShapeOf(data.shape).pad : kind === "todo" || kind === "bullet" || kind === "auto" ? "0" : frameless ? "4px 6px" : kind === "question" ? "18% 22%" : kind === "storage" ? "22% 10% 10%" : kind === "note" ? "10px 12px" : "6px 12px";
+  const pad = kind === "shape" ? flowShapeOf(data.shape).pad : kind === "todo" || kind === "bullet" || kind === "auto" ? "0" : kind === "file" && hasFileSubs(data) ? "0" : frameless ? "4px 6px" : kind === "question" ? "18% 22%" : kind === "storage" ? "22% 10% 10%" : kind === "note" ? "10px 12px" : "6px 12px";
 
   // ไอคอนโตตามกล่อง (lib/flowchart flowIconSizes — สูตรเดียวกับตอนบันทึกเป็นรูป)
   const iconBase = iconBoxBaseSize({ type: kind, data });
@@ -997,6 +1068,27 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
     content = <AutoCard id={id} data={data} color={color} width={width} height={height} editingTitle={editing} onTitleDone={() => setEditing(false)} />;
   } else if (kind === "todo") {
     content = <TodoList id={id} data={data} color={color} width={width} height={height} editingTitle={editing} onTitleDone={() => setEditing(false)} />;
+  } else if (kind === "file" && data.fileKind) {
+    // ประเภทงาน: ไอคอนขยับตอนชี้ · เลือกกล่องอยู่ = ขยับวน (มือถือ = แตะ) · ชื่อ/ไอคอน/นามสกุลจากชุดกลางล่าสุด
+    const v = fileKindView(data, fileKinds, t)!;
+    const nameInput = editing && <KindNameInput left={!!v.subs} initial={fileKindOwnName(data)} onDone={(name) => {
+      setEditing(false);
+      const kindName = data.kindLabel ?? splitFlowLabel(v.label).title;
+      if (name !== null && name !== fileKindOwnName(data)) updateData(id, { label: name || kindName, kindLabel: kindName, rich: undefined, tr: undefined });
+    }} />;
+    const { title: kindName, sub: ownName } = splitFlowLabel(v.label);
+    content = v.subs ? (
+      <FileSubCard id={id} rows={v.subs} fold={!!data.subsFold} icon={v.icon} selected={!!selected} kindName={kindName}
+        name={nameInput || (ownName && <div className="truncate text-[12px] leading-tight opacity-80" title={ownName}>{ownName}</div>)}
+        color={data.stroke ?? (data.color ? pal.stroke : splitIconColor(v.icon).color ?? "#94a3b8")} fill={data.fill ?? (data.color ? pal.fill : "#ffffff")} text={data.color ? pal.text : "#1e293b"} />
+    ) : (
+      <div className="pointer-events-none flex w-full flex-col items-center gap-1">
+        <Icon value={v.icon} size={icons.place} animate={selected ? "loop" : "hover"} />
+        <LabelText label={editing ? splitFlowLabel(v.label).title : v.label} color={data.color ? color : "slate"} />
+        {nameInput}
+        <ExtRow exts={v.exts} size={icons.ext} />
+      </div>
+    );
   } else if (kind === "file") {
     const exts = data.exts?.length ? data.exts : [""];
     const size = icons.file;
@@ -1015,8 +1107,8 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
     <>
       {!readOnly && <NodeResizer isVisible={selected && !editing}
         keepAspectRatio={kind === "icon" || kind === "appicon"}   // กล่องไอคอน: ลากมุม = ไอคอนโตตามสัดส่วน กรอบพอดีไอคอนเสมอ
-        minWidth={iconBase ? Math.round(iconBase.w * ICON_SCALE_MIN) : kind === "question" ? 120 : 80}
-        minHeight={iconBase ? Math.round(iconBase.h * ICON_SCALE_MIN) : kind === "question" ? 70 : 40}
+        minWidth={hasFileSubs(data) ? 210 : iconBase ? Math.round(iconBase.w * ICON_SCALE_MIN) : kind === "question" ? 120 : 80}
+        minHeight={hasFileSubs(data) ? fileSubsSize(data).h : iconBase ? Math.round(iconBase.h * ICON_SCALE_MIN) : kind === "question" ? 70 : 40}
         lineClassName="fc-resize-line" handleClassName="fc-resize-handle" />}
       {!readOnly && (
         <NodeToolbar isVisible={onlyMe && !editing && !typing} position={Position.Top} offset={10}>
@@ -1026,9 +1118,10 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
       <div
         onFocusCapture={(e) => { if ((e.target as HTMLElement).isContentEditable) setTyping(true); }}
         onBlurCapture={(e) => { if (!isInTextBar(e.relatedTarget) && !(e.relatedTarget instanceof HTMLElement && e.relatedTarget.isContentEditable)) setTyping(false); }}
-        className={`fc-node relative flex h-full w-full justify-center ${kind === "note" || kind === "todo" || kind === "bullet" || kind === "auto" ? "items-start" : "items-center"} ${frameless ? "fc-frameless" : ""}`}
+        data-anim-hover={kind === "file" || kind === "icon" || kind === "appicon" ? "" : undefined}   // ชี้ตรงไหนของกล่องก็ขยับ (ไอคอน Lottie ฟังจากตัวครอบนี้)
+        className={`fc-node relative flex h-full w-full justify-center ${kind === "note" || kind === "todo" || kind === "bullet" || kind === "auto" || hasFileSubs(data) ? "items-start" : "items-center"} ${frameless ? "fc-frameless" : ""}`}
         style={{ ...boxStyle, padding: pad, ...(fontFamily ? { fontFamily: `"${fontFamily}", sans-serif` } : {}), ...(look?.upper ? { textTransform: "uppercase" } : {}), ...(look?.letter ? { letterSpacing: look.letter } : {}) }}
-        title={kind === "folder" ? t(meta.hintTh, meta.hintEn) : kind === "page" && data.href ? t(`ดับเบิลคลิก = เปิดหน้า ${data.href}`, `Double-click to open ${data.href}`) : undefined}
+        title={kind === "folder" ? t(meta.hintTh, meta.hintEn) : kind === "page" && data.href ? t(`ดับเบิลคลิก = เปิดหน้า ${data.href}`, `Double-click to open ${data.href}`) : data.fileKind && !readOnly ? t("ดับเบิลคลิก = ใส่/แก้ชื่อ", "Double-click to add or edit the name") : undefined}
         onDoubleClick={(e) => {
           if (kind === "folder") { if (data.path) openFolder(data.path); return; }   // โฟลเดอร์: ดับเบิลคลิก = เปิด (แก้ผ่านปุ่ม "แก้")
           if (kind === "page" && data.href) { e.stopPropagation(); openPage(data.href); return; }   // หน้าใน ERP: ดับเบิลคลิก = เปิดหน้า (แก้ผ่านปุ่มบนแถบ)
@@ -1037,9 +1130,9 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
         }}
       >
         {!frameless && <ShapeBg kind={kind} color={color} fill={data.fill} stroke={data.stroke} shape={data.shape} look={look ?? undefined} />}
-        <ToneCtx.Provider value={look ? { text: look.text, sub: look.sub } : null}><div className="relative z-[1] flex w-full justify-center">{content}</div></ToneCtx.Provider>
+        <ToneCtx.Provider value={look ? { text: look.text, sub: look.sub } : null}><div className={`relative z-[1] flex w-full justify-center ${hasFileSubs(data) ? "h-full" : ""}`}>{content}</div></ToneCtx.Provider>
         {kind === "storage" && data.rule && <RuleChip check={ruleCheck(data)} onClick={readOnly ? undefined : () => editRule(id)} />}
-        {editing && kind !== "todo" && kind !== "bullet" && kind !== "auto" && (
+        {editing && !(kind === "file" && data.fileKind) && kind !== "todo" && kind !== "bullet" && kind !== "auto" && (
           kind === "folder" || kind === "file"
             ? <InlineEditor initial={data} folder={kind === "folder"} boxW={width} boxH={height}
                 onDone={(patch, size) => { setEditing(false); if (patch) updateData(id, patch); if (patch && size) growNode(id, size.w, size.h); }} />

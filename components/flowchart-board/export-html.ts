@@ -12,8 +12,9 @@ import { AUTO_STATUS_META, autoPickLabel } from "@/lib/flow-automation";
 import { flowShapeOf, flowShapeSvg } from "@/lib/flowchart-shapes";
 import { themePalette } from "@/lib/flowchart-themes";
 import { FLOW_STYLE_EDGE, effectiveStyle, flowStyleBoxCss, flowStyleLook, type FlowStyleKey } from "@/lib/flowchart-styles";
-import { bentEdgePath } from "@/lib/flowchart";
+import { FILE_SUB_BOX, bentEdgePath, hasFileSubs } from "@/lib/flowchart";
 import { erpIconDef } from "@/lib/erp-icons";
+import { stillIconValue } from "@/lib/file-kinds";
 import { splitIconColor } from "@/lib/icon-registry";
 import { bulletMarks, visibleTodos } from "@/lib/flowchart";
 import { DEFAULT_TODO_TAGS, type FlowTodoTag, FLOW_PALETTE, todoProgress, edgeShapeOf, flowIconSizes, flowSceneBounds, handlePoint, nodeColor, splitFlowLabel, type FlowScene, type FlowSceneNode } from "@/lib/flowchart";
@@ -56,7 +57,24 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
   const col = (inner: string, gap = 4) => `<div style="display:flex;flex-direction:column;align-items:center;gap:${gap}px;width:100%">${inner}</div>`;
   const icons = flowIconSizes(n);   // ไอคอนโตตามกล่อง — สูตรเดียวกับบนจอ
   let text: string;
-  if (n.type === "file") {
+  if (n.type === "file" && n.data.fileKind) {
+    // ประเภทงาน: รูปนิ่ง = ไอคอนเส้นที่ใกล้เคียง (ผู้เรียกใส่ชื่อ/ไอคอนล่าสุดให้แล้วด้วย applyFileKinds)
+    const { value, color: hex } = splitIconColor(stillIconValue(n.data.icon, (k) => !!erpIconDef(k)));
+    const d = erpIconDef(value.slice(2))?.d ?? [];
+    const svg = (z: number) => `<svg width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="${hex ?? "#475569"}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d.map((x) => `<path d="${x}"/>`).join("")}</svg>`;
+    if (hasFileSubs(n.data)) {
+      // ประเภทย่อย: หัว + แถวสูงคงที่ (FILE_SUB_BOX) ให้ตรงกับจุดเริ่มเส้น handlePoint
+      const B = FILE_SUB_BOX, ink = n.data.color ? p.text : "#1e293b";
+      const clip = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+      const rows = n.data.subsFold ? "" : (n.data.subs ?? []).map((r) => {
+        const at = storagePlaceOf(r.place);
+        return `<div style="display:flex;align-items:center;gap:6px;height:${B.row}px;box-sizing:border-box;border-top:1px solid rgba(0,0,0,.06);padding:0 10px;font-size:12px"><span style="flex:1;min-width:0;${clip}">${esc(r.name)}</span>`
+          + (r.exts?.length ? `<span style="display:flex;gap:2px;line-height:0">${r.exts.slice(0, 3).map((e) => fileTypeSvg(e, 18)).join("")}</span>` : "")
+          + (at ? `<span style="font-size:11px;opacity:.75;white-space:nowrap">→ ${esc(at.th.split(" / ")[0])}</span>` : "") + `</div>`;
+      }).join("");
+      text = `<div style="width:100%;text-align:left;color:${ink}"><div style="display:flex;align-items:center;gap:8px;height:${B.head}px;box-sizing:border-box;padding:0 10px;line-height:1.3">${svg(30)}<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;${clip}">${esc(title)}</div>${sub ? `<div style="font-size:12px;opacity:.8;${clip}">${esc(sub)}</div>` : ""}</div><span style="font-size:11px;opacity:.7">${n.data.subs!.length}</span></div>${rows}</div>`;
+    } else text = col(`${svg(icons.place)}${labelHtml}${extRow(n.data.exts, icons.ext)}`);
+  } else if (n.type === "file") {
     const exts = n.data.exts?.length ? n.data.exts : [""];
     text = col(`<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px;line-height:0">${exts.map((e) => fileTypeSvg(e, icons.file)).join("")}</div>${labelHtml}`, 6);
   } else if (place) {
@@ -125,7 +143,13 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
     box = ""; pad = `${Math.round(h * 0.22)}px ${Math.round(w * 0.1)}px ${Math.round(h * 0.1)}px`;
     shape = `<svg width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;left:0;top:0;overflow:visible"><path d="M1,12 A49,11 0 0,1 99,12 L99,88 A49,11 0 0,1 1,88 Z" fill="${fillC}" stroke="${strokeC}" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="M1,12 A49,11 0 0,0 99,12" fill="none" stroke="${strokeC}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
   }
-  const align = n.type === "note" || n.type === "todo" || n.type === "auto" ? "flex-start" : "center";
+  const subs = n.type === "file" && hasFileSubs(n.data);
+  if (subs) {
+    pad = "0";
+    const line = n.data.stroke ?? (n.data.color ? p.stroke : splitIconColor(n.data.icon ?? "").color ?? "#94a3b8");
+    shape = `<div style="position:absolute;inset:0;box-sizing:border-box;border:1.5px solid ${line};border-radius:12px;background:${n.data.fill ?? (n.data.color ? p.fill : "#ffffff")}"></div>`;
+  }
+  const align = subs || n.type === "note" || n.type === "todo" || n.type === "auto" ? "flex-start" : "center";
   // สถานะงาน: กรอบประส้ม (กำลังทำ) / เขียว (เสร็จ) รอบกล่อง — ในรูปไม่ขยับ
   const st = n.data.status;
   const frame = st ? `<div style="position:absolute;left:-6px;top:-6px;right:-6px;bottom:-6px;border:2px ${st === "doing" ? "dashed #d97706" : "solid #059669"};border-radius:${n.type === "start" ? 999 : 15}px;pointer-events:none"></div><div style="position:absolute;left:4px;top:-18px;background:${st === "doing" ? "#d97706" : "#059669"};color:#fff;border-radius:999px;padding:0 6px;font-size:10px;font-weight:600;line-height:16px;white-space:nowrap">${st === "doing" ? "กำลังทำ" : "เสร็จ"}</div>` : "";
