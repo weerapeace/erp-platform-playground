@@ -142,6 +142,7 @@ describe("groupRouteFiles", () => {
 describe("candidateCodes / codePrefixes", () => {
   it("ดึงรหัสจากชื่อโฟลเดอร์และไฟล์", () => {
     expect(candidateCodes(["BCG11-01/1_ปก.jpg", "bcg12-01-l/IMG_4519.jpg", "BCG12-01-L/2.jpg", "hero.jpg", "BCG11/desc_1.jpg"]).sort()).toEqual(["BCG11", "BCG11-01", "bcg12-01-l"]);
+    expect(candidateCodes(["LM-GS167/1.jpeg", "LMTS-GS01-02/2.jpeg", "new-arrival/3.jpeg"])).toEqual(["LM-GS167", "LMTS-GS01-02"]);
     expect(codePrefixes("BCG12-01-L")).toEqual(["BCG12-01-L", "BCG12-01", "BCG12"]);
   });
 });

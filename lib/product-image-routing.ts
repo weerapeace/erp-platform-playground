@@ -345,13 +345,16 @@ export function codeOfTarget(t: FolderTarget, parents: RouteParent[]): string | 
   return t.skuId ? (p.skus.find((s) => s.id === t.skuId)?.code ?? p.code) : p.code;
 }
 
+/** รหัสที่มีขีดคั่นตัวอักษรก่อนถึงเลข (ชุดของขวัญ LM-GS167 · LMTS-GS01) — codeLike อ่านไม่ออก ใช้ส่งไปถามฐานข้อมูลเท่านั้น */
+const dashCodeLike = (name: string) => name.match(/^[A-Za-z]{2,}(?:-[A-Za-z]+)+\d[A-Za-z0-9]*(?:-[A-Za-z0-9#.]+)*/)?.[0] ?? null;
+
 /** รหัสที่น่าจะเป็นสินค้าในชื่อโฟลเดอร์/ไฟล์ทั้งหมด → ส่งให้ API หารุ่น (คงตัวพิมพ์เดิม — รหัสใน DB บางตัวเป็นตัวเล็ก · ไม่ซ้ำ) */
 export function candidateCodes(paths: string[]): string[] {
   const out = new Map<string, string>();
   for (const p of paths) {
     const { base, folders } = splitPath(p);
     for (const n of [base, ...folders]) {
-      const c = codeLike(n.trim());
+      const c = codeLike(n.trim()) ?? dashCodeLike(n.trim());
       if (c && !out.has(c.toUpperCase())) out.set(c.toUpperCase(), c);
     }
   }

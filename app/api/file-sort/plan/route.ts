@@ -155,14 +155,17 @@ async function planProduct(request: NextRequest, b: { job_folder?: string; mode?
   const cfg = (await loadFileSortConfig(admin)).product;
   const jobName = job.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? job;
   const codes = candidateCodes(files.map((f) => `${jobName}/${String(f.path).replace(/\\/g, "/")}`));
-  const catalog = await loadImageCatalog(admin, cleanCatalogRequest({ codes }));
+  // รุ่นที่คนเลือกเองในโปรแกรม (v1.23+) อาจไม่มีรหัสอยู่ในชื่อโฟลเดอร์/ไฟล์เลย → โหลดจาก id ที่เลือกด้วย
+  const folderMap = cleanFolderMap(b.folder_map);
+  const pickedIds = [...new Set(Object.values(folderMap ?? {}).flatMap((v) => ("skip" in v ? [] : [v.parentId])))];
+  const catalog = await loadImageCatalog(admin, cleanCatalogRequest({ codes, parentIds: pickedIds }));
   const variant: ProductVariant = b.variant === "color" || b.variant === "edit" ? b.variant : "new";
   const plan = planProductSort(files, catalog.parents, cfg, { jobFolder: jobName, variant, mode: b.mode === "append" ? "append" : b.mode === "replace" ? "replace" : undefined,
     pngGallery: typeof b.png_gallery === "boolean" ? b.png_gallery : undefined, slotModes: cleanSlotModes(b.slot_modes),
     // โปรแกรม v1.12+ ส่ง scope_slots="ask" → ช่องที่เพิ่มสี/แก้สีไม่แตะ ส่งมาเป็นช่องตั้งไว้ไม่ลง (รุ่นเก่าไม่ส่ง = ข้ามเงียบเหมือนเดิม)
     scopeAsk: b.scope_slots === "ask",
     // โปรแกรม v1.14+: จับคู่โฟลเดอร์เองได้ (folder_map) · folder_pick = บอกในคำเตือนว่าเลือกจับคู่ได้
-    folderMap: cleanFolderMap(b.folder_map), folderPick: b.folder_pick === true });
+    folderMap, folderPick: b.folder_pick === true });
   // รูปย่อของ Description เดิม (ให้เลือกแทนบางรูป) — คลังเก็บ r2_key ไว้
   const descIds = [...new Set(plan.slots.filter((s) => s.kind === "desc").flatMap((s) => s.existingItems.map((x) => x.id)))];
   if (descIds.length) {
