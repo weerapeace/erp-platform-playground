@@ -16,10 +16,11 @@ import type { BomComponent } from "@/app/api/bom/components/route";
 import {
   EDIT_BASE, FABRIC_NAME, GROUP_NAME, GROUP_OF, HZ_LIM, MAIN, MATE,
   clamp, f1, resetPiece, reverseProgress, seamSig, seamSure, toggleGroup,
-  type EditId, type Fabric, type HwSizes, type HwSlot, type L2, type MatSlot, type MoldSlot, type PartId, type PieceId, type ReverseState, type ShotKey,
+  type EditId, type Fabric, type HwSizes, type HwSlot, type L2, type MatSlot, type MoldSlot, type PartId, type PieceId, type PoseSlot, type ReverseState, type ShotKey,
 } from "@/lib/bag-reverse";
 import { isPocket, type PocketModel } from "@/lib/bag-reverse-pockets";
 import { FinishPicker, PocketEdit } from "./pocket-panel";
+import { PosePanel } from "./pose-panel";
 import { SeamArt } from "./seam-art";
 import { PullPick, ZipPick } from "./zip-panel";
 
@@ -40,12 +41,12 @@ function Section({ title, hint, children, right }: { title: string; hint?: strin
   return <section className="space-y-2"><div className="flex items-baseline justify-between gap-2"><h2 className="text-sm font-semibold text-slate-800">{title}</h2>{right}</div>{hint && <p className="text-xs text-slate-500">{hint}</p>}{children}</section>;
 }
 /** แถบเลื่อน + พิมพ์ตัวเลขได้ */
-export function Slide({ label, value, min, max, step, unit, disabled, onSlide, onEnd, extra }: { label: string; value: number; min: number; max: number; step: number; unit: string; disabled?: boolean; onSlide: (v: number) => void; onEnd: () => void; extra?: ReactNode }) {
+export function Slide({ label, value, min, max, step, unit, disabled, onSlide, onEnd, extra, dot }: { label: string; /** สีแกน */ dot?: string; value: number; min: number; max: number; step: number; unit: string; disabled?: boolean; onSlide: (v: number) => void; onEnd: () => void; extra?: ReactNode }) {
   const [txt, setTxt] = useState<string | null>(null);
   const commit = () => { if (txt == null) return; const v = Number(txt); if (txt.trim() && Number.isFinite(v)) { onSlide(clamp(v, min, max)); onEnd(); } setTxt(null); };
   return (
     <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-2 text-xs text-slate-700">
-      <span>{label}</span>
+      <span className="flex items-center gap-1.5">{dot && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: dot }} />}{label}</span>
       <input type="range" aria-label={label} min={min} max={max} step={step} value={value} disabled={disabled} onChange={(e) => onSlide(Number(e.target.value))} onPointerUp={onEnd} onKeyUp={onEnd} onBlur={onEnd} className="w-full accent-blue-600" />
       <span className="flex items-center gap-1">
         <input inputMode="decimal" aria-label={`${label} (${unit})`} value={txt ?? String(value)} disabled={disabled} onChange={(e) => setTxt(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }}
@@ -161,7 +162,7 @@ const SIZE_ROWS: Partial<Record<MatSlot, [keyof HwSizes, L2][]>> = {
   zip: [["zipL", ["ช่องซิปยาว", "Slot length"]]], clo: [["cloW", ["กว้าง", "Width"]], ["cloH", ["สูง", "Height"]]], lab: [["labW", ["กว้าง", "Width"]], ["labH", ["สูง", "Height"]]], pull: [["stop", ["ตัวล็อก", "Lock"]]], strap: [["strapW", ["หนา/กว้าง", "Thickness"]], ["strapL", ["ยาว", "Length"]]], ring: [["ring", ["ห่วงกว้าง", "Ring width"]]],
 };
 const MOLD_OF: Partial<Record<MatSlot, MoldSlot>> = { clo: "clo", lab: "lab", pull: "pull", ring: "ring" };
-export function HwPanel({ S, m, canEdit, canCost, change, moldFailed }: PanelProps & { moldFailed: (k: MoldSlot) => boolean }) {
+export function HwPanel({ S, m, canEdit, canCost, change, slide, slideEnd, moldFailed, posing, setPosing }: PanelProps & { moldFailed: (k: MoldSlot) => boolean; /** อะไหล่ที่กำลังปรับ XYZ (มีลูกศรบนภาพ) */ posing: PoseSlot | null; setPosing: (k: PoseSlot | null) => void }) {
   const t = useT(), [pick, setPick] = useState<MoldSlot | null>(null), [live, setLive] = useState<Record<string, BomComponent>>({});
   const ids = useMemo(() => [...new Set(Object.values(S.mat).map((x) => x!.id))].sort().join(","), [S.mat]);
   useEffect(() => { if (!ids || !canCost) return; let ok = true; apiFetch(`/api/bom/components?ids=${ids}`).then((r) => r.json()).then((j) => { if (ok && Array.isArray(j?.data)) setLive(Object.fromEntries((j.data as BomComponent[]).map((c) => [c.id, c]))); }).catch(() => { /* ราคาโหลดไม่ได้ = ไม่โชว์ราคา ใช้งานต่อได้ */ }); return () => { ok = false; }; }, [ids, canCost]);
@@ -184,6 +185,7 @@ export function HwPanel({ S, m, canEdit, canCost, change, moldFailed }: PanelPro
               {md && <><span className="max-w-40 truncate">{md.name}</span><Mm label={t("ใหญ่", "Size")} value={md.mm} lim={[2, 200]} disabled={!canEdit} onSet={(v) => change((s) => { const q = s.mold[mold]; if (q) q.mm = v; })} /><button type="button" disabled={!canEdit} onClick={() => change((s) => { const q = s.mold[mold]; if (q) q.rot = ((q.rot + 90 + 180) % 360) - 180; })} className={`${BTN} ${idle}`}>{t("หมุน 90°", "Turn 90°")}</button><button type="button" disabled={!canEdit} onClick={() => change((s) => { delete s.mold[mold]; })} className={`${BTN} ${idle}`}>{t("ใช้ทรงมาตรฐาน", "Use standard shape")}</button></>}
               {moldFailed(mold) && <span className="text-rose-700">{t("เปิดไฟล์โมเดลไม่ได้ ใช้ทรงมาตรฐานแทน", "Could not open the model, showing the standard shape")}</span>}
             </div>}
+            {(slot === "lab" || slot === "clo" || slot === "ring") && <div className="space-y-2"><button type="button" data-pose-open={slot} aria-expanded={posing === slot} onClick={() => setPosing(posing === slot ? null : slot)} className={`${BTN} ${posing === slot ? picked : idle}`}><Icon value="i:arrows-move" />{t("เลื่อนและหมุน XYZ", "Move and rotate XYZ")}</button>{posing === slot && <PosePanel m={m} S={S} g={slot} canEdit={canEdit} change={change} slide={slide} slideEnd={slideEnd} />}</div>}
           </>}
         </>}
       </Section>

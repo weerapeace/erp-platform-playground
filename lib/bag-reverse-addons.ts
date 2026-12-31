@@ -85,11 +85,11 @@ export function removeAddon(S: ReverseState, k: number) { S.ad = S.ad.filter((a)
 export function restoreAddon(S: ReverseState, old: Addon) { if (S.ad.length < MAX_ADDONS && !S.ad.some((a) => a.k === old.k)) { S.ad.push({ ...old }); S.ad.sort((a, b) => a.k - b.k); } }
 export function cloneAddon(S: ReverseState, k: number, o: Partial<Addon>): AddId | null { const q = S.ad.find((a) => a.k === k); if (!q || S.ad.length >= MAX_ADDONS) return null; const n = freeK(S); S.ad.push({ ...q, ...o, k: n }); return addId(n); }
 /** ทำอีกตัวฝั่งตรงข้าม */
-export const mirrorAddon = (S: ReverseState, k: number) => { const q = S.ad.find((a) => a.k === k); return q ? cloneAddon(S, k, { x: Math.abs(q.x) < 0.02 ? 0.25 : r3(-q.x), rot: turnTo(-q.rot), side: q.side }) : null; };
+export const mirrorAddon = (S: ReverseState, k: number) => { const q = S.ad.find((a) => a.k === k); return q ? cloneAddon(S, k, { x: Math.abs(q.x) < 0.02 ? 0.25 : r3(-q.x), rot: turnTo(-q.rot), side: q.side, ...(q.ry ? { ry: -q.ry } : {}) }) : null; };
 /** ทำให้ครบ 4 มุมของชิ้น */
 export function cornersAddon(S: ReverseState, k: number): number {
   const q = S.ad.find((a) => a.k === k); if (!q) return 0; const x = Math.max(0.12, Math.abs(q.x)), y = Math.abs(q.y - 0.5) < 0.1 ? 0.1 : Math.min(q.y, 1 - q.y); q.x = r3(q.x < 0 ? -x : x); q.y = r3(q.y < 0.5 ? y : 1 - y); let n = 0;
-  for (const sx of [-1, 1]) for (const top of [false, true]) { const nx = r3(sx * x), ny = r3(top ? 1 - y : y); if (Math.abs(nx - q.x) < 0.01 && Math.abs(ny - q.y) < 0.01) continue; const flipX = Math.sign(nx) !== Math.sign(q.x), flipY = top !== q.y > 0.5; if (cloneAddon(S, k, { x: nx, y: ny, rot: turnTo((flipX ? -1 : 1) * (flipY ? 180 - q.rot : q.rot)) })) n++; }
+  for (const sx of [-1, 1]) for (const top of [false, true]) { const nx = r3(sx * x), ny = r3(top ? 1 - y : y); if (Math.abs(nx - q.x) < 0.01 && Math.abs(ny - q.y) < 0.01) continue; const flipX = Math.sign(nx) !== Math.sign(q.x), flipY = top !== q.y > 0.5; if (cloneAddon(S, k, { x: nx, y: ny, rot: turnTo((flipX ? -1 : 1) * (flipY ? 180 - q.rot : q.rot)), ...(q.ry && flipX ? { ry: -q.ry } : {}), ...(q.rx && flipY ? { rx: -q.rx } : {}) })) n++; }
   return n;
 }
 /** เรียงเป็นแถว n ตัวเท่า ๆ กันตามแนวนอน (หรือแนวตั้ง) ของชิ้น — ตัวเดิมเป็นตัวแรก */

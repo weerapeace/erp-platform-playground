@@ -46,7 +46,7 @@ export function shapeRig(kit: Kit): Rig {
     }
     patch("label", ...m.labC(), ...m.labSize(), 0.12);
     // แนวต่อรอบใบ: พลิก = สันผ้า · พับ/ทาสี = ขอบยื่นเห็นข้างนอก · กุ๊น = ซ่อนข้างใน (กระเป๋าสตางค์เห็นข้างนอก)
-    const out = F === "fold" || F === "paint", r = m.wallet ? 0.11 : out ? 0.16 : 0.1, bind = F === "bind", e1 = cloth.edgeLoop(), e2 = m.wallet || m.pouch ? e1 : cloth.edgeLoop(true), mid = m.pouch ? e1.map((p, i) => { const q = cloth.edgeLoop(true)[i]; return p.map((v, d) => (v + q[d]) / 2); }) : e1;
+    const out = F === "fold" || F === "paint", r = m.wallet ? 0.11 : out ? 0.16 : 0.1, bind = F === "bind", e1 = cloth.edgeLoop(), e2 = m.wallet || m.pouch || m.flat ? e1 : cloth.edgeLoop(true), mid = m.pouch || m.flat ? e1.map((p, i) => { const q = cloth.edgeLoop(true)[i]; return p.map((v, d) => (v + q[d]) / 2); }) : e1;
     const face = (l: P3[], z: number) => l.map((p) => { const w = m.wallet ? [0, 0, 1] : [0, 0, z]; return [p[0], p[1], p[2], ...w]; });
     tube(parts.eF, face(mid, 1), m.wallet ? 0.14 : out ? 0.3 : r, r, off("F"), out ? 0.18 : 0); tube(parts.eB, face(e2, -1), out ? 0.3 : r, r, off("B"), out ? -0.18 : 0);
     if (bind) { const wrap = m.wallet ? 0.2 : 0.3, shift = (l: P3[]) => (m.wallet ? l : l.map((p) => [p[0] - (p[3] ?? 0) * 0.85, p[1] - (p[4] ?? 0) * 0.85, p[2] - (p[5] ?? 0) * 0.85, p[3], p[4], p[5]])); tube(parts.BN, shift(mid), wrap, 0.17, off("BN")); tube(parts.BN2, shift(e2), wrap, 0.17, off("BN")); }
@@ -63,7 +63,7 @@ export function shapeRig(kit: Kit): Rig {
   }
   const strapOn = () => box && S().hw.strap !== "none" && view.ex < 0.05;
   function vis(): Record<string, boolean> {
-    const { hw } = S(), F = finishOf(S()), two = !m.wallet && !m.pouch, hand = m.on("hand"), web = pack && hand, seeBind = m.wallet || m.tote || view.ex > 0.05  /* กุ๊นอยู่ด้านใน ประกอบแล้วมองไม่เห็นจากข้างนอก */, tabs = m.on("loop") && view.ex < 0.05;
+    const { hw } = S(), F = finishOf(S()), two = !m.wallet && !m.pouch && !m.flat, hand = m.on("hand"), web = pack && hand, seeBind = m.wallet || m.tote || view.ex > 0.05  /* กุ๊นอยู่ด้านใน ประกอบแล้วมองไม่เห็นจากข้างนอก */, tabs = m.on("loop") && view.ex < 0.05;
     return {
       LZ2: m.shown("LZ"), label: hw.lab !== "none" && !hasMold("lab"),
       eF: !(m.wallet && F === "bind"), eB: two, BN: F === "bind" && seeBind, BN2: F === "bind" && two && seeBind, HD: m.shown("HD"), HD2: m.shown("HD") && m.pair, ...(m.barrel ? { G2: true, LG2: m.shown("LG") } : {}), SP: pack ? hand : strapOn() && hw.strap === "fab", SP2: web, web1: web, web2: web, strap: strapOn() && hw.strap !== "fab",
@@ -79,6 +79,6 @@ export function shapeRig(kit: Kit): Rig {
   return {
     cloth, draw, vis, paint, zip: () => (zip ? path() : null), offset: (k) => (m.wallet ? WALLET : m.tub ? TUB : m.barrel ? BARREL : OFFSET)[k], body: ["F", "B", "G", ...(m.barrel ? ["G2"] : []), "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], plain: ["G", ...(m.barrel ? ["G2"] : []), "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], lining: ["LF", "LB", "LG", ...(m.barrel ? ["LG2"] : []), "LZ", "LZ2", "IN"], inside: ["LF", "LB", "LG", ...(m.barrel ? ["LG2"] : []), "LZ", "LZ2"],
     moldOn: (k: MoldSlot) => (k === "lab" ? S().hw.lab !== "none" : k === "pull" ? zip : k === "ring" ? strapOn() : false),
-    size: () => { const { P } = S(), f = m.plate("F"); if (m.wallet) { const A = ((1 - view.open) * Math.PI) / 2; return { w: 2 * P.W * Math.max(0.35, Math.cos(A)), h: P.H, d: P.W * Math.sin(A), up: 0, z: (P.W / 2) * Math.sin(A) }; } if (m.tub) { const w = (Math.max(f.wt, f.wb) * 2) / Math.PI; return { w, h: f.h, d: w, up: m.on("hand") ? m.X("hl") * 0.36 : 0, z: 0 }; } if (m.barrel) return { w: Math.max(f.wt, f.wb), h: 2 * m.disc(), d: 2 * m.disc(), up: m.on("hand") ? m.X("hl") * 0.34 : 0, z: 0 }; return { w: Math.max(f.wt, f.wb), h: f.h, d: P.D, up: m.tote && m.on("hand") ? m.X("hl") * 0.36 : pack ? 3 : 0, z: 0 }; },
+    size: () => { const { P } = S(), f = m.plate("F"); if (m.wallet) { const A = ((1 - view.open) * Math.PI) / 2; return { w: 2 * P.W * Math.max(0.35, Math.cos(A)), h: P.H, d: P.W * Math.sin(A), up: 0, z: (P.W / 2) * Math.sin(A) }; } if (m.tub) { const w = (Math.max(f.wt, f.wb) * 2) / Math.PI; return { w, h: f.h, d: w, up: m.on("hand") ? m.X("hl") * 0.36 : 0, z: 0 }; } if (m.barrel) return { w: Math.max(f.wt, f.wb), h: 2 * m.disc(), d: 2 * m.disc(), up: m.on("hand") ? m.X("hl") * 0.34 : 0, z: 0 }; return { w: Math.max(f.wt, f.wb), h: f.h, d: P.D, up: m.tote && m.on("hand") ? m.X("hl") * 0.48 : pack ? 3 : 0, z: 0 }; },
   };
 }

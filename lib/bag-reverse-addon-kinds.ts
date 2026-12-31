@@ -83,9 +83,9 @@ export const ADD_KINDS = Object.keys(ADDONS) as AddKind[];
 export const addDef = (k: AddKind): AddDef => ADDONS[k];
 
 /** อะไหล่ 1 ตัวบนกระเป๋า: x,y = จุดติดเป็นส่วนของกว้าง/สูงของชิ้น · w,h,t = มม. · rot องศา (ทวนเข็มบนแพทเทิร์น) · bend โค้งนูน · side โค้งข้าง (−100…100) · tilt ยกตั้ง */
-export type Addon = { k: number; kind: AddKind; on: PieceId; x: number; y: number; w: number; h: number; t: number; rot: number; bend: number; side: number; tilt: number; fin?: AddMetal; col?: string; mat?: MatRef; mold?: { ref: string; name: string } };
+export type Addon = { k: number; kind: AddKind; on: PieceId; x: number; y: number; w: number; h: number; t: number; rot: number; bend: number; side: number; tilt: number; /** ลอยจากผิว มม. · เอียงรอบแกน X/Y องศา (ภาพ 3 มิติเท่านั้น) */ z?: number; rx?: number; ry?: number; fin?: AddMetal; col?: string; mat?: MatRef; mold?: { ref: string; name: string } };
 export const MAX_ADDONS = 60;
-export const ADD_LIM = { w: [3, 400], h: [3, 300], t: [0.5, 80], rot: [-180, 180], bend: [-100, 100], side: [-100, 100], tilt: [0, 180] } as const;
+export const ADD_LIM = { w: [3, 400], h: [3, 300], t: [0.5, 80], rot: [-180, 180], bend: [-100, 100], side: [-100, 100], tilt: [0, 180], z: [-20, 60], rx: [-180, 180], ry: [-180, 180] } as const;
 
 export type AddMetal = "gold" | "silver" | "rose" | "gun" | "brass" | "satin" | "matte" | "black" | "white";
 export const ADD_METAL: Record<AddMetal, { name: L2; hex: string; rough: number; metal: number }> = {
@@ -102,6 +102,7 @@ export function cleanAddons(raw: unknown, h: { num: (v: unknown, lo: number, hi:
   for (const v of raw.slice(0, MAX_ADDONS)) {
     if (!v || typeof v !== "object") continue; const o = v as Record<string, unknown>, k = Number(o.k), kind = o.kind as AddKind; if (!Number.isInteger(k) || k < 1 || k > 999 || used.has(k) || typeof kind !== "string" || !Object.prototype.hasOwnProperty.call(ADDONS, kind) || typeof o.on !== "string" || !h.hosts(o.on)) continue; used.add(k);
     const s = ADDONS[kind].size, n = (q: keyof typeof ADD_LIM, d: number) => h.num(o[q], ADD_LIM[q][0], ADD_LIM[q][1], d), a: Addon = { k, kind, on: o.on as PieceId, x: h.num(o.x, -0.5, 0.5, 0), y: h.num(o.y, 0, 1, 0.5), w: n("w", s[0]), h: n("h", s[1]), t: n("t", s[2]), rot: n("rot", 0), bend: n("bend", 0), side: n("side", 0), tilt: n("tilt", 0) };
+    for (const q of ["z", "rx", "ry"] as const) { const v = n(q, 0); if (v) a[q] = v; }
     if (typeof o.fin === "string" && Object.prototype.hasOwnProperty.call(ADD_METAL, o.fin)) a.fin = o.fin as AddMetal; if (typeof o.col === "string" && /^#[0-9a-f]{6}$/i.test(o.col)) a.col = o.col.toLowerCase();
     const q = (o.mat ?? {}) as Record<string, unknown>, id = h.text(q.id, 60), name = h.text(q.name, 160); if (/^[\w-]+$/.test(id) && name) a.mat = { id, code: h.text(q.code, 80), name, image: h.key(q.image) || null };
     const z = (o.mold ?? {}) as Record<string, unknown>, ref = h.text(z.ref, 320); if (/^(sb|r2):[\w.\-/]{3,300}$/.test(ref) && !ref.includes("..")) a.mold = { ref, name: h.text(z.name, 120) || "โมเดล" }; if (kind === "model" && !a.mold) continue;

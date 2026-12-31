@@ -17,6 +17,7 @@ import { ADD_GROUP, ADD_KINDS, ADD_LIM, ADD_METAL, ADDONS, MAX_ADDONS, addDef, t
 import { ADD_SETS, addColour, addHosts, addMetal, addNew, addonOf, addonRows, addId, cloneAddon, cornersAddon, hostAddon, isAddon, mirrorAddon, removeAddon, restoreAddon, rowAddon, sizeAddon, turnTo, type AddonModel } from "@/lib/bag-reverse-addons";
 import { clamp, type PartId, type PieceId } from "@/lib/bag-reverse";
 import { addonShot, shootAddons, shotKey } from "./addon-3d";
+import { PosePanel } from "./pose-panel";
 import { Slide, type PanelProps } from "./panels";
 
 const ModelPicker = dynamic(() => import("@/components/model-library/picker").then((x) => x.ModelPicker), { ssr: false });
@@ -59,7 +60,7 @@ export function AddonPanel(p: Props) {
 /** แก้ตัวที่เลือก */
 function AddonEdit({ S, m, canEdit, change, slide, slideEnd, clearSel, pick, a, failed }: Props & { a: Addon }) {
   const t = useT(), toast = useToast(), [n, setN] = useState(5), d = addDef(a.kind), id = addId(a.k), hosts = addHosts(m), full = S.ad.length >= MAX_ADDONS, set = (f: (x: Addon) => void) => (s: typeof S) => { const x = addonOf(s, id); if (x) f(x); };
-  const row = (k: keyof typeof ADD_LIM, label: string, unit: string, min: number, max: number, step = 1) => <Slide label={label} value={a[k]} min={min} max={max} step={step} unit={unit} disabled={!canEdit} onEnd={slideEnd} onSlide={(v) => slide(set((x) => { if (k === "w" || k === "h" || k === "t") sizeAddon(x, k, v); else x[k] = Math.round(v); }))} />;
+  const row = (k: keyof typeof ADD_LIM, label: string, unit: string, min: number, max: number, step = 1) => <Slide label={label} value={a[k] ?? 0} min={min} max={max} step={step} unit={unit} disabled={!canEdit} onEnd={slideEnd} onSlide={(v) => slide(set((x) => { if (k === "w" || k === "h" || k === "t") sizeAddon(x, k, v); else x[k] = Math.round(v); }))} />;
   const made = (f: (s: typeof S) => PartId | null) => { let r: PartId | null = null; change((s) => { r = f(s); }); if (r) pick(r); }, mm = t("มม.", "mm"), metal = d.metal !== false && !a.mold, body = !!d.body && !a.mold, bends = !(d.group === "stud" && d.fix === "hole") && !d.hang;
   return <section data-addon-edit className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
     <div className="flex items-start gap-2"><div className="min-w-0 flex-1"><h2 className="truncate text-sm font-semibold text-slate-800">{t(...m.name(id))}</h2><p className="text-xs text-slate-600">{canEdit ? t("ลากบนกระเป๋าเพื่อย้าย หรือปรับตัวเลขด้านล่าง", "Drag it on the bag to move it, or use the numbers below") : t(...m.hint(id))}</p></div><button type="button" onClick={clearSel} aria-label={t("ปิดการแก้อะไหล่นี้", "Stop editing this part")} className={`${BTN} ${idle}`}><Icon value="i:x" /></button></div>
@@ -69,11 +70,11 @@ function AddonEdit({ S, m, canEdit, change, slide, slideEnd, clearSel, pick, a, 
       {row("w", d.free ? t("ยาว", "Length") : t("กว้าง", "Width"), mm, 3, Math.min(400, Math.max(a.w, d.free ? 300 : d.size[0] * 3)), 0.5)}
       {d.fix !== "hole" && row("h", d.free && d.fix !== "tabs" ? t("หน้ากว้าง", "Breadth") : t("สูง", "Height"), mm, 3, Math.min(300, Math.max(a.h, d.size[1] * 3)), 0.5)}
       {row("t", d.group === "ring" || d.group === "hook" ? t("เส้นหนา", "Wire") : t("หนา", "Thickness"), mm, 0.5, Math.max(a.t, Math.ceil(d.size[2] * 2.5)), 0.1)}
-      {row("rot", d.hang ? t("แกว่ง", "Swing") : t("หมุน", "Turn"), "°", -180, 180)}
       {bends && row("bend", d.fix === "tabs" || d.soft ? t("นูนออก", "Bulge") : t("โค้งนูน", "Curve"), "%", d.soft ? 0 : -100, 100, 5)}
       {bends && (d.free || d.fix === "tabs") && row("side", t("โค้งข้าง", "Side bend"), "%", -100, 100, 5)}
       {d.tilt != null && row("tilt", t("ยกตั้ง", "Stand up"), "°", 0, 180, 5)}
     </div>
+    <PosePanel m={m} S={S} g={id} canEdit={canEdit} change={change} slide={slide} slideEnd={slideEnd} />
     {canEdit && metal && <div className="space-y-1"><p className="text-xs text-slate-700">{t("สีโลหะ", "Metal")}</p><div className="flex flex-wrap gap-1.5" role="group" aria-label={t("สีโลหะ", "Metal")}>{([null, ...METALS] as const).map((k) => { const on = (a.fin ?? null) === k, name = k ? t(...ADD_METAL[k].name) : t("ตามหัวซิป", "Same as the zip"); return <button key={k ?? "zip"} type="button" title={name} aria-label={name} aria-pressed={on} onClick={() => change(set((x) => { if (k) x.fin = k; else delete x.fin; }))} className={`grid h-8 min-w-8 place-items-center rounded-full border-2 px-0.5 ${on ? "border-blue-600" : "border-transparent"}`}><span className="block h-6 w-6 rounded-full border border-slate-300" style={{ background: `linear-gradient(135deg,#fff,${k ? ADD_METAL[k].hex : addMetal(S, {}).hex} 38%,${k ? ADD_METAL[k].hex : addMetal(S, {}).hex} 62%,#0003)` }}>{!k && <span className="grid h-full place-items-center text-[10px] text-slate-800">Z</span>}</span></button>; })}</div>
       {a.fin && S.ad.length > 1 && <button type="button" onClick={() => { const f = a.fin; change((s) => { for (const x of s.ad) x.fin = f; }); }} className="text-xs text-blue-700 hover:underline">{t("ใช้สีนี้กับอะไหล่ที่วางทุกตัว", "Use this on every placed part")}</button>}</div>}
     {canEdit && body && <div className="flex items-center gap-2 text-xs text-slate-700"><span className="flex-1">{d.body === "plastic" ? t("สีพลาสติก", "Plastic colour") : t("สีหนัง/ผ้า", "Leather/cloth colour")}</span>{a.col && <button type="button" onClick={() => change(set((x) => { delete x.col; }))} className="text-blue-700 hover:underline">{t("ตามสีสาย", "Match the strap")}</button>}<ColorInput value={addColour(S, a)} allowText={false} onChange={(v) => { if (/^#[0-9a-f]{6}$/i.test(v)) change(set((x) => { x.col = v.toLowerCase(); })); }} /></div>}

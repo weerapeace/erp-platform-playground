@@ -77,7 +77,7 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
   },
   tote: {
     key: "tote", word: "tote", name: ["Tote", "Tote"], parts: ["หน้า หลัง ข้าง หูหิ้ว", "Front, back, gusset, handles"], icon: "M7 16h30l-3 22H10zM15 16C15 3 29 3 29 16",
-    P: { W: 32, H: 27, D: 8, F: 5.7 }, lim: LIM(), sizes: ["W", "H", "D"], size: { W: ["กว้างที่ก้น", "Width at bottom"] }, X: { r: 3, fl: 4, hl: 55, hw: 3, hg: 14 }, groups: ["lin", "hand"], fin: "turn", fab: "canvas", soft: 40, fill: 35,
+    P: { W: 32, H: 27, D: 8, F: 5.7 }, lim: LIM(), sizes: ["W", "H", "D"], size: { W: ["กว้างที่ก้น", "Width at bottom"] }, X: { r: 3, fl: 4, hl: 55, hw: 3, hg: 14 }, groups: ["lin", "hand", "gus"], fin: "turn", fab: "canvas", soft: 40, fill: 35,
     hw: { clo: "none", lab: "woven", strap: "none" }, hz: { labW: 45, labH: 20 }, pk: [], hosts: PLATES,
     shots: { front: zipShots.front!, back: { how: ["เห็นโคนหูและแนวเย็บชัด ๆ", "Show the handle bases and stitching clearly"] }, top: { how: ["ถ่ายตรงลงมา เห็นปากกระเป๋า", "Shoot straight down into the mouth"] }, inside: { how: ["อ้าปากออก เห็นข้างใน", "Hold the mouth open to show the inside"], view: { ry: 0, rx: 0.9 } }, lining: zipShots.lining! },
   },

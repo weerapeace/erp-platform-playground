@@ -46,6 +46,8 @@ export type ProjectTrim = {
   src?: { pid: string; line: string };
   /** ซิปตามขอบ: ผูกกับขอบที่ติ๊ก "ติดซิปตามขอบนี้" (i = ลำดับขอบ เริ่ม 0) */
   edge?: { pid: string; i: number };
+  /** ซิปเส้นเดียวกันนี้ติดอีกขอบด้วย (ขอบของแถบอีกฝั่ง) — ขอบนั้นไม่นับซ้ำและไม่ขึ้นว่ายังไม่เลือกซิป */
+  also?: { pid: string; i: number };
   /** กุ๊น / หุ้มขอบ ทั้งใบ (มีได้แถวเดียว) */
   bind?: true;
   /** อะไหล่ที่วางบนชิ้น ชนิดนี้ทั้งใบ (1 แถวต่อชนิด · วัสดุนับชิ้น) — จำนวน = ที่วางบนกระดาน × จำนวนตัดของชิ้น */
@@ -95,6 +97,8 @@ export function cleanTrims(raw: unknown): ProjectTrim[] {
       if (srcs.has(key)) continue;
       srcs.add(key);
       t.edge = { pid: e.pid, i: e.i };
+      const al = o.also as { pid?: unknown; i?: unknown } | null | undefined;
+      if (al && typeof al === "object" && typeof al.pid === "string" && ID.test(al.pid) && Number.isInteger(al.i) && (al.i as number) >= 0 && (al.i as number) < 400) t.also = { pid: al.pid, i: al.i as number };
       const ex = fin(o.extra), q = fin(o.qty);
       t.extra = ex != null && ex >= 0 ? Math.min(TRIM_MAX_EXTRA, r1(ex)) : 0;
       t.qty = q != null && q >= 1 ? Math.min(TRIM_MAX_QTY, Math.round(q)) : 1;
@@ -232,7 +236,7 @@ export function openSlits(trims: ProjectTrim[], pieces: ProjectPiece[]): SlitRef
 export type OpenTrims = { slits: SlitRef[]; edges: ZipEdgeRef[]; bind: BindRuns | null; /** อะไหล่บนชิ้นชนิดที่ยังไม่เลือกวัสดุ */ hw: HwCount[]; count: number };
 export function openTrims(trims: ProjectTrim[], pieces: ProjectPiece[], seams: Seam[] = []): OpenTrims {
   const slits = openSlits(trims, pieces);
-  const used = new Set(trims.filter((t) => t.edge).map((t) => `${t.edge!.pid}#${t.edge!.i}`));
+  const used = new Set(trims.flatMap((t) => (t.edge ? [t.edge, ...(t.also ? [t.also] : [])] : [])).map((e) => `${e.pid}#${e.i}`));
   const edges = zipEdgeList(pieces).filter((e) => !used.has(`${e.pid}#${e.i}`));
   const runs = trims.some((t) => t.bind) ? null : bindRuns(pieces, seams);
   const bind = runs && runs.edges + runs.seams > 0 ? runs : null;

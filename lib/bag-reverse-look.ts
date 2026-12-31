@@ -96,7 +96,7 @@ export type Placed = Stuff & { ok: boolean; /** จุดกลางก้น�
 /** ที่ว่างในกระเป๋าโดยประมาณ [กว้าง, สูง, ลึก] */
 export function roomOf(S: ReverseState, m: BagModel): [number, number, number] | null {
   if (m.shape === "wallet") return null; const f = m.plate("F");
-  if (m.shape === "pouch") return [Math.min(f.wb, f.wt) - 2.4, f.h - 2.6, S.P.D * 0.6];   // ซองเย็บแบน ป่องแค่กลางใบ ขอบกับก้นบาง
+  if (m.shape === "pouch" || !!S.off.gus && m.shape === "tote") return [Math.min(f.wb, f.wt) - 2.4, f.h - 2.6, S.P.D * 0.6];   // ซองเย็บแบน ป่องแค่กลางใบ ขอบกับก้นบาง
   if (m.shape === "barrel") { const d = S.P.H * 0.72; return [Math.min(f.wb, f.wt) - 0.8, d, d]; }   // กล่องที่ใหญ่สุดในวงกลม
   if (m.shape === "bucket") { const w = ((f.wb + f.wt) / Math.PI) * 0.72; return [w, f.h - 0.5, w]; }
   return [Math.min(f.wb, f.wt) - 0.8, f.h - (m.shape === "tote" || m.shape === "flap" ? 0.5 : 1.2), Math.max(0, S.P.D - 0.3)];

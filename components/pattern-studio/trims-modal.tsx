@@ -44,7 +44,7 @@ export function TrimsModal({ open, onClose, pieces, seams = [], trims, materials
   const lenOptions = useMemo(() => usable.filter((m) => m.mode === "length").map((m) => ({ value: m.id, label: m.name, sub: m.group ?? undefined })), [usable]);
   const allOptions = useMemo(() => usable.map((m) => ({ value: m.id, label: m.name, sub: `${m.group ?? ""}${m.group ? " · " : ""}${m.mode === "length" ? t("คิดตามความยาว", "by length") : t("นับชิ้น", "by count")}` })), [usable, t]);
   const slits = useMemo(() => slitList(pieces), [pieces]);
-  const zipEdges = useMemo(() => zipEdgeList(pieces), [pieces]);
+  const zipEdges = useMemo(() => zipEdgeList(pieces).filter((e) => !trims.some((x) => x.also?.pid === e.pid && x.also.i === e.i)), [pieces, trims]);
   const runs = useMemo(() => bindRuns(pieces, seams), [pieces, seams]);
   const placed = useMemo(() => hwCounts(pieces), [pieces]);
   const countOptions = useMemo(() => usable.filter((m) => m.mode === "count").map((m) => ({ value: m.id, label: m.name, sub: m.group ?? undefined })), [usable]);

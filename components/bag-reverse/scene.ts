@@ -5,7 +5,7 @@
  */
 import { loadGltfLoader, type Three } from "@/lib/three-loader";
 import { signRefs } from "@/components/model-library/shared";
-import { clamp, lineLen, type BagSeam, type Fabric, type MoldSlot, type PartId, type PieceId } from "@/lib/bag-reverse";
+import { clamp, lineLen, type BagSeam, type Fabric, type MoldSlot, type PartId, type PieceId, type PoseSlot } from "@/lib/bag-reverse";
 import { FABRIC_FEEL, type ClothView, type Spot } from "@/lib/bag-reverse-cloth";
 import { isPocket, pocketOf, pocketSpot } from "@/lib/bag-reverse-pockets";
 import { addDef } from "@/lib/bag-reverse-addon-kinds";
@@ -21,8 +21,9 @@ import { MOOD, moodRoom } from "@/components/bag-look-3d/mood";
 import { fitStuff, skinFor, type StuffKey } from "@/lib/bag-reverse-look";
 import type { Build } from "@/lib/bag-reverse-steps";
 import type { Pt } from "@/lib/pattern-shape";
+import { poseMatrix, type Frame, type Grip } from "@/lib/bag-reverse-pose";
 
-export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean; stuff: StuffKey[]; /** ส่องชิ้นซับชิ้นเดียวพร้อมช่องของมัน (ชิ้นอื่นจางเกือบหมด) */ peek?: PieceId | null };
+export type SceneUi = { sel: PartId | null; seam: BagSeam | null; lining: boolean; stuff: StuffKey[]; /** ส่องชิ้นซับชิ้นเดียวพร้อมช่องของมัน (ชิ้นอื่นจางเกือบหมด) */ peek?: PieceId | null; /** อะไหล่ที่กำลังปรับ XYZ */ grip?: Grip | null };
 /** ซิปที่รูดได้: main = ซิปหลัก · q1… = ช่องที่เพิ่ม */
 export type ZipRef = { key: string; id: PartId };
 const HOT = 22;
@@ -185,9 +186,33 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
     }, off(id === "F" ? "TR" : "FI"));
     o.geometry.computeVertexNormals();
   }
+  /* ── ท่าของอะไหล่ประจำใบ: ขยับทั้งชิ้นหลังวาดแนบผ้าแล้ว ── */
+  const POSED: Record<PoseSlot, string[]> = { lab: ["label"], clo: ["cloF", "cloI"], ring: ["ring", "ring2"] }, axesOf: Partial<Record<PoseSlot, Frame>> = {};
+  type Vec = [number, number, number]; const unit = (a: Vec): Vec => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  /** แกนของผิว: ออกนอก = ห่างจากกลางใบ · บน = แนวตั้ง · ขวา = ขวามือเมื่อมองจากข้างนอก */
+  function frameFrom(c: Vec, raw: Vec, k: PoseSlot): Frame {
+    const z = rig.size(); let n = unit(raw); if (dot(n, [c[0], c[1] - z.h / 2, c[2] - z.z]) < 0) n = [-n[0], -n[1], -n[2]];
+    const base: Vec = Math.abs(n[1]) > 0.95 ? [0, 0, -Math.sign(n[1])] : [0, 1, 0], d = dot(base, n), u = unit([base[0] - n[0] * d, base[1] - n[1] * d, base[2] - n[2] * d]); let r = cross(u, n);
+    if (k === "lab") { const [x, y] = m.labC(), a = map3("F", x - 0.5, y), b = map3("F", x + 0.5, y); if (dot(r, [b[0] - a[0], b[1] - a[1], b[2] - a[2]]) < 0) r = [-r[0], -r[1], -r[2]]; }
+    return { c, r, u, n };
+  }
+  function frameOfPart(o: Part, k: PoseSlot): Frame {
+    const P = o.geometry.attributes.position.array as Float32Array, N = o.geometry.attributes.normal.array as Float32Array, nu = o.userData.nu as number, nv = o.userData.nv as number, c: Vec = [0, 0, 0], a: Vec = [0, 0, 0], row = (j: number): Vec => { const q: Vec = [0, 0, 0]; for (let i = 0; i < nu; i++) for (let x = 0; x < 3; x++) q[x] += P[(j * nu + i) * 3 + x] / nu; return q; };
+    for (let i = 0; i < P.length; i += 3) for (let x = 0; x < 3; x++) { c[x] += P[i + x] / (P.length / 3); a[x] += N[i + x]; }
+    if (k === "ring") { const p = row(0), q = row(Math.round(nv / 4)); return frameFrom(c, cross([p[0] - c[0], p[1] - c[1], p[2] - c[2]], [q[0] - c[0], q[1] - c[1], q[2] - c[2]]), k); }
+    return frameFrom(c, a, k);
+  }
+  function posed() {
+    for (const k of Object.keys(POSED) as PoseSlot[]) {
+      const p = S().pose[k], want = !!p || opts.ui().grip === k, mold = molds[k]; delete axesOf[k];
+      const put1 = (f: Frame, o: Three, flip: boolean, group: boolean) => { const q = p && flip ? { ...p, x: -(p.x ?? 0), ry: -(p.ry ?? 0), rz: -(p.rz ?? 0) } : p; if (p) { const M = new T.Matrix4().set(...poseMatrix(f, q!)); if (group) o.matrix.premultiply(M); else o.matrix.copy(M); } o.matrixWorldNeedsUpdate = true; axesOf[k] ??= { ...f, c: [0, 1, 2].map((i) => f.c[i] + (f.r[i] * (p?.x ?? 0) + f.u[i] * (p?.y ?? 0) + f.n[i] * (p?.z ?? 0)) / 10) as Vec }; };
+      if (mold?.ready) { const g = mold.group; g.matrixAutoUpdate = false; g.updateMatrix(); g.matrixWorldNeedsUpdate = true; if (want && g.visible) { vA.set(0, 0, 1).applyQuaternion(g.quaternion); put1(frameFrom([g.position.x, g.position.y, g.position.z], [vA.x, vA.y, vA.z], k), g, false, true); } }
+      for (const name of POSED[k]) { const o = parts[name]; if (!o) continue; o.matrixAutoUpdate = false; if (!p) { o.matrix.identity(); o.matrixWorldNeedsUpdate = true; } if (want && o.visible) put1(frameOfPart(o, k), o, name === "ring2", false); }
+    }
+  }
   function draw() {
     const whole = 1 - Math.min(1, view.ex * 3); view.zip = (zips.get("main")?.s ?? 0) * whole;   // แยกชิ้นอยู่ = ซิปปิด
-    cloth.normals(); cloth.gape?.(); rig.draw(); pk.draw(); drawZips(whole); if (uvOld) layAll();
+    cloth.normals(); cloth.gape?.(); rig.draw(); pk.draw(); drawZips(whole); posed(); if (uvOld) layAll();
     const act = build ? build.seam : opts.ui().seam; let h = 0;
     if (act) for (const [id, key] of Object.entries(act.edges) as [PieceId, NonNullable<BagSeam["edges"][PieceId]>][]) for (const line of m.edge(id, key)) {
       if (h >= HOT || id === "BN") break;
@@ -311,7 +336,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
   };
   /** อะไหล่ที่กำลังลาก · dx,dy = จุดติดห่างจากนิ้วเท่าไหร่ */
   let carry: { id: PartId; dx: number; dy: number; live: boolean } | null = null;
-  const take = (x: number, y: number) => { if (!opts.onAddon || build) return null; const h = hitAt(x, y), a = h && isAddon(h.id) ? addonOf(S(), h.id) : undefined; if (!a || !h) return null; const p = m.addons().find((q) => q.id === h.id), b = canvas.getBoundingClientRect(); if (!p) return null; const s = spot(h.id, p.cx, p.cy); return { id: h.id, dx: s[0] + b.left - x, dy: s[1] + b.top - y, live: false }; };
+  const take = (x: number, y: number) => { if (!opts.onAddon || build) return null; const h = hitAt(x, y), a = h && isAddon(h.id) ? addonOf(S(), h.id) : undefined; if (!a || !h) return null; const p = m.addons().find((q) => q.id === h.id), b = canvas.getBoundingClientRect(); if (!p) return null; const s = spot(a.on, p.cx, p.cy); return { id: h.id, dx: s[0] + b.left - x, dy: s[1] + b.top - y, live: false }; };
   const bring = (x: number, y: number) => { if (!carry) return; const X = x + carry.dx, Y = y + carry.dy, h = hitAt(X, Y, true), on = h?.id as PieceId | undefined; if (on && addHosts(m).includes(on)) opts.onAddon?.(carry.id, { on, at: pointOn(on, X, Y) }); };
   on("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button) return; pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, far: 0 }; carry = pts.size === 1 ? take(e.clientX, e.clientY) : null; held = carry ? null : pts.size === 1 ? zipAt(e.clientX, e.clientY, e.pointerType === "mouse" ? 16 : 30) : null; try { canvas.setPointerCapture(e.pointerId); } catch { /* บางเครื่องจับไม่ได้ = ลากได้ตามปกติ */ } });
   on("pointermove", (e) => {
@@ -335,6 +360,12 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
   setTimeout(() => { if (!dead) tell(); });
   return {
     view, cam, wake, spot,
+    /** ลูกศร X Y Z ของอะไหล่ที่กำลังปรับ: จุดกลางและปลายบนจอ · L = ปลายห่างจากกลางกี่ ซม. */
+    axes(): { o: Pt; tips: [Pt, Pt, Pt]; L: number } | null {
+      const g = opts.ui().grip; if (!g || build) return null; const f = isAddon(g as PartId) ? ads.axes(g as PartId) : axesOf[g as PoseSlot]; if (!f) return null;
+      const at = (v: Vec, L: number): Pt => { vS.set(f.c[0] + v[0] * L, f.c[1] + v[1] * L, f.c[2] + v[2] * L).project(camera); return [((vS.x + 1) / 2) * canvas.clientWidth, ((1 - vS.y) / 2) * canvas.clientHeight]; }, o = at([0, 0, 0], 0), ax = [f.r, f.u, f.n] as Vec[], big = Math.max(...ax.map((v) => { const q = at(v, 1); return Math.hypot(q[0] - o[0], q[1] - o[1]); })), L = 84 / Math.max(1, big);
+      return { o, tips: ax.map((v) => at(v, L)) as [Pt, Pt, Pt], L };
+    },
     /** ค่าเปลี่ยน → อ่านแพทเทิร์นใหม่ แล้วให้ผ้าเดินต่อ */
     refresh(n = 220) { cloth.rests(); syncMolds(); look(); wake(n); },
     /** สิ่งที่อยู่ใต้จุดบนจอ + จุดบนชิ้น (ซม.) — เมนูคลิกขวา · เลิกนับการแตะครั้งนี้เป็นการเลือกชิ้น */

@@ -7,11 +7,12 @@ import { signRefs } from "@/components/model-library/shared";
 import { addDef, type AddKind } from "@/lib/bag-reverse-addon-kinds";
 import { addColour, addMetal, type AddBox, type AddonModel } from "@/lib/bag-reverse-addons";
 import { clamp, halfAt, type PartId, type PieceId, type ReverseState } from "@/lib/bag-reverse";
+import { poseMatrix, type Frame } from "@/lib/bag-reverse-pose";
 import { bendBit, buildAddon, type Bit } from "./addon-shapes";
 import type { Kit, V3 } from "./rig";
 
-const RAD = Math.PI / 180;
-type Entry = { sig: string; root: Three; bits: { o: Three; bit: Bit }[]; mats: Three[]; model?: Three; ref?: string; soft: boolean; bad?: boolean; at?: (x: number, y: number, z?: number) => V3 };
+const RAD = Math.PI / 180, p2 = (p: AddBox) => ({ z: p.z, rx: p.rx, ry: p.ry });   // X Y และหมุน Z อยู่ในตำแหน่งบนชิ้นแล้ว
+type Entry = { sig: string; root: Three; bits: { o: Three; bit: Bit }[]; mats: Three[]; model?: Three; ref?: string; soft: boolean; /** แกนตรงจุดติด (หลังเลื่อนแล้ว) */ axes?: Frame; bad?: boolean; at?: (x: number, y: number, z?: number) => V3 };
 const paintMat = (w: Three, m: Bit["m"], S: ReverseState, a: Pick<AddBox, "fin" | "col" | "kind">, lin: (c: string) => Three) => {
   if (m === "metal") { const f = addMetal(S, a); w.color = lin(f.hex); w.metalness = f.metal * 0.85; w.roughness = f.rough; w.clearcoat = 0; w.envMapIntensity = 1.25; return; }
   const c = addColour(S, a), plastic = addDef(a.kind).body === "plastic"; w.metalness = 0; w.envMapIntensity = 0.7; w.clearcoat = 0;
@@ -46,16 +47,18 @@ export function createAddons(kit: Kit & { m: AddonModel }, changed: () => void) 
   function draw() {
     for (const p of m.addons()) {
       const e = all.get(p.id); if (!e || !e.root.visible) continue; const f = addDef(p.kind), q = frame(p), of = kit.off(p.on), M = e.root.matrix; let rot = p.rot * RAD; e.root.matrixAutoUpdate = false;
-      e.at = (x, y, z = 0.15) => { const a = x - p.cx, b = y - p.cy; return [0, 1, 2].map((i) => q.c[i] + of[i] + q.r[i] * a + q.u[i] * b + q.n[i] * (z + q.lift)) as V3; };
+      const C = [0, 1, 2].map((i) => q.c[i] + of[i] + q.n[i] * q.lift) as V3, F: Frame = { c: C, r: q.r, u: q.u, n: q.n }, P = p.z || p.rx || p.ry ? poseMatrix(F, p2(p)) : null; e.axes = { ...F, c: [0, 1, 2].map((i) => C[i] + (q.n[i] * (p.z ?? 0)) / 10) as V3 };
+      e.at = (x, y, z = 0.15) => { const a = x - p.cx, b = y - p.cy, w = [0, 1, 2].map((i) => C[i] + q.r[i] * a + q.u[i] * b + q.n[i] * z) as V3; return P ? ([0, 1, 2].map((i) => P[i * 4] * w[0] + P[i * 4 + 1] * w[1] + P[i * 4 + 2] * w[2] + P[i * 4 + 3]) as V3) : w; };
       if (f.hang) { const w: V3 = [0, 1, -0.3]; rot += Math.atan2(-dot(w, q.r), dot(w, q.u)); }
       const c = Math.cos(rot), s = Math.sin(rot), h = q.hand, ax = [0, 1, 2].map((i) => h * (q.r[i] * c + q.u[i] * s)), ay = [0, 1, 2].map((i) => -q.r[i] * s + q.u[i] * c);
       if (!e.soft || e.model) { const L = q.lift, X = ax, Y = ay; M.set(X[0], Y[0], q.n[0], q.c[0] + of[0] + q.n[0] * L, X[1], Y[1], q.n[1], q.c[1] + of[1] + q.n[1] * L, X[2], Y[2], q.n[2], q.c[2] + of[2] + q.n[2] * L, 0, 0, 0, 1); }
       else {
         M.identity(); const cr = Math.cos(p.rot * RAD), sr = Math.sin(p.rot * RAD);
-        for (const { o, bit } of e.bits) { const P = o.geometry.attributes.position, N = o.geometry.attributes.normal, A = P.array as Float32Array, B = N.array as Float32Array, b = bit.pos, g = bit.nor; let lx = NaN, ly = NaN, w: number[] = [];
+        for (const { o, bit } of e.bits) { const V = o.geometry.attributes.position, N = o.geometry.attributes.normal, A = V.array as Float32Array, B = N.array as Float32Array, b = bit.pos, g = bit.nor; let lx = NaN, ly = NaN, w: number[] = [];
           for (let i = 0; i < b.length; i += 3) { const x = b[i] * h, y = b[i + 1]; if (x !== lx || y !== ly) { w = q.map(p.cx + x * cr - y * sr, p.cy + x * sr + y * cr, 0.05); lx = x; ly = y; } const d = m.isLin(p.on) && p.on !== "IN" ? -1 : 1, nx = w[3] * d, ny = w[4] * d, nz = w[5] * d, z = b[i + 2]; A[i] = w[0] + nx * z + of[0]; A[i + 1] = w[1] + ny * z + of[1]; A[i + 2] = w[2] + nz * z + of[2]; const u = g[i], v = g[i + 1], t = g[i + 2]; B[i] = ax[0] * u + ay[0] * v + nx * t; B[i + 1] = ax[1] * u + ay[1] * v + ny * t; B[i + 2] = ax[2] * u + ay[2] * v + nz * t; }
-          P.needsUpdate = N.needsUpdate = true; }
+          V.needsUpdate = N.needsUpdate = true; }
       }
+      if (P) M.premultiply(new T.Matrix4().set(...P));
       e.root.matrixWorldNeedsUpdate = true;
     }
   }
@@ -67,7 +70,7 @@ export function createAddons(kit: Kit & { m: AddonModel }, changed: () => void) 
       for (const [k, e] of all) if (!live.has(k)) { drop(e); all.delete(k); }
     },
     draw, meshes: (): Three[] => [...all.values()].filter((e) => e.root.visible).map((e) => { for (const { o } of e.bits) if (e.soft) o.geometry.computeBoundingSphere(); return e.root; }),
-    spot: (id: PartId, x: number, y: number, z?: number): V3 | null => all.get(id)?.at?.(x, y, z) ?? null, failed: (id: PartId) => !!all.get(id)?.bad,
+    spot: (id: PartId, x: number, y: number, z?: number): V3 | null => all.get(id)?.at?.(x, y, z) ?? null, axes: (id: PartId): Frame | null => { const e = all.get(id); return e?.root.visible ? e.axes ?? null : null; }, failed: (id: PartId) => !!all.get(id)?.bad,
     dispose() { dead = true; for (const e of all.values()) drop(e); all.clear(); },
   };
 }

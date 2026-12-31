@@ -51,7 +51,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
       gx = [0]; for (let i = 1; i <= (loop ? FULL : RIM - 1); i++) { const p = flatF[sF(...rimAt(i % FULL))], q = flatF[sF(...rimAt(i - 1))]; gx.push(gx[i - 1] + Math.hypot(p[0] - q[0], p[1] - q[1])); }
       total = gx[gx.length - 1]; const real = m.tote ? lineLen(m.lower(f)) : lineLen(m.lower(f)) + (m.ring ? lineLen(m.upper(f)) : 2 * halfAt(f, f.h)), k = total / real;
       low = lineLen(m.lower(f)) * k; split = m.ring ? ((lineLen(m.upper(f)) - 2 * halfAt(f, f.h)) / 2) * k : 0;
-      gd = gx.map((s, i) => (m.barrel ? (i <= B0 || (i >= B1 && i < RIM) ? Math.max(0.12, 2 * m.disc() * Math.sin(roll(ROWS[rimAt(i)[1]]))) : i < B1 ? 0.12 : BARREL_ZIP) : m.tub ? Math.max(0.12, i >= B0 && i <= B1 ? 2 * m.disc() * Math.cos(turn(i)) : 0) : m.pouch ? (s <= low ? 0.12 : 1.1) : inG(s) ? m.gDep("G", clamp((s - split) / low, 0, 1)) : m.stripW() * 2));
+      gd = gx.map((s, i) => (m.barrel ? (i <= B0 || (i >= B1 && i < RIM) ? Math.max(0.12, 2 * m.disc() * Math.sin(roll(ROWS[rimAt(i)[1]]))) : i < B1 ? 0.12 : BARREL_ZIP) : m.tub ? Math.max(0.12, i >= B0 && i <= B1 ? 2 * m.disc() * Math.cos(turn(i)) : 0) : m.pouch || m.flat ? (s <= low ? 0.12 : 1.1) : inG(s) ? m.gDep("G", clamp((s - split) / low, 0, 1)) : m.stripW() * 2));
     }
     /* กระบอกนอน: แกนตามแถบ = ความสูงบนวงซ้าย → ตะเข็บก้น → ความสูงบนวงขวา → ซิป */
     const R = m.barrel ? m.disc() : 0, C = (i: number) => R * Math.cos(roll(ROWS[rimAt(i)[1]])), along = (i: number): number => { if (i >= FULL) return along(i - FULL) + 4 * R + gx[B1] - gx[B0] + total - gx[RIM - 1]; return i <= B0 ? R - C(i) : i < B1 ? 2 * R + gx[i] - gx[B0] : i < RIM ? 3 * R + gx[B1] - gx[B0] + C(i) : 4 * R + gx[B1] - gx[B0] + gx[i] - gx[RIM - 1]; };
@@ -63,7 +63,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
   /* ซับที่ปรับแยก: ย่นหรือตึงตามขนาดจริงของชิ้นซับ (lib/bag-reverse-lining) */
   let fitF = plateFit(m.plate("F"), m.plate("F"), "flat", 1), fitB = fitF, fitG = stripFit(1, 1, () => 1, () => 1, 1);
   function fits() {
-    if (one || !m.on("lin")) return; const kind = m.tub ? "tub" : m.barrel ? "barrel" : "flat", room = m.pouch ? 0.5 : depth() * 0.4;
+    if (one || !m.on("lin")) return; const kind = m.tub ? "tub" : m.barrel ? "barrel" : "flat", room = m.pouch || m.flat ? 0.5 : depth() * 0.4;
     fitF = plateFit(m.plate("F"), m.plate("LF"), kind, room); fitB = plateFit(m.plate("B"), m.plate("LB"), kind, room); if (m.gus && !m.round) fitG = stripFit(m.gLen("G"), m.gLen("LG"), (t) => m.gDep("G", t), (t) => m.gDep("LG", t), room);
   }
   /** จุดบนซับหน้า/หลังที่ตาข่าย i, j */
@@ -78,7 +78,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
       for (let n = 0; n < oB; n++) { const [x, y] = flatF[n], s = Math.abs(x), a = Math.min(A, s / q), rest = Math.max(0, s - q * A), k = n * 3; home[k] = Math.sign(x) * (q * Math.sin(a) + rest * Math.cos(A)); home[k + 1] = y; home[k + 2] = q * (1 - Math.cos(a)) + rest * Math.sin(A); }
       return;
     }
-    const puff = (p: Pt, s: Plate) => { if (!m.pouch) return D / 2; const u = Math.min(1, Math.abs(p[0]) / (halfAt(s, p[1]) || 1)), v = Math.abs((2 * p[1]) / s.h - 1); return 0.06 + (D / 2) * Math.sqrt(Math.max(0, (1 - u ** 3) * (1 - v ** 3))); };
+    const puff = (p: Pt, s: Plate) => { if (!m.pouch && !m.flat) return D / 2; const u = Math.min(1, Math.abs(p[0]) / (halfAt(s, p[1]) || 1)), v = m.flat ? Math.max(0, 1 - (2 * p[1]) / s.h) : Math.abs((2 * p[1]) / s.h - 1); return 0.06 + (D / 2) * Math.sqrt(Math.max(0, (1 - u ** 3) * (1 - v ** 3))); };
     const f = m.plate("F"), b = m.plate("B");
     if (m.barrel) { const R = m.disc(); for (let n = 0; n < oB; n++) { const a = roll(ROWS[Math.floor(n / NU)]), y = R + R * Math.cos(a), z = Math.max(0.06, R * Math.sin(a)); home.set([flatF[n][0], y, z], n * 3); home.set([flatB[n][0], y, -z], (oB + n) * 3); } return; }
     if (m.tub) { for (let n = 0; n < oB; n++) for (const [p, s, z, at] of [[flatF[n], f, 1, n], [flatB[n], b, -1, oB + n]] as const) { const a = (((n % NU) / (NU - 1)) * 2 - 1) * (Math.PI / 2), R = (halfAt(s, Math.max(0.2, p[1])) * 2) / Math.PI; home.set([Math.sin(a) * R, p[1], z * (Math.cos(a) * R + 0.06)], at * 3); } return; }
@@ -118,7 +118,7 @@ export function createShapeCloth(m: ShapeModel, view: ClothView) {
       const k = n * 3, p = pr * Math.max(0.1, 1.1 - X[k + 1] / H), v = [(X[k] - X0[k]) * 0.92 + N3[k] * p * 0.6, (X[k + 1] - X0[k + 1]) * 0.92 + N3[k + 1] * p * 0.4 - g, (X[k + 2] - X0[k + 2]) * 0.92 + N3[k + 2] * p];
       for (let d = 0; d < 3; d++) { X0[k + d] = X[k + d]; X[k + d] += v[d]; }
     }
-    const hold = one ? 0.3 - 0.16 * soft : still ? 0.09 : (0.01 + 0.055 * (1 - soft) * (1 - soft)) * (view.grav === 2 ? 0.45 : 1), wz = m.pouch ? 0.6 * clamp(st.fill / 45, 0.25, 1.4) : 0.7;
+    const hold = one ? 0.3 - 0.16 * soft : still ? 0.09 : (0.01 + 0.055 * (1 - soft) * (1 - soft)) * (view.grav === 2 ? 0.45 : 1), wz = m.pouch || m.flat ? 0.6 * clamp(st.fill / 45, 0.25, 1.4) : 0.7;
     for (let k = 0; k < held * 3; k += 3) { X[k] += (home[k] - X[k]) * hold * (one ? 1 : 0.45); X[k + 1] += (home[k + 1] - X[k + 1]) * hold; X[k + 2] += (home[k + 2] - X[k + 2]) * hold * (one ? 1 : wz); }
     const fix = pins(), c = (NU - 1) / 2, E = LEN.length;
     for (let it = 0; it < 12; it++) {
