@@ -10,7 +10,8 @@ import { useEffect, useState } from "react";
 import { FlowchartBoard } from "@/components/flowchart-board";
 import type { FlowScene } from "@/lib/flowchart";
 import { cleanFileKinds, readFileKindSet } from "@/lib/file-kinds";
-import { KIND_SETS } from "@/lib/action-kinds";
+import { KIND_SETS, isKindSetName } from "@/lib/action-kinds";
+import type { FlowProgram } from "@/lib/flow-programs";
 
 const KEY = "flowchart-board-preview";
 const KINDS_KEY = "flowchart-board-preview:file-kinds";
@@ -28,6 +29,11 @@ const MOCK_MENUS = [
   { href: "/tasks", label: "งานทั้งหมด", icon: "✅", app_keys: ["tasks"], is_active: true, sort_order: 2 },
 ];
 
+const MOCK_PROGRAMS: FlowProgram[] = [
+  { id: "11111111-1111-4111-8111-111111111111", kind: "nas", name: "Louis Batch", name_en: null, platform: "Windows", version: "1.0.24", url: null, nas_path: "Z:\\Program\\Louis Batch", howto: "เปิดโฟลเดอร์ แล้วดับเบิลคลิกตัวติดตั้ง", howto_en: "Open the folder and run the installer", howto_url: null },
+  { id: "22222222-2222-4222-8222-222222222222", kind: "download", name: "แคปแชท ERP", name_en: "Chat Capture", platform: "Windows", version: "1.1.0", url: "/demo.exe", nas_path: null, howto: "ติดตั้งแล้วเข้าสู่ระบบ", howto_en: "Install, then sign in", howto_url: "/my-programs" },
+];
+
 /** ดัก fetch เฉพาะ /api/canvas-sketch + /api/menu (ของหน้าทดลองนี้เท่านั้น) */
 function installMock(viewer: boolean) {
   const w = window as unknown as { __fcMock?: boolean };
@@ -40,8 +46,9 @@ function installMock(viewer: boolean) {
     const path = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0];
     if (path === "/api/menu") return json({ data: MOCK_MENUS, error: null });
     if (path === "/api/menu/apps") return json({ data: MOCK_APPS, error: null });
+    if (path === "/api/flowchart/programs") return json({ data: MOCK_PROGRAMS, error: null });
     if (path === "/api/flowchart/file-kinds") {
-      const which = url.includes("set=action") ? "action" : "file", key = `${KINDS_KEY}${which === "action" ? ":action" : ""}`, defaults = KIND_SETS[which].defaults;
+      const asked = /[?&]set=(\w+)/.exec(url)?.[1], which = isKindSetName(asked) ? asked : "file", key = `${KINDS_KEY}${which === "file" ? "" : `:${which}`}`, defaults = KIND_SETS[which].defaults;
       let set = readFileKindSet(null, defaults);
       try { set = readFileKindSet(JSON.parse(localStorage.getItem(key) ?? "null"), defaults); } catch { /* ใช้ชุดเริ่มต้น */ }
       if ((init?.method ?? "GET").toUpperCase() === "PUT") {

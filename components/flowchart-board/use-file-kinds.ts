@@ -1,6 +1,6 @@
 "use client";
 
-// ชุดกลางที่ทุกกระดานใช้ร่วมกัน: "file" = ประเภทงานของไฟล์ (lib/file-kinds) · "action" = รายการของกล่องงาน (lib/action-kinds)
+// ชุดกลางที่ทุกกระดานใช้ร่วมกัน: "file" = ประเภทงานของไฟล์ (lib/file-kinds) · "action" = รายการของกล่องงาน (lib/action-kinds) · "program" = ชื่อโปรแกรมที่พิมพ์เอง (lib/flow-programs)
 // อ่าน/บันทึกผ่าน /api/flowchart/file-kinds?set=... · โหลดครั้งเดียวต่อการเปิดเว็บ + โหลดใหม่ทุกครั้งที่เปิดแผง (reload)
 // บันทึกแล้วกล่องบนจอเปลี่ยนตามทันที
 
@@ -13,7 +13,7 @@ import type { FileKind, FileKindSet } from "@/lib/file-kinds";
 const api = (which: KindSetName) => (which === "file" ? "/api/flowchart/file-kinds" : `/api/flowchart/file-kinds?set=${which}`);
 type State = { set: FileKindSet | null; canEdit: boolean; error: string | null; loading: boolean };
 const EMPTY: State = { set: null, canEdit: false, error: null, loading: false };
-const states: Record<KindSetName, State> = { file: EMPTY, action: EMPTY };
+const states: Record<KindSetName, State> = { file: EMPTY, action: EMPTY, program: EMPTY };
 const subs = new Set<() => void>();
 const put = (which: KindSetName, p: Partial<State>) => { states[which] = { ...states[which], ...p }; subs.forEach((f) => f()); };
 

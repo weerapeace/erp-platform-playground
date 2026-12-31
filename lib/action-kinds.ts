@@ -28,12 +28,15 @@ export const DEFAULT_ACTION_KINDS: FileKind[] = [
 ];
 
 /** ชุดกลางที่ใช้หน้าตั้งค่า/ที่เก็บ/API ตัวเดียวกัน */
-export type KindSetName = "file" | "action";
+export const PROGRAM_NAMES_KEY = "flow_program_names";
+export type KindSetName = "file" | "action" | "program";
 export const KIND_SETS: Record<KindSetName, { key: string; defaults: FileKind[]; audit: string }> = {
   file: { key: FILE_KINDS_KEY, defaults: DEFAULT_FILE_KINDS, audit: "flow_file_kinds.update" },
   action: { key: ACTION_KINDS_KEY, defaults: DEFAULT_ACTION_KINDS, audit: "flow_action_kinds.update" },
+  /** ชื่อโปรแกรมที่คนพิมพ์เอง (lib/flow-programs) — เริ่มจากว่าง และลบจนหมดได้ */
+  program: { key: PROGRAM_NAMES_KEY, defaults: [], audit: "flow_program_names.update" },
 };
-export const isKindSetName = (v: unknown): v is KindSetName => v === "file" || v === "action";
+export const isKindSetName = (v: unknown): v is KindSetName => v === "file" || v === "action" || v === "program";
 
 type T = (th: string, en: string) => string;
 

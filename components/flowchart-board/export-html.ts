@@ -3,6 +3,8 @@
 // สี/รูปทรงอ่านจาก lib/flowchart ชุดเดียวกับบนจอ · เส้นใช้สูตรเดียวกับบนจอ (./edge-path — หักมุม · ตรง · โค้ง)
 // ลำดับวาด: กรอบโซน (หลังสุด) → เส้น → กล่อง → ป้ายบนเส้น · ไอคอนไฟล์/ที่เก็บ = SVG ตัวเดียวกับบนจอ
 
+import { tableWidths } from "@/lib/flow-note-table";
+import { PROGRAM_ICON } from "@/lib/flow-programs";
 import { Position } from "@xyflow/react";
 import { flowEdgePath } from "./edge-path";
 import { fileTypeSvg } from "@/lib/file-types";
@@ -83,6 +85,12 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
     const ink = look || n.data.color, clip = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
     text = `<div style="display:flex;align-items:center;gap:10px;width:100%;min-width:0;text-align:left"><span style="flex:none;width:40px;height:40px;border-radius:50%;background:${actionAccent}22;display:flex;align-items:center;justify-content:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${hex ?? actionAccent}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${(erpIconDef(value.slice(2))?.d ?? []).map((x) => `<path d="${x}"/>`).join("")}</svg></span>`
       + `<div style="flex:1;min-width:0;line-height:1.3"><div style="font-size:13px;font-weight:700;color:${ink ? p.text : "#1e293b"};${clip}">${esc(name)}</div>${own ? `<div style="font-size:12px;color:${ink ? p.sub : "#64748b"};${clip}">${esc(own)}</div>` : ""}</div></div>`;
+  } else if (n.type === "program") {
+    // โปรแกรม: ชื่อ · รุ่น · โน้ต (ผู้เรียกใส่ชื่อล่าสุดให้แล้วด้วย applyPrograms) — ปุ่มเปิด/วิธีใช้ไม่ลงรูป
+    const { value, color: hex } = splitIconColor(stillIconValue(n.data.icon ?? PROGRAM_ICON, (k) => !!erpIconDef(k)));
+    const own = n.data.kindLabel && title !== n.data.kindLabel && !sub ? title : sub, name = own && !sub ? n.data.kindLabel! : title;
+    text = `<div style="display:flex;align-items:center;gap:10px;width:100%;min-width:0;text-align:left"><span style="flex:none;width:36px;height:36px;border-radius:9px;background:${p.stroke}1f;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${hex ?? p.stroke}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${(erpIconDef(value.slice(2))?.d ?? []).map((x) => `<path d="${x}"/>`).join("")}</svg></span>`
+      + `<div style="flex:1;min-width:0;line-height:1.3"><div style="font-size:13px;font-weight:700;color:${p.text};word-break:break-word">${esc(name)}</div>${own ? `<div style="font-size:11.5px;color:${p.sub};white-space:pre-line;word-break:break-word">${esc(own)}</div>` : ""}</div></div>`;
   } else if (n.type === "file") {
     const exts = n.data.exts?.length ? n.data.exts : [""];
     text = col(`<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px;line-height:0">${exts.map((e) => fileTypeSvg(e, icons.file)).join("")}</div>${labelHtml}`, 6);
@@ -134,6 +142,9 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
         + `<span style="color:${i.desc || struck ? "#94a3b8" : p.text};${struck ? "text-decoration:line-through;" : ""}${i.desc ? "font-style:italic;" : ""}word-break:break-word;flex:1">${i.rich ? sanitizeRich(i.rich) : esc(i.text)}</span>${bullet || i.desc ? "" : tagChip(i.tag)}</div>`;
     }).join("");
     text = `<div style="width:100%;text-align:left"><div style="display:flex;justify-content:space-between;gap:6px;font-size:13px;font-weight:700;color:${p.text}"><span>${esc(title) || "&nbsp;"}</span>${bullet ? "" : `<span style="font-weight:400;font-size:11px;color:${p.sub}">${pr.done}/${pr.total}</span>`}</div>${rows}</div>`;
+  } else if (n.type === "note" && n.data.table) {
+    const tb = n.data.table, ws = tableWidths(tb), line = `1px solid ${strokeC}66`;
+    text = `<div style="width:100%;text-align:left">${n.data.label.trim() ? `${labelHtml}<div style="height:6px"></div>` : ""}<table style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px;line-height:1.375;color:${p.text}"><colgroup>${ws.map((x) => `<col style="width:${x}%"/>`).join("")}</colgroup>${tb.rows.map((r, y) => `<tr>${r.map((c) => `<td style="border:${line};padding:4px 6px;vertical-align:top;white-space:pre-wrap;word-break:break-word;${y === 0 && tb.head ? `font-weight:700;background:${strokeC}22;` : ""}">${esc(c) || "&nbsp;"}</td>`).join("")}</tr>`).join("")}</table></div>`;
   } else {
     text = labelHtml;
   }

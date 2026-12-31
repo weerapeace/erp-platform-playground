@@ -2,7 +2,7 @@
  * 🗃️ ประเภทงานของไฟล์ บนกระดาน flowchart — /api/flowchart/file-kinds (ชุดเดียวใช้ทุกกระดาน)
  *
  * GET → { data: { rev, kinds }, can_edit }  ทุกคนที่ล็อกอินอ่านได้ (มีแค่ชื่อ/ไอคอน ไม่มีข้อมูลลับ)
- * ?set=action = ชุดของกล่อง "งาน" (lib/action-kinds) · ไม่ส่ง = ประเภทไฟล์
+ * ?set=action = ชุดของกล่อง "งาน" (lib/action-kinds) · ?set=program = ชื่อโปรแกรมที่พิมพ์เอง (lib/flow-programs) · ไม่ส่ง = ประเภทไฟล์
  * PUT { base_rev, kinds } → บันทึก (สิทธิ์ assets.manage) + ประวัติ · base_rev ไม่ตรง = มีคนแก้ก่อน → 409 + ชุดล่าสุด
  * เก็บใน ui_config key = FILE_KINDS_KEY (lib/file-kinds) · คู่มือ docs/flowchart-board.md
  */
@@ -59,7 +59,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   if (kinds.length !== b.kinds.length) return NextResponse.json({ error: "มีรายการที่ยังไม่ได้ใส่ชื่อ" }, { status: 400 });
   if (kinds.some((k, i) => { const sent = (b.kinds as { subs?: unknown }[])[i]?.subs; return Array.isArray(sent) && sent.length !== k.subs.length; }))
     return NextResponse.json({ error: `ประเภทย่อยต้องมีชื่อ และมีได้ไม่เกิน ${FILE_SUBS_MAX} ตัวต่อประเภท` }, { status: 400 });
-  if (!kinds.some((k) => !k.hidden)) return NextResponse.json({ error: "ต้องเหลืออย่างน้อย 1 รายการ" }, { status: 400 });
+  if (which !== "program" && !kinds.some((k) => !k.hidden)) return NextResponse.json({ error: "ต้องเหลืออย่างน้อย 1 รายการ" }, { status: 400 });
   if (Object.keys(fileKindProblems(kinds)).length) return NextResponse.json({ error: "มีชื่อซ้ำกัน" }, { status: 400 });
 
   const admin = supabaseAdmin();

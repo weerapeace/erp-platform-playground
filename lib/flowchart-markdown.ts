@@ -13,6 +13,7 @@
  * ส่งออก: sceneToMarkdown (รูปแบบเดียวกัน · นำกลับเข้ามาได้)
  * ใช้ที่: components/flowchart-board/md-import-panel.tsx · doc: docs/flowchart-board.md
  */
+import { tableToMarkdown } from "./flow-note-table";
 import { FLOW_KIND_META, nodesInsideZone, type FlowColor, type FlowKind, type FlowScene, type FlowSceneNode } from "@/lib/flowchart";
 import { BOARD_VOICE_LIMITS, type BoardSummary, type BoardVoiceOp, type VoiceItem } from "@/lib/flowchart-voice";
 
@@ -275,6 +276,7 @@ export function sceneToMarkdown(scene: FlowScene, opts: { title?: string } = {})
     if (n.type === "note") {
       const text = (n.data.label ?? "").trim();
       if (text) out.push(...text.split(/\n{2,}/).flatMap((p) => [p.replace(/^([-*+#>]|\d+[.)])\s/gm, "\\$1 "), ""]));
+      if (n.data.table) out.push(tableToMarkdown(n.data.table), "");
       return;
     }
     out.push(`${h} ${titleOf(n)}`);

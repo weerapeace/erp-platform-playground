@@ -4,6 +4,7 @@
 //   กดประเภท = วางเลย (lib/file-kinds) · ประเภทที่มีประเภทย่อย = ติ๊กก่อนว่ากล่องนี้มีอะไรบ้าง · เปิดจากปุ่มบนแถบ · คลิกขวาที่ว่าง (วางตรงจุดนั้น) · ดับเบิลคลิก/คลิกขวากล่องไฟล์ (เปลี่ยน/ตั้งชื่อ)
 //   "เลือกตามนามสกุล" = ป๊อปเดิม (FileTypePickerModal) · ตั้งค่า = เพิ่ม แก้ ลบ (ถังขยะ) เรียงลำดับ ที่เก็บประจำ — มีผลทุกกระดาน
 
+import { PROGRAM_ICON } from "@/lib/flow-programs";
 import { useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ERPInput, ERPSelect } from "@/components/form";
@@ -244,11 +245,12 @@ function SubKindRows({ kind, problems, showEn, onChange }: { kind: FileKind; pro
 }
 
 /** ตั้งค่าชุดกลาง: ซ้าย = รายการ · ขวา = แก้ตัวที่เลือก (มือถือ: รายการ → กดเข้าไปแก้)
- *  which "file" = ประเภทไฟล์ (มีนามสกุล/ที่เก็บ/ประเภทย่อย) · "action" = รายการของกล่องงาน (ชื่อ + ไอคอนเท่านั้น) */
+ *  which "file" = ประเภทไฟล์ (มีนามสกุล/ที่เก็บ/ประเภทย่อย) · "action" = รายการของกล่องงาน · "program" = ชื่อโปรแกรมที่พิมพ์เอง (สองแบบหลังมีแค่ชื่อ + ไอคอน) */
 export function FileKindSettings({ kinds, openKey, onBack, onClose, which = "file" }: { which?: KindSetName; kinds: FileKind[]; openKey: string | null; onBack: () => void; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
-  const act = which === "action";
+  const act = which !== "file", prog = which === "program";   // act = มีแค่ชื่อ + ไอคอน
+  const newIcon = prog ? PROGRAM_ICON : act ? FALLBACK_ACTION_ICON : FALLBACK_KIND_ICON;
   const [base, setBase] = useState(kinds);
   const [draft, setDraft] = useState(kinds);
   const [showTrash, setShowTrash] = useState(false);
@@ -284,7 +286,7 @@ export function FileKindSettings({ kinds, openKey, onBack, onClose, which = "fil
     const err = await saveFileKinds(draft, which);
     if (err) { toast.error(err); return; }
     setBase(draft);
-    toast.undo(act ? t("บันทึกรายการงานแล้ว — มีผลทุกกระดาน", "Actions saved for every board") : t("บันทึกประเภทไฟล์แล้ว — มีผลทุกกระดาน", "File kinds saved for every board"), async () => {
+    toast.undo(prog ? t("บันทึกชื่อโปรแกรมแล้ว — มีผลทุกกระดาน", "Program names saved for every board") : act ? t("บันทึกรายการงานแล้ว — มีผลทุกกระดาน", "Actions saved for every board") : t("บันทึกประเภทไฟล์แล้ว — มีผลทุกกระดาน", "File kinds saved for every board"), async () => {
       const e = await saveFileKinds(before, which);
       if (e) toast.error(e); else { setBase(before); setDraft(before); toast.success(t("ย้อนกลับแล้ว", "Undone")); }
     }, { ms: 10000 });
@@ -293,7 +295,7 @@ export function FileKindSettings({ kinds, openKey, onBack, onClose, which = "fil
 
   const link = "rounded-md px-1.5 py-1 text-[12px] text-slate-600 hover:bg-slate-100";
   return (
-    <ERPModal open onClose={onClose} size={act ? "lg" : "xl"} defaultExpanded={false} hasUnsavedChanges={dirty} title={act ? t("ตั้งค่ารายการงาน", "Action settings") : t("ตั้งค่าประเภทไฟล์", "File kind settings")}
+    <ERPModal open onClose={onClose} size={act ? "lg" : "xl"} defaultExpanded={false} hasUnsavedChanges={dirty} title={prog ? t("ชื่อโปรแกรมที่จำไว้", "Saved program names") : act ? t("ตั้งค่ารายการงาน", "Action settings") : t("ตั้งค่าประเภทไฟล์", "File kind settings")}
       description={t("ใช้ร่วมกันทุกกระดาน · แก้แล้วกล่องที่วางไว้เปลี่ยนตาม", "Shared by every board · placed boxes update too")}
       footer={
         <div className="flex items-center justify-end gap-2">
@@ -317,8 +319,8 @@ export function FileKindSettings({ kinds, openKey, onBack, onClose, which = "fil
             </div>
           ))}
           <button type="button" disabled={draft.length >= FILE_KINDS_MAX}
-            onClick={() => { const key = newFileKindKey(); setDraft((d) => [...d.filter((k) => !k.hidden), { key, name: "", name_en: "", icon: act ? FALLBACK_ACTION_ICON : "a:lt-file", exts: [], place: "", subs: [] }, ...d.filter((k) => k.hidden)]); open(key); }}
-            className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-[13px] text-violet-700 hover:bg-violet-50 disabled:opacity-40"><Icon value="i:plus" /> {act ? t("เพิ่มงาน", "Add an action") : t("เพิ่มประเภท", "Add a kind")}</button>
+            onClick={() => { const key = newFileKindKey(); setDraft((d) => [...d.filter((k) => !k.hidden), { key, name: "", name_en: "", icon: act ? newIcon : "a:lt-file", exts: [], place: "", subs: [] }, ...d.filter((k) => k.hidden)]); open(key); }}
+            className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-[13px] text-violet-700 hover:bg-violet-50 disabled:opacity-40"><Icon value="i:plus" /> {prog ? t("เพิ่มโปรแกรม", "Add a program") : act ? t("เพิ่มงาน", "Add an action") : t("เพิ่มประเภท", "Add a kind")}</button>
           {trash.length > 0 && (
             <div className="mt-1 border-t border-slate-100 pt-1">
               <button type="button" onClick={() => setShowTrash((v) => !v)} aria-expanded={showTrash} className={`flex w-full items-center gap-1.5 ${link}`}><Icon value="i:trash" />{t(`ถังขยะ ${trash.length}`, `Trash ${trash.length}`)}<Icon value="i:chevron-down" /></button>
@@ -334,11 +336,11 @@ export function FileKindSettings({ kinds, openKey, onBack, onClose, which = "fil
 
         {cur && (
           <div className={`${drill ? "" : "hidden sm:block"} min-w-0 sm:max-h-[58vh] ${act ? "sm:min-h-[260px]" : "sm:min-h-[380px]"} sm:overflow-y-auto sm:pr-1`}>
-            <button type="button" onClick={() => setDrill(false)} className="mb-2 flex h-9 items-center gap-1 text-[13px] text-violet-700 sm:hidden"><Icon value="i:chevron-left" />{act ? t("งานทั้งหมด", "All actions") : t("ประเภททั้งหมด", "All kinds")}</button>
+            <button type="button" onClick={() => setDrill(false)} className="mb-2 flex h-9 items-center gap-1 text-[13px] text-violet-700 sm:hidden"><Icon value="i:chevron-left" />{prog ? t("โปรแกรมทั้งหมด", "All programs") : act ? t("งานทั้งหมด", "All actions") : t("ประเภททั้งหมด", "All kinds")}</button>
             <div className="flex flex-wrap items-start gap-1.5">
-              <IconField key={cur.key} value={cur.icon} onChange={(v) => patch(cur.key, { icon: v || (act ? FALLBACK_ACTION_ICON : FALLBACK_KIND_ICON) })} suggestFrom={cur.name} allowClear={false} undo={false} />
+              <IconField key={cur.key} value={cur.icon} onChange={(v) => patch(cur.key, { icon: v || newIcon })} suggestFrom={cur.name} allowClear={false} undo={false} />
               <div className="min-w-[130px] flex-1">
-                <ERPInput value={cur.name} maxLength={FILE_KIND_NAME_MAX} error={!!problems[cur.key]} onChange={(e) => patch(cur.key, { name: e.target.value })} placeholder={act ? t("ชื่องาน", "Name (Thai)") : t("ชื่อประเภท", "Name (Thai)")} aria-label={act ? t("ชื่องาน", "Name (Thai)") : t("ชื่อประเภท", "Name (Thai)")} />
+                <ERPInput value={cur.name} maxLength={FILE_KIND_NAME_MAX} error={!!problems[cur.key]} onChange={(e) => patch(cur.key, { name: e.target.value })} placeholder={prog ? t("ชื่อโปรแกรม", "Program name") : act ? t("ชื่องาน", "Name (Thai)") : t("ชื่อประเภท", "Name (Thai)")} aria-label={prog ? t("ชื่อโปรแกรม", "Program name") : act ? t("ชื่องาน", "Name (Thai)") : t("ชื่อประเภท", "Name (Thai)")} />
                 {problems[cur.key] && <p className="mt-0.5 text-[11px] text-rose-600">{problems[cur.key] === "empty" ? t("กรุณาใส่ชื่อ", "Name is required") : t("ชื่อนี้มีอยู่แล้ว", "This name is already used")}</p>}
               </div>
               {showEn && <div className="min-w-[130px] flex-1"><ERPInput value={cur.name_en} maxLength={FILE_KIND_NAME_MAX} onChange={(e) => patch(cur.key, { name_en: e.target.value })} placeholder={t("ชื่ออังกฤษ", "English name")} aria-label={t("ชื่ออังกฤษ", "English name")} /></div>}
@@ -353,8 +355,8 @@ export function FileKindSettings({ kinds, openKey, onBack, onClose, which = "fil
               {cur.subs.some((s) => !s.hidden && s.place) && <button type="button" className={link} onClick={() => patchWithUndo(cur, { subs: cur.subs.map((s) => ({ ...s, place: "" })) }, t("ทุกประเภทย่อยใช้ที่เก็บตามประเภทแล้ว", "All sub-kinds now use the kind's storage"))}>{t("ใช้ที่เก็บตามประเภททั้งหมด", "Use the kind's storage for all")}</button>}
               <button type="button" aria-pressed={showEn} onClick={() => setShowEn((v) => !v)} title={t("แสดง/ซ่อนช่องชื่ออังกฤษ", "Show or hide English names")} className={`${link} ${showEn ? "!bg-violet-50 !text-violet-700" : ""}`}>EN</button>
               {std && <button type="button" onClick={reset} className={link} title={act ? t("คืนชื่อและไอคอนของงานนี้", "Reset this action's name and icon") : t("คืนชื่อ ไอคอน นามสกุล และประเภทย่อยของประเภทนี้ (ที่เพิ่มเองไปอยู่ถังขยะ)", "Reset this kind. Your own sub-kinds go to the trash")}>{t("คืนค่าเริ่มต้น", "Reset")}</button>}
-              <button type="button" disabled={live.length <= 1} onClick={() => { if (cur.name || cur.name_en) patch(cur.key, { hidden: true }); else setDraft((d) => d.filter((k) => k.key !== cur.key)); setDrill(false); }} title={t("ย้ายไปถังขยะ (กล่องเดิมบนผังยังอยู่)", "Move to trash (existing boxes stay)")}
-                className={`${link} hover:!bg-rose-50 hover:!text-rose-600 disabled:opacity-30`}><Icon value="i:trash" /> {act ? t("ลบงานนี้", "Delete action") : t("ลบประเภทนี้", "Delete kind")}</button>
+              <button type="button" disabled={!prog && live.length <= 1} onClick={() => { if (cur.name || cur.name_en) patch(cur.key, { hidden: true }); else setDraft((d) => d.filter((k) => k.key !== cur.key)); setDrill(false); }} title={t("ย้ายไปถังขยะ (กล่องเดิมบนผังยังอยู่)", "Move to trash (existing boxes stay)")}
+                className={`${link} hover:!bg-rose-50 hover:!text-rose-600 disabled:opacity-30`}><Icon value="i:trash" /> {prog ? t("ลบชื่อนี้", "Delete name") : act ? t("ลบงานนี้", "Delete action") : t("ลบประเภทนี้", "Delete kind")}</button>
             </div>
             {!act && <SubKindRows key={cur.key} kind={cur} problems={problems} showEn={showEn} onChange={(subs) => patch(cur.key, { subs })} />}
           </div>

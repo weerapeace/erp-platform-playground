@@ -7,6 +7,8 @@
  * ของกลาง: ระบบพิมพ์ (buildReportHtmlMulti + PrintFrame) — สั่งพิมพ์แล้วเลือก "บันทึกเป็น PDF" ได้
  * ใช้โดย: ปุ่ม "พิมพ์ / PDF" บนแถบกระดาน (เช่น /master/storage-plan)
  */
+import { usePrograms } from "@/components/flowchart-board/use-programs";
+import { applyPrograms } from "@/lib/flow-programs";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PrintFrame, printReportHtmlInNewWindow } from "@/components/report";
@@ -72,12 +74,14 @@ function FlowchartPrint() {
   const kinds = useFileKinds(hasKinds);
   const hasActs = !!scene?.nodes.some((n) => n.type === "action");
   const acts = useFileKinds(hasActs, "action");
-  const waiting = (hasKinds && !kinds.set && !kinds.error) || (hasActs && !acts.set && !acts.error);
+  const hasProgs = !!scene?.nodes.some((n) => n.type === "program");
+  const progs = usePrograms(hasProgs), progNames = useFileKinds(hasProgs, "program");
+  const waiting = (hasProgs && ((!progs.list && !progs.error) || (!progNames.set && !progNames.error))) || (hasKinds && !kinds.set && !kinds.error) || (hasActs && !acts.set && !acts.error);
   const html = useMemo(() => {
     if (!scene || waiting) return "";
     const printed = new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
-    return buildReportHtmlMulti(TEMPLATE, [{ title: name, printed_at: printed, body: flowchartPrintBody(applyActionKinds(applyFileKinds(scene, kinds.set?.kinds ?? null, (th) => th), acts.set?.kinds ?? null, (th) => th)) }], name);
-  }, [scene, name, waiting, kinds.set, acts.set]);
+    return buildReportHtmlMulti(TEMPLATE, [{ title: name, printed_at: printed, body: flowchartPrintBody(applyPrograms(applyActionKinds(applyFileKinds(scene, kinds.set?.kinds ?? null, (th) => th), acts.set?.kinds ?? null, (th) => th), progs.list, progNames.set?.kinds ?? null, (th) => th)) }], name);
+  }, [scene, name, waiting, kinds.set, acts.set, progs.list, progNames.set]);
 
   useEffect(() => {
     if (!html) return;
