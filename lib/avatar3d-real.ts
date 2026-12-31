@@ -6,7 +6,7 @@
 export const REAL3D_PERM = "avatar3d.real" as const;
 /** ขอไฟล์ทีละก้อน (ใต้เพดานขนาดตอบกลับของ Vercel ~4.5 MB) */
 export const REAL3D_PART = 4 * 1024 * 1024;
-export const REAL3D_KIT = { key: "adult-doll", version: "bdcdc0ba910d", bytes: 15853619 };
+export const REAL3D_KIT = { key: "adult-doll", version: "419efd44e3fa", bytes: 15845937 };
 export const real3dFileKey = (): string => `char3d/${REAL3D_KIT.key}/${REAL3D_KIT.version}.bin`;
 export const real3dParts = (): number => Math.ceil(REAL3D_KIT.bytes / REAL3D_PART);
 /** รหัสของ "ตัวที่แต่งอยู่" ในโหมดนี้ (คนละ 1 ตัว) */
