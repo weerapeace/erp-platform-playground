@@ -16,6 +16,8 @@
     };
     const TEX = {};
     for (const k in H.tex) { const [type, o, l] = H.tex[k]; TEX[k] = URL.createObjectURL(new Blob([new Uint8Array(buf, base + o, l)], { type })); }
+    // กระเป๋าพลิ้ว (2026-12-31): รายการเตรียมวาดในไฟล์ใหญ่เก็บก่อนแก้โค้ดกระเป๋า → แปลงให้ตรงตรงนี้ ทุกคนจึงไม่ต้องโหลด 53 MB ใหม่ · แพ็กจากรายการที่เก็บใหม่แล้วบรรทัดนี้ไม่ทำอะไร
+    for (const e of H.warm?.s ?? []) if (e[1].includes("pq=position;vN=normal;u=uv;vA=uv2.x")) for (const [x, y] of [["attribute vec2 uv2;", "attribute vec2 uv2;attribute vec3 p0;uniform vec3 gw;"], ["pq=position;", "pq=p0;"], ["n3(position*85.),n3(position*85.+9.),n3(position*85.+17.)", "n3(p0*85.),n3(p0*85.+9.),n3(p0*85.+17.)"], ["viewMatrix*vec4(SK(fp),1.);", "viewMatrix*vec4(SK(fp)+gw*fL*fL,1.);"]]) e[1] = e[1].replace(x, y);
     return { warm: H.warm, START: H.STARTS?.[who] ?? H.START, ICO: H.ICO, THUMB: H.THUMB, BONES: H.BONES, RIG: H.RIG, FACEMAP: H.FACEMAP, TEX, GLB: glb(H.model), BAGG: glb(H.bag) };
   };
 
