@@ -3,6 +3,7 @@
  *   เก็บใน template.reverse (skin / light / hw / hz) ไม่มีตารางใหม่ · ผิวมาจากของกลาง lib/surface-skins · บรรยากาศแสงมาจาก lib/bag-look
  */
 import { FINISH_HEX, MOODS, type Finish as MetalFinish, type LookLight } from "@/lib/bag-look";
+import { toothOf } from "@/lib/bag-reverse-library";
 import { GRAIN, SKINS, skinOf } from "@/lib/surface-skins";
 import type { BagModel, L2, PartId, ReverseState } from "@/lib/bag-reverse";
 
@@ -33,19 +34,20 @@ export const SKIN_CHOICES: { key: string; name: L2; group: "leather" | "fabric" 
 export const glossOf = (tex: string) => skinOf(tex)?.gloss ?? (tex === TEX_PU ? 92 : PLAIN_SKIN.gloss);
 
 /* ───────── ซิป ───────── */
-export type ZipKind = "metal" | "plastic" | "coil" | "water" | "zi";
-export const ZIP_KIND: Record<string, L2> = { metal: ["ฟันโลหะ", "Metal teeth"], plastic: ["ฟันวิสลอน", "Moulded plastic"], coil: ["ฟันไนลอน", "Nylon coil"], water: ["ซิปกันน้ำ", "Waterproof"], zi: ["ซิปซ่อน", "Invisible"] };
+export type ZipKind = "metal" | "plastic" | "coil" | "water" | "zi" | "rev";
+export const ZIP_KIND: Record<string, L2> = { metal: ["ฟันโลหะ", "Metal teeth"], plastic: ["ฟันวิสลอน", "Moulded plastic"], coil: ["ฟันไนลอน", "Nylon coil"], rev: ["ไนลอนกลับหลัง", "Reverse coil"], water: ["ซิปกันน้ำ", "Waterproof"], zi: ["ซิปซ่อน", "Invisible"] };
 export const ZIP_HOW: Record<string, L2> = {
+  rev: ["ฟันอยู่ด้านหลัง หน้าเรียบ ต้องใช้หัวกลับ", "Teeth at the back, smooth face; needs a reverse slider"],
   metal: ["แข็งแรง ดูแพง หนักกว่าแบบอื่น", "Strong and premium, heavier"], plastic: ["ฟันใหญ่ เบา ไม่ขึ้นสนิม", "Chunky, light, never rusts"], coil: ["โค้งตามมุมได้ดี ใช้กับกระเป๋าทั่วไป", "Bends round corners, the everyday choice"],
   water: ["ผ้าซิปเคลือบ ฟันหันเข้าใน กันละอองน้ำ ไม่ใช่กันจม", "Coated tape with hidden teeth, splash-proof only"], zi: ["ปิดแล้วไม่เห็นฟัน เหมาะกับงานเรียบ ไม่เหมาะกับของหนัก", "No teeth when shut; not for heavy loads"],
 };
 export const ZIP_SIZES = [3, 5, 8, 10] as const;
 /** ขนาดที่ใช้กันจริงของแต่ละชนิด */
-export const ZIP_SIZES_OF: Record<string, readonly number[]> = { metal: ZIP_SIZES, plastic: ZIP_SIZES, coil: ZIP_SIZES, water: [3, 5, 8], zi: [3] };
+export const ZIP_SIZES_OF: Record<string, readonly number[]> = { metal: ZIP_SIZES, plastic: ZIP_SIZES, coil: ZIP_SIZES, rev: ZIP_SIZES, water: [3, 5, 8], zi: [3] };
 export const zipSize = (kind: string, n: number) => { const a = ZIP_SIZES_OF[kind] ?? ZIP_SIZES; return a.reduce((p, q) => (Math.abs(q - n) < Math.abs(p - n) ? q : p), a[0]); };
 /** ข้อมูลที่บันทึกไว้ก่อนมีหลายชนิด */
 export const OLD_ZIP: Record<string, [ZipKind, number]> = { z3: ["coil", 3], z5: ["coil", 5] };
-export const zipName = (S: ReverseState): L2 => { const n = ZIP_KIND[S.hw.zip] ?? ZIP_KIND.coil, z = zipSize(S.hw.zip, S.hz.zipS); return [`${n[0]} #${z}`, `${n[1]} #${z}`]; };
+export const zipName = (S: ReverseState): L2 => { const n = toothOf(S.hw)?.name ?? ZIP_KIND[S.hw.zip] ?? ZIP_KIND.coil, z = zipSize(S.hw.zip, S.hz.zipS); return [`${n[0]} #${z}`, `${n[1]} #${z}`]; };
 export const ZIP_METAL: Record<MetalFinish, L2> = { silver: ["เงิน", "Silver"], gold: ["ทอง", "Gold"], rose: ["โรสโกลด์", "Rose gold"], black: ["รมดำ", "Gunmetal"], match: ["สีซิป", "Zip colour"] };
 export const metalHex = (S: ReverseState) => (S.hw.zf === "match" ? S.col.zip : FINISH_HEX[S.hw.zf as Exclude<MetalFinish, "match">] ?? FINISH_HEX.silver);
 

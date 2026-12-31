@@ -9,7 +9,8 @@ import type { ProjectPiece } from "@/lib/pattern-project";
 import type { Seam } from "@/lib/pattern-seams";
 import type { Pt } from "@/lib/pattern-shape";
 import { zipName } from "@/lib/bag-reverse-look";
-import { PULL_KIND, RV, ZIP_KIND, areaText, box, clamp, f1, halfAt, n3, type BagModel, type BagSeam, type EdgeKey, type Handle, type L2, type Mark, type PartId, type PieceDraw, type PieceId, type PlateId, type ReverseState } from "@/lib/bag-reverse";
+import { isBought, twoHeads } from "@/lib/bag-reverse-library";
+import { PULL_KIND, RV, ZIP_KIND, areaText, box, clamp, f1, halfAt, n3, pullSupply, type BagModel, type BagSeam, type EdgeKey, type Handle, type L2, type Mark, type PartId, type PieceDraw, type PieceId, type PlateId, type ReverseState } from "@/lib/bag-reverse";
 import { COUNTED, MAX_POCKETS, POCKET_LIM, POCKET_NAME, SHAPES, flapId, pocketEdge, pocketId, type Pocket, type PocketKind } from "@/lib/bag-reverse-kinds";
 
 /** สูงของช่องซิปสำเร็จ (ซม.) และระยะที่ช่องบัตรแต่ละชั้นเหลื่อมกัน */
@@ -99,10 +100,10 @@ export function withPockets(b: BagModel): PocketModel {
     },
     supplies() {
       const list = b.supplies(), ps = pockets(); if (!ps.length) return list;
-      const ids = m.ids().filter((i) => i !== "BN"), o = list.map((s) => (s.slot === "outer" ? { ...s, amount: areaText(m, ids.filter((i) => !m.isLin(i))) } : s.slot === "lining" ? { ...s, amount: areaText(m, ids.filter((i) => m.isLin(i))) } : s));
+      const ids = m.ids().filter((i) => i !== "BN" && !isBought(m.get().hw, i)), o = list.map((s) => (s.slot === "outer" ? { ...s, amount: areaText(m, ids.filter((i) => !m.isLin(i))) } : s.slot === "lining" ? { ...s, amount: areaText(m, ids.filter((i) => m.isLin(i))) } : s));
       if (!o.some((s) => s.slot === "lining") && ids.some((i) => m.isLin(i))) o.splice(1, 0, { slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText(m, ids.filter((i) => m.isLin(i))) });
       const zips = ps.filter((p) => p.kind === "zip"), cm = zips.reduce((q, p) => q + p.w + 1, 0);
-      if (zips.length) { const z = o.find((s) => s.slot === "zip"); if (z) { z.more = cm; z.amount = [`${z.amount[0]} + ช่องเพิ่ม ${f1(cm)} ซม.`, `${z.amount[1]} + pockets ${f1(cm)} cm`]; } else o.push({ slot: "zip", name: zipName(S()), amount: [`${f1(cm)} ซม.`, `${f1(cm)} cm`], more: cm }); const p = o.find((s) => s.slot === "pull"), n = zips.length + (p ? 1 : 0); if (p) { p.qty = n; p.amount = [`${n} ชุด`, `${n} sets`]; } else o.splice(o.findIndex((s) => s.slot === "zip") + 1, 0, { slot: "pull", name: PULL_KIND[S().hw.pull], qty: n, amount: [`${n} ชุด`, `${n} set${n > 1 ? "s" : ""}`] }); }
+      if (zips.length) { const z = o.find((s) => s.slot === "zip"); if (z) { z.more = cm; z.amount = [`${z.amount[0]} + ช่องเพิ่ม ${f1(cm)} ซม.`, `${z.amount[1]} + pockets ${f1(cm)} cm`]; } else o.push({ slot: "zip", name: zipName(S()), amount: [`${f1(cm)} ซม.`, `${f1(cm)} cm`], more: cm }); const p = o.find((s) => s.slot === "pull"), n = zips.length * (twoHeads(S().hw) ? 2 : 1) + (p ? p.qty ?? 1 : 0); if (p) { p.qty = n; p.amount = [`${n} ชุด`, `${n} sets`]; } else o.splice(o.findIndex((s) => s.slot === "zip") + 1, 0, { slot: "pull", name: pullSupply(S()).name, qty: n, amount: [`${n} ชุด`, `${n} set${n > 1 ? "s" : ""}`] }); }
       return o;
     },
     rows() {

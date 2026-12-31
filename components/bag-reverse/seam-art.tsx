@@ -6,8 +6,35 @@ import type { BagSeam, L2, ReverseState } from "@/lib/bag-reverse";
 type Bit = { d: string; c: string } | { st: string };
 const PAD = "#b9a27a";
 
+/** ภาพของวิธีจากคลัง (lib/bag-reverse-library) ที่ไม่เหมือนวิธีพื้นฐาน · null = ใช้ภาพพื้นฐานตามชนิด */
+function libFrames(k: string, a: string, b: string, edge: string): [L2, Bit[]][] | null {
+  const L = (d: string, c: string): Bit => ({ d, c }), st = (d: string): Bit => ({ st: d }), T1 = "#5b6b7f", face = [L("M10 28H110", a), L("M10 36H110", b)], sewn: [L2, Bit[]] = [["เย็บตะเข็บแรก", "Sew the first seam"], [...face, st("M86 18V46")]];
+  const two = [L("M14 24H106", a), L("M14 38H106", b)], glue: [L2, Bit[]] = [["ทากาว ประกบสองชั้น", "Glue two layers"], two], core = L("M18 31H102", PAD), tube = "M24 20H96Q104 31 96 42H24Q16 31 24 20";
+  const wrap = "M60 25H100V37H20V25H58", web = L("M10 40H110", T1);
+  switch (k) {
+    case "spread": return [sewn, [["แบะริมออกสองข้าง", "Press the edges apart"], [L("M8 26H57V38H34", a), L("M112 26H63V38H86", b)]], [["เดินเส้นคู่สองข้างรอย", "Stitch both sides"], [L("M8 26H57V38H34", a), L("M112 26H63V38H86", b), st("M46 16V48"), st("M74 16V48")]]];
+    case "fell": return [sewn, [["ตัดริมหนึ่งข้างให้สั้น", "Trim one edge short"], [L("M8 26H57V34H46", a), L("M112 26H63V42H34", b)]], [["ห่อริมสั้น ล้มแล้วเดินเส้นคู่", "Wrap, lay flat, twin stitch"], [L("M8 26H57V34H42", a), L("M112 26H63V42H32V34H36", b), st("M38 16V52"), st("M52 16V52")]]];
+    case "butt": return [[["ตัดริมให้ตรง", "Cut the edges straight"], [L("M8 28H48", a), L("M72 28H112", b)]], [["ชนกัน รองเทปข้างใต้", "Butt over a tape"], [L("M8 28H59", a), L("M61 28H112", b), L("M36 37H84", T1)]], [["เย็บซิกแซกคร่อมรอย", "Zigzag across the join"], [L("M8 28H59", a), L("M61 28H112", b), L("M36 37H84", T1), st("M46 46L52 18L58 46L64 18L70 46L76 18")]]];
+    case "pipe": return [[["วางไส้ไก่ที่ริม", "Lay piping at the edge"], [L("M10 36H110", b), L("M64 28H106", edge), L("M58 27H64", edge)]], [["ประกบแล้วเย็บชิดเส้น", "Close and sew tight"], [L("M10 38H110", b), L("M64 31H106", edge), L("M58 31H64", edge), L("M10 23H110", a), st("M72 12V50")]], [["พลิกออก เส้นโผล่ที่ริม", "Turn out, piping shows"], [L("M8 28H55V50", a), L("M112 28H65V50", b), L("M60 18V24M60 26V50", edge)]]];
+    case "hand": return [glue, [["เจาะรูนำด้วยส้อม", "Prick the holes"], [...two, L("M40 8V18M60 8V18M80 8V18", T1)]], [["ร้อยเข็มสองเล่มสวนกัน", "Two needles cross"], [...two, st("M20 24L40 38L60 24L80 38L100 24"), st("M20 38L40 24L60 38L80 24L100 38")]]];
+    case "xbox": return [[["วาดกรอบ", "Mark the box"], [L("M10 31H110", a), st("M36 14H84V48H36Z")]], [["เย็บรอบกรอบ", "Stitch round"], [L("M10 31H110", a), L("M36 14H84V48H36Z", b)]], [["เย็บทแยงสองเส้น", "Stitch both diagonals"], [L("M10 31H110", a), L("M36 14H84V48H36Z", b), st("M36 14L84 48M84 14L36 48")]]];
+    case "lam": return [glue, [["เย็บสองริม", "Stitch both edges"], [...two, st("M24 14V48"), st("M96 14V48")]], [["ขัด แล้วทาสีขอบ", "Sand, paint the edges"], [...two, st("M24 14V48"), st("M96 14V48"), L("M12 22V40M108 22V40", edge)]]];
+    case "lamcore": return [[["วางแกนบาง กลางสองชั้น", "Core between two layers"], [L("M14 20H106", a), core, L("M14 42H106", b)]], [["เย็บสองริม", "Stitch both edges"], [L("M14 23H106", a), core, L("M14 39H106", b), st("M22 12V50"), st("M98 12V50")]], [["ทาสีขอบ 2 ถึง 3 รอบ", "Paint edges 2 to 3 times"], [L("M14 23H106", a), core, L("M14 39H106", b), L("M11 21V41M109 21V41", edge)]]];
+    case "turn": return [[["พับครึ่ง ด้านในออก", "Fold, wrong side out"], [L("M106 24H16V38H106", b)]], [["เย็บริมเปิด", "Sew the open edge"], [L("M106 24H16V38H106", b), st("M94 14V48")]], [["ดึงกลับด้านด้วยตะขอ", "Pull through with a hook"], [L(tube + "Z", a), L("M4 31H46", T1)]]];
+    case "turnfoam": return [[["เย็บเป็นปลอก กลับด้าน", "Sew a sleeve, turn"], [L(tube + "Z", a)]], [["ร้อยโฟมหรือเชือกเข้าไป", "Pull foam or cord in"], [L(tube + "Z", a), L("M4 31H70", PAD)]], [["ปิดปลาย เย็บย้ำ", "Close and tack the ends"], [L(tube + "Z", a), L("M24 31H94", PAD), st("M30 10V52"), st("M90 10V52")]]];
+    case "centre": return [[["พับสองริมเข้ากลาง", "Fold both edges in"], [L("M56 24H12V36H108V24H64", a)]], [["ทากาว รีดให้แบน", "Glue and press flat"], [L(wrap, a)]], [["เดินเส้นสองริม", "Stitch both edges"], [L(wrap, a), st("M28 14V48"), st("M92 14V48")]]];
+    case "four": return [[["พับสองริมเข้ากลาง", "Fold both edges in"], [L("M56 24H12V36H108V24H64", a)]], [["พับครึ่งอีกครั้ง", "Fold in half again"], [L("M88 22H30V42H88M88 28H36M88 36H36", a)]], [["เดินเส้นชิดริมเปิด", "Stitch the open edge"], [L("M88 22H30V42H88M88 28H36M88 36H36", a), st("M80 12V52")]]];
+    case "roll": return [[["วางเชือกบนแถบ", "Lay cord on the strip"], [L("M12 40H108", a), L("M56 31H64", PAD)]], [["ม้วนหุ้มให้แน่น", "Roll it tight"], [L("M60 14A17 17 0 1 0 74 21H108", a), L("M56 31H64", PAD)]], [["เย็บมือปิดแนว", "Close by hand"], [L("M60 14A17 17 0 1 0 61 14", a), L("M56 31H64", PAD), st("M52 8L68 20")]]];
+    case "webtop": return [[["เตรียมสายทอ", "Lay out the webbing"], [web]], [["ทากาว วางหนังทับ", "Glue leather on top"], [web, L("M26 30H94", a)]], [["เย็บสองแนว", "Stitch two rows"], [web, L("M26 30H94", a), st("M34 18V52"), st("M86 18V52")]]];
+    case "bind": return [glue, [["ห่อเทปที่ริม", "Wrap tape on the edges"], [...two, L("M34 18H10V44H34M86 18H110V44H86", edge)]], [["เย็บทะลุเทป", "Stitch through the tape"], [...two, L("M34 18H10V44H34M86 18H110V44H86", edge), st("M26 8V54"), st("M94 8V54")]]];
+    case "raw": return [[["ตัดหนังหนาให้ตรง", "Cut thick leather straight"], [L("M14 28H106M14 32H106M14 35H106", a)]], [["ลบเหลี่ยมริม", "Bevel the edges"], [L("M18 28H102M14 32H106M18 35H102", a)]], [["ลงน้ำ ขัดให้เงา", "Dampen and burnish"], [L("M18 28H102M14 32H106M18 35H102", a), L("M12 30V34M108 30V34", edge)]]];
+    case "bought": return [[["วัดแล้วตัดสาย", "Measure and cut"], [L("M10 32H70", T1), L("M80 32H110", T1)]], [["เก็บปลายไม่ให้ลุ่ย", "Seal the ends"], [L("M14 32H106", T1), L("M106 30V34M14 30V34", edge)]], [["พับปลาย เย็บกากบาท", "Fold the end, box stitch"], [L("M10 38H106V28H66", T1), st("M72 18V48"), st("M98 18V48")]]];
+  }
+  return null;
+}
 function frames(s: BagSeam, col: ReverseState["col"]): [L2, Bit[]][] {
   const colour = { out: col.body, lin: col.lining, zip: col.zip, hard: col.label }, C = s.colors.map((k) => colour[k]), [a, b] = C;
+  const own = s.alt ? libFrames(s.alt, a, b ?? a, col.bind) : null; if (own) return own;
   const L = (d: string, c: string): Bit => ({ d, c }), st = (d: string): Bit => ({ st: d });
   const flat = [L("M10 28H110", a), L("M10 36H110", b)], cut = s.allow ?? 1, stitched: [L2, Bit[]] = [[`เย็บห่างริม ${cut} ซม.`, `Stitch ${cut} cm in`], [...flat, st("M90 18V46")]], face: [L2, Bit[]] = [["หันหน้าผ้าเข้าหากัน", "Right sides together"], flat];
   if (s.type === "turn") return [face, stitched, [s.key === "lining" ? ["กางออก ริมอยู่ด้านหลัง", "Open out, edge behind"] : ["พลิกออก ริมซ่อนใน", "Turn out, edge hidden"], [L("M8 24H57V48", a), L("M112 24H63V48", b), st("M48 36H72")]]];

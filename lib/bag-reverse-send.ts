@@ -32,6 +32,7 @@ function slotsOf(S: ReverseState, board: Board, x: ReturnType<typeof build>): Co
   const { m, made, lin } = x, out: CostSlot[] = [], list = m.supplies(), n = new Map<string, number>();
   const put = (s: Omit<CostSlot, "has">) => { const t = board.trims.find((q) => q.id === idOf(s.key)) ?? (s.link ? board.trims.find((q) => same(q, s.link!)) : undefined); out.push({ ...s, ...(t ? { has: t.mat.name } : {}) }); };
   for (const s of list) {
+    if (s.extra) { put({ key: s.extra, name: s.name, amount: s.amount, use: "trim", qty: s.qty ?? 1, ...(s.len ? { len: r1(s.len) } : {}) }); continue; }
     if (s.slot === "outer" || s.slot === "lining") {
       const ps = made.pieces.filter((p) => p.pid.startsWith(RV) && lin(p) === (s.slot === "lining")), done = ps.filter((p) => p.mats?.length), names = [...new Set(done.flatMap((p) => p.mats!.map((q) => q.name)))];
       if (ps.length) out.push({ key: s.slot, name: s.name, amount: [`${ps.reduce((q, p) => q + p.count, 0)} ชิ้น · ${s.amount[0]}`, `${ps.reduce((q, p) => q + p.count, 0)} pcs · ${s.amount[1]}`], use: "cloth", sku: S.mat[s.slot], qty: 1, ...(done.length === ps.length ? { has: names.join(", ") } : {}) }); continue;

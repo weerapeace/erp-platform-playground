@@ -1,5 +1,6 @@
 "use client";
 /** ฝั่งแพทเทิร์นของงานแกะ: ชิ้นที่เกี่ยวกับสิ่งที่เลือก เส้นตัด เส้นเย็บ เลขตะเข็บ และจุดดัด */
+import { isBought } from "@/lib/bag-reverse-library";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import { clamp, f1, lineLen, type BagModel, type BagSeam, type Handle, type PartId, type PieceDraw, type PieceId } from "@/lib/bag-reverse";
@@ -33,7 +34,7 @@ export function PatternSheet({ m, sel, seam, sewing, canEdit, onPick, onSeam, on
   const t = useT(), box = useRef<HTMLDivElement>(null), [width, setWidth] = useState(520);
   useEffect(() => { const el = box.current; if (!el) return; const ro = new ResizeObserver(() => setWidth(Math.max(280, el.clientWidth))); ro.observe(el); return () => ro.disconnect(); }, []);
   const st = m.get(), seams = m.seams();
-  let ids = m.ids(), VW = 56;
+  let ids = m.ids().filter((i) => !isBought(m.get().hw, i)), VW = 56;
   if (seam) ids = ids.filter((i) => seam.edges[i]);
   else if (isAddon(sel)) ids = m.handles(sel).slice(0, 1).map((h) => h.on!);
   else if (sel === "TR") ids = (["F", "FI"] as PieceId[]).filter(m.shown);

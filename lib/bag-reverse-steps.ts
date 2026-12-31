@@ -8,9 +8,10 @@
  *   buildAt = ตอนอยู่ขั้นนี้ ชิ้นไหนประกอบแล้ว ชิ้นไหนกำลังลอยเข้ามา ชิ้นไหนยังไม่ถึงคิว (ฉาก 3 มิติทั้งใบใช้)
  * ใช้ที่: components/bag-reverse/step-stage · step-panel · app/print/bag-steps · เทสต์ lib/__tests__/bag-reverse-steps.test.ts
  */
+import { isBought } from "@/lib/bag-reverse-library";
 import { finishOf, type BagModel, type BagSeam, type L2, type PartId, type ReverseState } from "@/lib/bag-reverse";
 
-export type Op = "mark" | "cut" | "skive" | "glue" | "fold" | "half" | "foam" | "press" | "iron" | "lay" | "clip" | "sew" | "edge" | "open" | "notch" | "trim" | "paint" | "bind" | "slit" | "back" | "under" | "frame" | "punch" | "set" | "turn" | "check";
+export type Op = "mark" | "cut" | "skive" | "glue" | "fold" | "half" | "foam" | "press" | "iron" | "lay" | "clip" | "sew" | "edge" | "open" | "notch" | "trim" | "paint" | "bind" | "slit" | "back" | "under" | "frame" | "punch" | "set" | "turn" | "check" | "spread" | "zig" | "pipe" | "hand" | "cross" | "roll" | "burn" | "hook" | "stuff" | "rub" | "thread";
 export const OPS: Record<Op, { name: L2; how: L2; tool: L2 }> = {
   mark: { name: ["ทำเครื่องหมาย", "Mark"], how: ["ลากเส้นและจุดตามแพทเทิร์นบนด้านหลังผ้า", "Trace the lines and points on the wrong side"], tool: ["ปากกาเงินหรือชอล์ก", "Silver pen or chalk"] },
   cut: { name: ["ตัด", "Cut"], how: ["ตัดตามเส้นตัดรวมค่าเผื่อ", "Cut along the cutting line, allowance included"], tool: ["มีดลูกกลิ้งหรือบล็อกมีด", "Rotary cutter or cutting die"] },
@@ -37,6 +38,17 @@ export const OPS: Record<Op, { name: L2; how: L2; tool: L2 }> = {
   punch: { name: ["เจาะรู", "Punch"], how: ["เจาะตามจุดที่ทำเครื่องหมาย รองผ้าเสริมด้านหลัง", "Punch at the marks with a backing patch"], tool: ["ตุ๊ดตู่หรือเครื่องเจาะ", "Hole punch"] },
   set: { name: ["ใส่อะไหล่", "Set hardware"], how: ["ใส่อะไหล่ให้ขาทะลุผ้า แล้วตอกหรือพับขา", "Push it through, then set or bend the prongs"], tool: ["เครื่องตอกหรือคีม", "Setting press or pliers"] },
   turn: { name: ["พลิกกลับตัว", "Turn out"], how: ["ดึงก้นออกมาทางปาก แล้วดันมุมให้คม", "Pull the bottom out through the mouth, push the corners sharp"], tool: ["ไม้ดันมุม", "Corner turner"] },
+  spread: { name: ["แบะริมสองข้าง", "Spread the seam"], how: ["แบะริมออกคนละข้าง กดให้เรียบ แล้วเดินเส้นสองข้างรอยต่อ", "Open the allowance both ways, press flat, stitch each side of the join"], tool: ["ค้อนหน้าเรียบและจักรเข็มเดี่ยว", "Flat hammer and single-needle machine"] },
+  zig: { name: ["เย็บซิกแซก", "Zigzag"], how: ["เย็บฟันปลาคร่อมรอยชน", "Zigzag across the butted join"], tool: ["จักรซิกแซก", "Zigzag machine"] },
+  pipe: { name: ["ใส่เส้นไส้ไก่", "Add piping"], how: ["วางเส้นไส้ไก่ตามริม ให้เส้นกลมหันเข้าใน แล้วเย็บเนา", "Lay the piping along the edge, cord inwards, and baste"], tool: ["ตีนผีไส้ไก่", "Piping foot"] },
+  hand: { name: ["เย็บมือสองเข็ม", "Hand saddle stitch"], how: ["ตอกรูด้วยส้อมเจาะ แล้วสอดเข็มสองเล่มสวนกันทุกรู", "Punch with a pricking iron, then pass two needles through every hole"], tool: ["ส้อมเจาะและเข็มสองเล่ม", "Pricking iron and two needles"] },
+  cross: { name: ["เย็บกากบาท", "Box and cross"], how: ["เย็บรอบกรอบ แล้วทแยงสองเส้น", "Stitch the box, then both diagonals"], tool: ["จักรเข็มเดี่ยว", "Single-needle machine"] },
+  roll: { name: ["หุ้มไส้กลม", "Wrap the core"], how: ["วางไส้กลาง แล้วม้วนหนังหุ้มให้ริมชนกัน", "Lay the core in the middle and wrap the leather round it"], tool: ["มือและไม้รีด", "Hands and bone folder"] },
+  burn: { name: ["ตัดและลนปลาย", "Cut and seal"], how: ["ตัดตามยาว ลนปลายให้เส้นใยติดกัน ไม่ลุ่ย", "Cut to length and melt the ends so they do not fray"], tool: ["มีดร้อนหรือไฟแช็ก", "Hot knife or lighter"] },
+  hook: { name: ["พลิกด้วยเหล็กเกี่ยว", "Turn with a hook"], how: ["สอดเหล็กเข้าในท่อผ้า เกี่ยวปลาย แล้วดึงกลับออกมา", "Slide the hook through the tube, catch the end and pull it back out"], tool: ["เหล็กเกี่ยวหรือหลอด", "Loop turner or tube"] },
+  stuff: { name: ["สอดไส้ในท่อ", "Feed the filling"], how: ["ผูกฟองน้ำกับตัวนำ แล้วดึงผ่านท่อผ้า", "Tie the foam to a leader and pull it through"], tool: ["ตัวนำและฟองน้ำ", "Leader and foam"] },
+  rub: { name: ["ขัดริมหนัง", "Burnish"], how: ["ลบเหลี่ยม ทาน้ำยา แล้วขัดด้วยไม้จนเงา", "Bevel, wet with gum and rub with a wood slicker until shiny"], tool: ["ไม้ขัดริมและน้ำยา", "Wood slicker and gum"] },
+  thread: { name: ["ร้อยห่วงและตัวปรับ", "Thread rings and slider"], how: ["สอดปลายผ่านห่วง พับกลับ 3–4 ซม.", "Pass the end through the ring and fold back 3–4 cm"], tool: ["มือ", "Hands"] },
   check: { name: ["ตรวจ", "Check"], how: ["วัดขนาด ดูตะเข็บ ตัดปลายด้าย ลองเปิดปิด", "Measure, check seams, trim threads, try the closures"], tool: ["ไม้บรรทัดและกรรไกรเล็ก", "Ruler and snips"] },
 };
 export const OP_KEYS = Object.keys(OPS) as Op[];
@@ -51,6 +63,7 @@ export type BagStep = { key: string; kind: "prep" | "seam" | "end" | "own"; titl
 
 /** ท่าของตะเข็บแต่ละแบบ */
 export function opsOf(s: BagSeam, S: ReverseState): Op[] {
+  if (s.ops) return s.ops;
   if (s.key === "handle") return S.shape === "backpack" ? ["glue", "fold", "foam", "half", "edge"] : ["glue", "fold", "half", "edge"];
   switch (s.type) {
     case "turn": return s.key === "front" && S.shape === "flap" ? ["lay", "clip", "sew", "notch", "open"] : ["lay", "clip", "sew", "notch"];
@@ -66,7 +79,7 @@ export function opsOf(s: BagSeam, S: ReverseState): Op[] {
 }
 /** ขั้นที่ระบบเรียงให้ (ยังไม่รวมที่ช่างแก้) */
 export function autoSteps(m: BagModel): BagStep[] {
-  const S = m.get(), fin = finishOf(S), pieces = m.ids().filter((i) => i !== "BN"), n = pieces.reduce((a, i) => a + m.count(i), 0), base = { hidden: false, edited: false, note: "", min: null };
+  const S = m.get(), fin = finishOf(S), pieces = m.ids().filter((i) => i !== "BN" && !isBought(S.hw, i)), n = pieces.reduce((a, i) => a + m.count(i), 0), base = { hidden: false, edited: false, note: "", min: null };
   const seams: BagStep[] = m.seams().map((s) => ({ ...base, key: s.key, kind: "seam", title: s.title, how: s.how, ops: opsOf(s, S), ids: s.ids, seam: s }));
   const prep: BagStep[] = [{ ...base, key: "cut", kind: "prep", title: ["ตัดชิ้นทั้งหมด", "Cut every piece"], how: [`ตัด ${pieces.length} แบบ รวม ${n} ชิ้น ตามแพทเทิร์น เช็กลายและทิศทางผ้าก่อนตัด`, `Cut ${pieces.length} shapes, ${n} pieces in all; check the pattern and grain first`], ops: ["mark", "cut"], ids: pieces }];
   if (S.fab === "pu" && fin !== "turn") prep.push({ ...base, key: "skive", kind: "prep", title: ["เจียนริมหนัง", "Skive the edges"], how: ["เจียนด้านหลังตรงริมที่จะพับหรือซ้อนหลายชั้น", "Thin the wrong side wherever edges fold or stack"], ops: ["skive"], ids: pieces.filter((i) => !m.isLin(i)) });
@@ -130,7 +143,7 @@ export type Build = {
   /** กลุ่มชิ้น → ระยะลอย (0 = เข้าที่แล้ว) และชิ้นที่ใช้บอกทิศลอยของทั้งกลุ่ม */ at: Map<PartId, Place>;
   /** ชิ้นที่ยังไม่ถึงคิว */ hide: Set<PartId>; /** ขั้นที่ทำแล้วรวมขั้นนี้ */ done: Set<string>; /** ชิ้นของขั้นนี้ */ hot: Set<PartId>; /** ตะเข็บที่กำลังเย็บ + เย็บถึงไหน (0–1) */ seam: BagSeam | null; sewn: number; /** งานทั้งใบ ไม่เน้นชิ้นไหน */ whole?: boolean;
 };
-const STITCH: Op[] = ["sew", "edge", "open", "bind", "frame"], ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+const STITCH: Op[] = ["sew", "edge", "open", "bind", "frame", "spread", "zig", "hand", "cross"], ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 /** i = ลำดับขั้น · op = ท่าที่เท่าไหร่ · t = ความคืบหน้าของท่านั้น 0–1 */
 export function buildAt(m: BagModel, steps: BagStep[], i: number, op: number, t: number): Build {
   const cur = steps[i], all = m.ids(), up = new Map<PartId, PartId>(), find = (a: PartId): PartId => { let r = a; while (up.get(r) && up.get(r) !== r) r = up.get(r)!; return r; }, seen = new Set<PartId>(), done = new Set<string>();
@@ -149,5 +162,5 @@ export function buildAt(m: BagModel, steps: BagStep[], i: number, op: number, t:
   for (const l of groups.values()) { const rep = repOf(l), rest = rep === "F" ? 0 : FAR, moves = main && rep !== main && mine.includes(l); for (const d of l) at.set(d, moves ? { rep, far: rest * come, to: main!, near: main === "F" ? 0 : FAR * (1 - come) } : { rep, far: rest }); }
   const hasTr = !!cur?.ids.includes("TR"); at.set("TR", { rep: hasTr && /label|clo/.test(cur!.key) ? "TR" : at.get("F")?.rep ?? "F", far: hasTr && /label|clo/.test(cur!.key) ? 0.5 * come : 0 });
   const kind = cur?.ops[op];
-  return { at, hide: new Set(all.filter((d) => !seen.has(d))), done, hot, seam: cur?.seam && kind && STITCH.includes(kind) ? cur.seam : null, sewn: kind === "open" || kind === "bind" ? ease((t - 0.45) / 0.55) : t };
+  return { at, hide: new Set(all.filter((d) => !seen.has(d))), done, hot, seam: cur?.seam && kind && STITCH.includes(kind) ? cur.seam : null, sewn: kind === "open" || kind === "bind" || kind === "spread" ? ease((t - 0.45) / 0.55) : t };
 }

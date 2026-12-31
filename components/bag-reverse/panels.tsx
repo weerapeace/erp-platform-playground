@@ -22,7 +22,7 @@ import { isPocket, type PocketModel } from "@/lib/bag-reverse-pockets";
 import { FinishPicker, PocketEdit } from "./pocket-panel";
 import { PosePanel } from "./pose-panel";
 import { SeamArt } from "./seam-art";
-import { PullPick, ZipPick } from "./zip-panel";
+import { PullLibrary, RealMatch, StitchPick, StrapLibrary, ZipLibrary } from "./library-panel";
 
 const ModelPicker = dynamic(() => import("@/components/model-library/picker").then((x) => x.ModelPicker), { ssr: false });   // โหลดเมื่อกดเลือกโมเดล
 
@@ -168,15 +168,17 @@ export function HwPanel({ S, m, canEdit, canCost, change, slide, slideEnd, moldF
   useEffect(() => { if (!ids || !canCost) return; let ok = true; apiFetch(`/api/bom/components?ids=${ids}`).then((r) => r.json()).then((j) => { if (ok && Array.isArray(j?.data)) setLive(Object.fromEntries((j.data as BomComponent[]).map((c) => [c.id, c]))); }).catch(() => { /* ราคาโหลดไม่ได้ = ไม่โชว์ราคา ใช้งานต่อได้ */ }); return () => { ok = false; }; }, [ids, canCost]);
   const need = m.supplies();
   const row = (slot: MatSlot, title: L2, kinds?: Record<string, L2>, gone?: L2) => {
-    const got = S.mat[slot], price = got && canCost ? live[got.id] : null, mold = MOLD_OF[slot], md = mold ? S.mold[mold] : undefined, buy = need.find((n) => n.slot === slot), kind = kinds ? S.hw[slot as HwSlot] : "", sizes = (SIZE_ROWS[slot] ?? []).filter(([k]) => !(slot === "clo" && k === "cloW" && kind !== "velcro") && !(slot === "pull" && kind !== "cord") && !(slot === "zip" && m.shape !== "flap") && !(slot === "strap" && m.shape === "backpack"));
+    const got = S.mat[slot], price = got && canCost ? live[got.id] : null, mold = MOLD_OF[slot], md = mold ? S.mold[mold] : undefined, buy = need.find((n) => n.slot === slot && !n.extra?.startsWith("make")), kind = kinds ? S.hw[slot as HwSlot] : "", sizes = (SIZE_ROWS[slot] ?? []).filter(([k]) => !(slot === "clo" && k === "cloW" && kind !== "velcro") && !(slot === "pull" && kind !== "cord") && !(slot === "zip" && m.shape !== "flap") && !(slot === "strap" && !kinds));
     return (
       <Section key={slot} title={t(...title)} right={buy && <span className="text-xs tabular-nums text-slate-500">{t(...buy.amount)}</span>}>
         {gone ? <p className="text-xs text-slate-500">{t(...gone)}</p> : <>
-          {slot === "zip" ? <ZipPick S={S} canEdit={canEdit} change={change} /> : slot === "pull" ? <PullPick S={S} canEdit={canEdit} change={change} /> : kinds && <div className="flex flex-wrap gap-1.5">{Object.entries(kinds).map(([k, n]) => <button key={k} type="button" disabled={!canEdit} aria-pressed={kind === k} onClick={() => change((s) => { s.hw[slot as HwSlot] = k; })} className={`${BTN} ${kind === k ? picked : idle}`}>{t(...n)}</button>)}</div>}
-          {kind !== "none" && <>
-            {canEdit ? <div className="flex items-center gap-1.5"><div className="min-w-0 flex-1"><ComponentPicker sku={got?.code ?? ""} name={got?.name ?? ""} imageKey={got?.image} placeholder={t("เลือกของจริงจากวัตถุดิบ", "Pick the real material")} onPick={(c: BomComponent) => change((s) => { s.mat[slot] = { id: c.id, code: c.code, name: c.name, image: c.image_key }; })} /></div>
+          {slot === "zip" ? <ZipLibrary S={S} m={m} canEdit={canEdit} change={change} /> : slot === "pull" ? <PullLibrary S={S} m={m} canEdit={canEdit} change={change} /> : kinds && <div className="flex flex-wrap gap-1.5">{Object.entries(kinds).map(([k, n]) => <button key={k} type="button" disabled={!canEdit} aria-pressed={kind === k} onClick={() => change((s) => { s.hw[slot as HwSlot] = k; })} className={`${BTN} ${kind === k ? picked : idle}`}>{t(...n)}</button>)}</div>}
+          {slot === "strap" && <StrapLibrary S={S} m={m} canEdit={canEdit} change={change} />}
+          {kind !== "none" && !(slot === "strap" && !buy && !kinds) && <>
+            {slot === "strap" && !buy ? null : canEdit ? <div className="flex items-center gap-1.5"><div className="min-w-0 flex-1"><ComponentPicker sku={got?.code ?? ""} name={got?.name ?? ""} imageKey={got?.image} placeholder={t("เลือกของจริงจากวัตถุดิบ", "Pick the real material")} onPick={(c: BomComponent) => change((s) => { s.mat[slot] = { id: c.id, code: c.code, name: c.name, image: c.image_key }; })} /></div>
               {got && <button type="button" aria-label={t(`เอาวัตถุดิบ${title[0]}ออก`, `Clear ${title[1].toLowerCase()} material`)} onClick={() => change((s) => { delete s.mat[slot]; })} className={`${BTN} ${idle}`}><Icon value="i:x" /></button>}</div>
               : <p className="text-xs text-slate-700">{got ? `${got.code} ${got.name}` : t("ยังไม่ได้เลือกของจริง", "No real material yet")}</p>}
+            {(slot === "zip" || slot === "pull" || (slot === "strap" && buy)) && <RealMatch S={S} m={m} slot={slot} canEdit={canEdit} change={change} />}
             {slot === "bind" && buy && <p className="text-xs text-slate-500">{got ? t("ใช้เทปสำเร็จ ไม่ออกเป็นชิ้นตัด", "Ready-made tape, so no cut piece") : t("ตัดจากผ้าเอง ออกเป็นชิ้นตัดบนกระดาน ถ้าใช้เทปสำเร็จให้เลือกวัตถุดิบ", "Cut from cloth and sent as a cut piece. Using ready-made tape? Pick the material")}</p>}
             {price?.standard_price != null && <p className="text-xs text-slate-600">{t("ต้นทุน", "Cost")} {price.standard_price.toLocaleString("en-US", { maximumFractionDigits: 2 })} {t("บาท", "THB")}{price.uom_name ? ` / ${price.uom_name}` : ""}</p>}
             {sizes.length > 0 && <div className="flex flex-wrap gap-3">{sizes.map(([k, n]) => <Mm key={k} label={t(...n)} value={S.hz[k]} lim={HZ_LIM[k]} disabled={!canEdit} onSet={(v) => change((s) => { s.hz[k] = v; })} />)}</div>}
@@ -222,6 +224,7 @@ export function SewPanel({ S, m, canEdit, change, seamKey, setSeam, userName }: 
       {s && <section className="space-y-3">
         <div><h2 className="text-sm font-semibold text-slate-800">{t(...s.name)}</h2><p className="text-xs text-slate-700">{t(...s.how)}</p></div>
         <SeamArt seam={s} col={S.col} />
+        <StitchPick key={s.key} S={S} m={m} s={s} canEdit={canEdit} change={change} />
         <dl className="text-xs">
           <Row k={t("เผื่อตอนตัด", "Allowance")}>{t(...s.cut)}
             {s.allow != null && canEdit && <span className="mt-1.5 flex flex-wrap items-center gap-1.5">{t("ช่างแก้เป็น", "Change to")}<input key={`${s.key}${s.allow}`} type="number" min={0} max={5} step={0.1} defaultValue={s.allow} aria-label={t("ค่าเผื่อที่ช่างแก้ (ซม.)", "Craftsman's allowance (cm)")} onBlur={(e) => { const v = Number(e.target.value), k = s.key; if (e.target.value && Number.isFinite(v) && v !== s.allow) change((x) => { x.cut[k] = Math.round(clamp(v, 0, 5) * 10) / 10; }); }} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} className="h-8 w-16 rounded-md border border-slate-200 px-1.5 text-right" />{t("ซม.", "cm")}{S.cut[s.key] != null && <button type="button" onClick={() => change((x) => { delete x.cut[s.key]; })} className={`${BTN} ${idle}`}>{t("ใช้ค่าแนะนำ", "Use suggested")}</button>}</span>}</Row>

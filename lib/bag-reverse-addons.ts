@@ -3,6 +3,7 @@
  *   withAddons(model) = เพิ่มจุดลาก รอยบนแพทเทิร์น ขั้นติด (เจาะ/เย็บ) และรายการเบิกของอะไหล่ให้
  *   ตำแหน่งเก็บเป็นส่วนของชิ้น → ขยายกระเป๋าแล้วอะไหล่อยู่ที่เดิมตามสัดส่วน · รหัสที่เลือก = A<เลข>
  */
+import { isBought } from "@/lib/bag-reverse-library";
 import type { ProjectPiece } from "@/lib/pattern-project";
 import type { Pt } from "@/lib/pattern-shape";
 import { FINISH_HEX } from "@/lib/bag-look";
@@ -18,7 +19,7 @@ const r1 = (v: number) => Math.round(v * 10) / 10, r3 = (v: number) => Math.roun
 export const turnTo = (v: number) => { const q = ((((v + 180) % 360) + 360) % 360) - 180; return Math.round(q * 10) / 10; };
 
 /** ชิ้นที่ติดอะไหล่ได้ (ผ้าทุกชิ้น ยกเว้นเทปกุ๊น ถุงในช่องซิป และห่วงผ้าเล็ก) */
-export const addHosts = (m: BagModel): PieceId[] => { const pk = m.get().pk; return m.ids().filter((i) => !/^W/.test(i) && i !== "BN" && i !== "PB" && i !== "LP" && !(isPocket(i) && pk.find((p) => `Q${p.k}` === i)?.kind === "zip")); };
+export const addHosts = (m: BagModel): PieceId[] => { const pk = m.get().pk; return m.ids().filter((i) => !/^W/.test(i) && !isBought(m.get().hw, i) && i !== "BN" && i !== "PB" && i !== "LP" && !(isPocket(i) && pk.find((p) => `Q${p.k}` === i)?.kind === "zip")); };
 /** ครึ่งความกว้างของชิ้นที่ความสูง y */
 const halfOf = (m: BagModel, on: PieceId, y: number) => { const d = m.piece(on); return d.plate ? Math.max(0.5, halfAt(d.plate, clamp(y, 0, d.plate.h))) : d.w / 2; };
 export type AddBox = Addon & { id: AddId; cx: number; cy: number; /** ซม. */ W: number; H: number };

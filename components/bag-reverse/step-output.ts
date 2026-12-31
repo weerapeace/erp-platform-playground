@@ -9,7 +9,7 @@ import type { BagScene } from "./scene";
 import type { StepScene, StepSpec } from "./step-scene";
 
 /** ท่าหนึ่งเล่นกี่วินาทีที่ความเร็วปกติ */
-export const DUR: Partial<Record<Op, number>> = { cut: 3.4, mark: 2.6, sew: 2.8, open: 3.2, bind: 3.4, turn: 3.6, check: 3.2, clip: 1.6, half: 2, press: 2, set: 2.2 };
+export const DUR: Partial<Record<Op, number>> = { cut: 3.4, mark: 2.6, sew: 2.8, open: 3.2, bind: 3.4, turn: 3.6, check: 3.2, clip: 1.6, half: 2, press: 2, set: 2.2, spread: 3.6, hook: 3, stuff: 2.6, roll: 3.2, thread: 2.8, cross: 3.2, hand: 3, pipe: 2.8, burn: 2 };
 export const durOf = (o: Op) => DUR[o] ?? 2.3;
 
 /** ข้อมูลที่ฉากซูมใช้ของขั้นนี้ */

@@ -313,7 +313,7 @@ export function createBagScene(T: Three, canvas: HTMLCanvasElement, m: AddonMode
   const hitAt = (x: number, y: number, bare = false): { id: PartId; zip?: string; point: Three } | null => {
     const b = canvas.getBoundingClientRect(); ray.setFromCamera({ x: ((x - b.left) / b.width) * 2 - 1, y: 1 - ((y - b.top) / b.height) * 2 }, camera);
     const ui = opts.ui(), solid = Object.values(parts).filter((q) => q.visible && q.userData.id !== "hot" && (q.material.opacity > 0.5 || ui.sel || ui.seam)); for (const q of solid) q.geometry.computeBoundingSphere();
-    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), pulls = [...zips.values()].filter((q) => q.z.root.visible).map((q) => q.z.root), hit = ray.intersectObjects(bare ? solid.filter((q) => q.userData.id !== "TR" && q.userData.id !== "BN") : [...solid, ...extra, ...pulls, ...ads.meshes()], true)[0];
+    const extra = Object.values(molds).filter((q) => q?.ready && q.group.visible).map((q) => q!.group), pulls = [...zips.values()].filter((q) => q.z.root.visible).map((q) => q.z.root), hit = ray.intersectObjects(bare ? solid.filter((q) => q.userData.id !== "TR" && q.userData.id !== "BN") : [...solid, ...extra, ...pulls, ...(rig.extras ?? []).filter((q) => q.visible), ...ads.meshes()], true)[0];
     return hit ? { id: hit.object.userData.id as PartId, zip: hit.object.userData.zip as string | undefined, point: hit.point } : null;
   };
   /** ซิปที่นิ้วกำลังจับ: โดนซิปตรง ๆ หรือใกล้หัวซิป (นิ้วใหญ่กว่าหัวซิป) */

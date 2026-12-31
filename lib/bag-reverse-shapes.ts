@@ -9,11 +9,13 @@ import type { PNode, Pt } from "@/lib/pattern-shape";
 import type { ProjectPiece } from "@/lib/pattern-project";
 import { rangedSide, type EdgeMeta, type Seam, type SeamKind, type SeamSide } from "@/lib/pattern-seams";
 import {
-  EDIT_BASE, EDIT_LIM, HW_KINDS_OF, LAB_KIND, LINING_IDS, MAIN, MATE, PULL_KIND, RV, SHOTS, SIZE_NAME, STRAP_KIND, ZIP_KIND,
-  areaText, bindAmount, bindStrips, box, clamp, cornerR, edgeRow, f1, finishOf, fixedHint, fixedName, flapModel, flapToProject, halfAt, lineLen, n3, plateShape, r1, rawEdgeSeam, segLine, sideLine,
+  EDIT_BASE, EDIT_LIM, HW_KINDS_OF, LAB_KIND, LINING_IDS, MAIN, MATE, RV, SHOTS, SIZE_NAME, STRAP_KIND, ZIP_KIND,
+  areaText, bindAmount, bindStrips, box, clamp, cornerR, edgeRow, f1, finishOf, fixedHint, fixedName, flapModel, flapToProject, halfAt, lineLen, n3, plateShape, pullSupply, r1, rawEdgeSeam, segLine, sideLine, strapName,
   type BagModel, type BagSeam, type CutKey, type EdgeKey, type EditId, type EditValues, type FixedPiece, type GroupId, type Handle, type HwRow, type L2, type Maker, type Mark, type Mismatch, type PartId, type PieceDraw, type PieceId, type Plate, type PlateId, type ReverseState, type SizeKey, type SizeRow,
 } from "@/lib/bag-reverse";
 import { zipName } from "@/lib/bag-reverse-look";
+import { ENDS, MAKES, STITCHES, STRAPS, endExtra, endOf, foldsOf, isBought, makeWide, stitchesFor, strapLook, type Make } from "@/lib/bag-reverse-library";
+import type { Op } from "@/lib/bag-reverse-steps";
 import { FINISH_ALLOW, SHAPES, X_LIM, X_NAME, type XKey } from "@/lib/bag-reverse-kinds";
 import { pocketPieces, withPockets } from "@/lib/bag-reverse-pockets";
 import { addonLines, withAddons, type AddonModel } from "@/lib/bag-reverse-addons";
@@ -27,8 +29,6 @@ export const BARREL_ZIP = 1.2;
 const ORDER: FixedPiece[] = ["F", "B", "G", "ZF", "ZB", "IN", "HD", "SP", "LP", "BN", "LF", "LB", "LG", "LZ"];
 /** แผ่นในกระเป๋าสตางค์เตี้ยกว่าตัวนอกเท่านี้ (ซม.) = ปากช่องธนบัตร */
 export const NOTE_GAP = 1;
-/** ชิ้นที่พับครึ่งตามยาว: กว้างตอนตัด = 2 เท่าของกว้างสำเร็จ */
-const FOLDED = 2;
 
 /** เส้นขอบช่วงบนของแผ่นปิด: ซ้ายที่ความสูง y0 → มุมบน → ขวาที่ y0 */
 export function topLine(s: Plate, y0: number): Pt[] {
@@ -71,7 +71,7 @@ export function shapeModel(get: () => ReverseState) {
     if (id === "SP") return shape === "backpack" ? on("hand") : sling && get().hw.strap === "fab";
     return id === "LP" ? on("loop") : false;
   }
-  const count = (id: PieceId) => (id === "LZ" || id === "LP" || (id === "HD" && pair) || (barrel && (id === "G" || id === "LG")) || (id === "SP" && shape === "backpack") ? 2 : 1);
+  const mk = (): Make | undefined => MAKES[get().hw.mk], strips = (id: PieceId) => (id === "LZ" || id === "LP" || (id === "HD" && pair) || (barrel && (id === "G" || id === "LG")) || (id === "SP" && shape === "backpack") ? 2 : 1), count = (id: PieceId) => strips(id) * (id === "HD" || id === "SP" ? mk()?.pcs ?? 1 : 1);
 
   function plate(id: PlateId | "FO" | "FI" | "IN"): Plate {
     const { P } = get();
@@ -110,7 +110,7 @@ export function shapeModel(get: () => ReverseState) {
     }
     if (id === "BN") { const L = bindLen(); return [segLine([-L / 2, 1.1], [L / 2, 1.1])]; }
     if (id === "LP") return [segLine([-1.5, 5], [1.5, 5])];
-    if (id === "HD" || id === "SP") { const [L, w] = band(id); return k === "ends" ? [segLine([-L / 2, 0], [-L / 2, w * FOLDED]), segLine([L / 2, 0], [L / 2, w * FOLDED])] : [segLine([-L / 2, w], [L / 2, w])]; }
+    if (id === "HD" || id === "SP") { const [L, w] = band(id), h = makeWide(get().hw.mk, w); return k === "ends" ? [segLine([-L / 2, 0], [-L / 2, h]), segLine([L / 2, 0], [L / 2, h])] : [segLine([-L / 2, h / 2], [L / 2, h / 2])]; }
     const s = plate(id as PlateId), y = splitY(s), h = s.h;
     if (k === "hand") return pair ? [-1, 1].map((q) => box((q * gap()) / 2, handY(), X("hw"), 3.4)) : [...[-1, 1].map((q) => box(q * strapX(), h - 4, X("sw"), 2)), box(0, h - 1.6, 5, 1.6), ...[-1, 1].map((q) => box(q * (s.wb / 2 - s.r * 0.4 - 2.2), 3, 2.5, 2))];
     if (round && k === "side") return [-1, 1].map((q) => segLine([q * halfAt(s, h), h], [q * (s.wb / 2), 0]));
@@ -119,7 +119,7 @@ export function shapeModel(get: () => ReverseState) {
     return k === "all" ? [dedupe([...lower(s), ...upper(s).reverse()])] : [closed ? lower(s) : sideLine(s, h)];
   }
 
-  const cutOf = (k: CutKey, d: number) => get().cut[k] ?? d, aFront = () => cutOf("front", FINISH_ALLOW[fin()]), aBack = () => cutOf("around", FINISH_ALLOW[fin()]), aLin = () => cutOf("lining", 1), aZip = () => cutOf("zip", 1), aEnd = () => cutOf("ends", 1), aMouth = () => cutOf("mouth", 3), aHand = () => cutOf("handle", 1);
+  const cutOf = (k: CutKey, d: number) => get().cut[k] ?? d, aFront = () => cutOf("front", FINISH_ALLOW[fin()]), aBack = () => cutOf("around", FINISH_ALLOW[fin()]), aLin = () => cutOf("lining", 1), aZip = () => cutOf("zip", 1), aEnd = () => cutOf("ends", 1), aMouth = () => cutOf("mouth", 3), aHand = () => (mk()?.allow === 0 ? 0 : cutOf("handle", 1));
   const cm = (th: string, en: string): L2 => [`${th} ซม.${on("bind") ? " (ริมหุ้มกุ๊น)" : ""}`, `${en} cm${on("bind") ? " (edges bound)" : ""}`];
   function piece(id: PieceId): PieceDraw {
     const lin = !!LINING_IDS[id] && id !== "IN", own = lin && !merged();
@@ -134,8 +134,8 @@ export function shapeModel(get: () => ReverseState) {
       return { id, sew: box(0, h / 2, w, h), cut: [[-w / 2 - e, -lo], [w / 2 + e, -lo], [w / 2 + e, h + hi], [-w / 2 - e, h + hi], [-w / 2 - e, -lo]], w, h, as: a, at: z, allow: cm(`ริมซิป ${z} · ริมตัวกระเป๋า ${a} · ปลาย ${e}`, `Zip edge ${z} · bag edge ${a} · ends ${e}`) };
     }
     if (id === "HD" || id === "SP" || id === "LP" || id === "BN") {
-      const [L, bw] = id === "LP" ? [3, 0] : id === "BN" ? [bindLen(), 0] : band(id), h = id === "LP" ? 5 : id === "BN" ? 2.2 : bw * FOLDED, a = id === "HD" || id === "SP" ? aHand() : 0;
-      return { id, sew: box(0, h / 2, L, h), cut: box(0, h / 2, L + 2 * a, h + 2 * a), w: L, h, as: a, at: a, allow: a ? [`เผื่อพับริม ${a} ซม. ทุกด้าน`, `${a} cm turn-in all round`] : ["ไม่ต้องเผื่อ", "No allowance"] };
+      const [L, bw] = id === "LP" ? [3, 0] : id === "BN" ? [bindLen(), 0] : band(id), h = id === "LP" ? 5 : id === "BN" ? 2.2 : makeWide(get().hw.mk, bw), a = id === "HD" || id === "SP" ? aHand() : 0;
+      return { id, sew: box(0, h / 2, L, h), cut: box(0, h / 2, L + 2 * a, h + 2 * a), w: L, h, as: a, at: a, allow: a ? (mk() ? [`เผื่อเย็บ ${a} ซม. ทุกด้าน`, `${a} cm seam all round`] : [`เผื่อพับริม ${a} ซม. ทุกด้าน`, `${a} cm turn-in all round`]) : ["ไม่ต้องเผื่อ", "No allowance"] };
     }
     const s = plate(id as PlateId), a = own ? aLin() : tub ? aFront() : barrel ? aBack() : id === "B" || id === "LB" || wallet || pouch || flat() ? aBack() : aFront();
     if (closed && id !== "IN") { const all = edge(id, "all")[0]; return { id, plate: s, sew: all, cut: grow(all, a, true), w: 2 * Math.max(...all.map((p) => p[0])), h: s.h, as: a, at: a, allow: cm(`เผื่อรอบชิ้น ${a}`, `${a} all round,`.replace(",", "")) }; }
@@ -233,12 +233,15 @@ export function shapeModel(get: () => ReverseState) {
 
   function supplies() {
     const S = get(), h = S.hw, o: ReturnType<BagModel["supplies"]> = [], cmT = (n: number): L2 => [`${f1(n)} ซม.`, `${f1(n)} cm`], pcs = (n: number): L2 => [`${n} ชิ้น`, `${n} pcs`], m = { piece, count }, ids = ORDER.filter((i) => shown(i) && i !== "BN");
-    o.push({ slot: "outer", name: ["ผ้าตัวนอก", "Outer cloth"], amount: areaText(m, ids.filter((i) => !LINING_IDS[i])) });
+    o.push({ slot: "outer", name: ["ผ้าตัวนอก", "Outer cloth"], amount: areaText(m, ids.filter((i) => !LINING_IDS[i] && !isBought(h, i))) });
     if (ids.some((i) => LINING_IDS[i])) o.push({ slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText(m, ids.filter((i) => LINING_IDS[i])) });
-    if (ring || zipTop) o.push({ slot: "zip", name: zipName(S), amount: cmT(zipLen() + 2), len: zipLen() + 2 }, { slot: "pull", name: PULL_KIND[h.pull], amount: ["1 ชุด", "1 set"] });
+    if (ring || zipTop) { const e = endOf(shape, h), L = zipLen() + 2 + endExtra(e), add = ENDS[e].add, k = e === "hang" ? 1 : 2; o.push({ slot: "zip", name: zipName(S), amount: cmT(L), len: L }, pullSupply(S)); if (add) o.push({ slot: "zip", extra: "zipend", name: add, amount: pcs(k), qty: k }); }
     if (h.lab !== "none") o.push({ slot: "lab", name: LAB_KIND[h.lab], amount: ["1 ชิ้น", "1 pc"] });
-    if (on("loop")) { if (h.strap !== "fab") o.push({ slot: "strap", name: STRAP_KIND[h.strap], amount: cmT(S.hz.strapL / 10), len: S.hz.strapL / 10 }); o.push({ slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pcs(2), qty: 2 }); }
+    if (on("loop")) { if (h.strap !== "fab") o.push({ slot: "strap", name: strapName(S), amount: cmT(S.hz.strapL / 10), len: S.hz.strapL / 10 }); o.push({ slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pcs(2), qty: 2 }); }
     if (shape === "backpack" && on("hand")) o.push({ slot: "strap", name: ["สายปรับและตัวเลื่อน", "Adjuster webbing and slider"], amount: ["2 ชุด", "2 sets"], qty: 2 });
+    // วิธีทำสาย: สายสำเร็จที่ซื้อ · ไส้ สีขอบ เทปรอง ตามความยาวสายจริง
+    const bands = (["HD", "SP"] as PieceId[]).filter(shown), run = bands.reduce((a, i) => a + band(i)[0] * strips(i), 0);
+    if (bands.length && h.mk === "bought") o.push({ slot: "strap", ...(o.some((s) => s.slot === "strap") ? { extra: "band" } : {}), name: (strapLook(h, "hand") ?? STRAPS.ny).name, amount: cmT(run + 4), len: run + 4 }); else if (bands.length) mk()?.add?.forEach((a, i) => o.push({ slot: "strap", extra: `make${i}`, name: a.name, amount: cmT(run * a.k), len: run * a.k }));
     if (on("bind")) o.push({ slot: "bind", name: ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"], amount: bindAmount(S, bindLen()), len: bindLen() }); else if (fin() === "paint") o.push({ slot: "bind", name: ["สีทาขอบ", "Edge paint"], amount: cmT(bindLen() - 3), len: bindLen() - 3 });
     return o;
   }
@@ -251,7 +254,7 @@ export function shapeModel(get: () => ReverseState) {
     return [
       ...(z ? [{ slot: "zip", title: ["ซิป", "Zip"], kinds: HW_KINDS_OF.zip }, { slot: "pull", title: ["ตัวดึงซิป", "Zip pull"], kinds: HW_KINDS_OF.pull }] as HwRow[] : []), { slot: "lab", title: ["ป้าย", "Label"], kinds: LAB_KIND },
       ...(sling ? [{ slot: "strap", title: ["สาย", "Strap"], kinds: STRAP_KIND }] as HwRow[] : []), ...(on("loop") ? [{ slot: "ring", title: ["ห่วงคล้องสาย 2 ข้าง", "Strap rings, both sides"] }] as HwRow[] : []),
-      ...(shape === "backpack" && on("hand") ? [{ slot: "strap", title: ["สายปรับและตัวเลื่อน", "Adjuster webbing and slider"] }] as HwRow[] : []), ...edgeRow(fin()), { slot: "outer", title: ["ผ้าตัวนอก", "Outer cloth"] }, ...(on("lin") || wallet ? [{ slot: "lining", title: wallet ? ["วัสดุแผ่นใน", "Inner panel material"] : ["ผ้าซับใน", "Lining cloth"] }] as HwRow[] : []),
+      ...(!sling && shape !== "backpack" && shown("HD") ? [{ slot: "strap", title: ["หูหิ้ว", "Handles"] }] as HwRow[] : []), ...(shape === "backpack" && on("hand") ? [{ slot: "strap", title: ["สายปรับและตัวเลื่อน", "Adjuster webbing and slider"] }] as HwRow[] : []), ...edgeRow(fin()), { slot: "outer", title: ["ผ้าตัวนอก", "Outer cloth"] }, ...(on("lin") || wallet ? [{ slot: "lining", title: wallet ? ["วัสดุแผ่นใน", "Inner panel material"] : ["ผ้าซับใน", "Lining cloth"] }] as HwRow[] : []),
     ];
   }
   function marks(id: PieceId): Mark[] {
@@ -269,7 +272,30 @@ export function shapeModel(get: () => ReverseState) {
 export type ShapeModel = ReturnType<typeof shapeModel>;
 
 /** ตัวเลือกสูตรตามทรง (เปลี่ยนทรงแล้วต้องเรียกใหม่) */
-export function modelFor(get: () => ReverseState): AddonModel { return withAddons(withPockets(get().shape === "flap" ? flapModel(get) : shapeModel(get))); }
+export function modelFor(get: () => ReverseState): AddonModel { return withLibrary(withAddons(withPockets(get().shape === "flap" ? flapModel(get) : shapeModel(get)))); }
+/** วิธีเย็บและวิธีทำสายที่เลือกจากคลัง → ข้อความ ท่า ค่าเผื่อ และของที่ต้องใช้เพิ่ม */
+function withLibrary(b: AddonModel): AddonModel {
+  const S = b.get, hint = b.hint;
+  return { ...b,
+    hint: (id) => (id !== "HD" && id !== "SP" ? hint(id) : MAKES[S().hw.mk]?.name ?? hint(id)),
+    seams: () => b.seams().map((s): BagSeam => {
+      if (s.key === "handle") {
+        const k = MAKES[S().hw.mk]; if (!k) return s; const a = k.allow ? s.allow ?? k.allow : 0, { allow: _a, ...r } = s; void _a;
+        return { ...r, alt: S().hw.mk, was: { name: s.name, type: s.type }, type: k.seam, name: k.name, how: joinHow(k.how), list: k.how, ops: k.ops as Op[], why: k.why, ...(k.allow ? { allow: a } : {}),
+          cut: S().hw.mk === "bought" ? ["ไม่มีชิ้นต้องตัดจากผ้า", "Nothing to cut from cloth"] : [`ตัด ${k.pcs} แผ่นต่อเส้น ${a ? `เผื่อเย็บ ${a} ซม.` : "ไม่เผื่อเย็บ"}`, `Cut ${k.pcs} per strap, ${a ? `${a} cm seam` : "no allowance"}`] };
+      }
+      const k = S().alt[s.key], q = STITCHES[k]; if (!q || !stitchesFor(s.key, s.type, s.colors.length).includes(k)) return s;
+      const a = s.allow; return { ...s, alt: k, was: { name: s.name, type: s.type }, type: q.type, name: q.name, how: joinHow(q.how), list: q.how, ops: q.ops as Op[], machine: q.tool, why: q.why, seen: s.seen || ["topst", "spread", "fell", "lap", "butt", "hand", "pipe"].includes(k), ...(a != null ? { cut: a ? [`เผื่อเย็บ ${a} ซม. ทุกชิ้น`, `${a} cm allowance on every piece`] : ["ไม่ต้องเผื่อ ตัดเท่าขนาดจริง", "No allowance, cut to size"] } : {}) };
+    }),
+    supplies() {
+      const o = b.supplies(); for (const s of this.seams()) { const q = s.key !== "handle" && s.alt ? STITCHES[s.alt] : null; if (q?.add && s.len && s.type !== s.was?.type) o.push({ slot: "bind", extra: `sew_${s.key}`, name: [`${q.add[0]} (${s.title[0]})`, `${q.add[1]} (${s.title[1]})`], amount: [`${f1(s.len + 3)} ซม.`, `${f1(s.len + 3)} cm`], len: s.len + 3 }); else if (s.alt === "pipe" && s.len) o.push({ slot: "bind", extra: `sew_${s.key}`, name: [`เส้นไส้ไก่ (${s.title[0]})`, `Piping cord (${s.title[1]})`], amount: [`${f1(s.len + 3)} ซม.`, `${f1(s.len + 3)} cm`], len: s.len + 3 }); }
+      return o;
+    },
+  };
+}
+const joinHow = (l: L2[]): L2 => [l.map((x) => x[0]).join(" · "), l.map((x) => x[1]).join(" · ")];
+/** เลือก/เลิกใช้วิธีเย็บของตะเข็บ (null = แบบเดิม) — ค่าเผื่อตามวิธี */
+export function applyStitch(S: ReverseState, s: BagSeam, k: string | null) { if (!k) { delete S.alt[s.key]; delete S.cut[s.key]; return; } S.alt[s.key] = k; if (s.allow != null) S.cut[s.key] = STITCHES[k].allow; }
 
 /* ───────── ส่งเข้ากระดานแพทเทิร์น ───────── */
 /** แผ่นปิดรอบเป็น 10 จุด: ขอบ 0–4 = ช่วงล่าง (ซ้าย มุม ก้น มุม ขวา) · 5–9 = ช่วงบน (ขวา มุม บน มุม ซ้าย) */
@@ -290,7 +316,7 @@ function endShape(R: number, a: number): Maker {
 function shapeToProject(state: ReverseState, keep: ProjectPiece[], lang: 0 | 1): { pieces: ProjectPiece[]; seams: Seam[] } {
   const m = shapeModel(() => state), old = new Map(keep.map((p) => [p.pid, p])), pieces: ProjectPiece[] = [], others = keep.filter((p) => !p.pid.startsWith(RV)), l = m.on("lin"), fin = finishOf(state), last: SeamKind = fin === "bind" ? "bound" : fin === "turn" ? "turned" : "lapped";
   let x = 0, y = others.length ? 60 + Math.max(...others.map((p) => p.at[1])) : 0, row = 0;
-  for (const id of m.ids()) {
+  for (const id of m.ids()) { if (isBought(state.hw, id)) continue;
     if (id === "BN") continue;
     const q = m.piece(id); let k: Maker, foldEdges: number[] | undefined, edgeMeta: EdgeMeta[] | undefined;
     if (m.barrel && (id === "G" || id === "LG")) k = endShape(m.disc(id === "LG"), q.as);
@@ -302,14 +328,14 @@ function shapeToProject(state: ReverseState, keep: ProjectPiece[], lang: 0 | 1):
     } else if (id === "ZF" || id === "ZB" || id === "LZ") {
       const e = n3((Math.max(...q.cut.map((p) => p[0])) - q.w / 2)); k = { shape: { k: "rect", x: 0, y: 0, w: n3(q.w), h: n3(q.h) }, allow: [q.at, e, q.as, e], w: q.w, h: q.h };   // บนกระดาน ขอบ 0 = ริมซิปเสมอ · ขอบ 2 = ริมตัวกระเป๋า
       if (id !== "LZ") edgeMeta = [{ zip: true }, {}, {}, {}];
-    } else if (id === "HD" || id === "SP" || id === "LP") { k = { shape: { k: "rect", x: 0, y: 0, w: n3(q.w), h: n3(q.h) }, allow: [q.as, q.as, q.as, q.as], w: q.w, h: q.h }; if (id !== "LP") foldEdges = [1, 1, 1, 1]; }
+    } else if (id === "HD" || id === "SP" || id === "LP") { k = { shape: { k: "rect", x: 0, y: 0, w: n3(q.w), h: n3(q.h) }, allow: [q.as, q.as, q.as, q.as], w: q.w, h: q.h }; if (id !== "LP" && !state.hw.mk) foldEdges = [1, 1, 1, 1]; }
     else if (m.closed && id !== "IN") k = closedShape(q.plate!, m.splitY(q.plate!), q.as);
     else { k = plateShape(q.plate!, q.h, q.as, q.at); if (q.ab != null) k.allow = [q.as, q.ab, q.ab, q.ab, q.as, q.at]; if (m.zipTop) edgeMeta = [{}, {}, {}, {}, {}, l && id !== "F" && id !== "B" ? {} : { zip: true }]; if (m.tote || id === "IN") foldEdges = [0, 0, 0, 0, 0, 1]; }
     const pid = RV + id, prev = old.get(pid), W = k.w / 2, base = Math.max(...k.allow);
     if (!prev && x > 0 && x + k.w > 95) { x = 0; y += row + 6; row = 0; }
     const at: [number, number] = prev ? prev.at : [n3(x), n3(y)]; if (!prev) { x += k.w + 5; row = Math.max(row, k.h); }
     const inner = m.marks(id).map((mk, i): NonNullable<ProjectPiece["inner"]>[number] => ({ id: mk.as === "label" ? "rv_lab" : `rv_hd${i}`, kind: "mark", name: mk.as === "label" ? ["ป้าย", "Label"][lang] : ["จุดติดหู/สาย", "Handle/strap point"][lang], pts: mk.pts.map((c): Pt => [n3(W + c[0]), n3(k.h - c[1])]) }));
-    if (id === "HD" || id === "SP") inner.push({ id: "rv_fold", kind: "fold", name: ["พับครึ่ง", "Fold in half"][lang], pts: [[0, n3(k.h / 2)], [n3(k.w), n3(k.h / 2)]] });
+    if (id === "HD" || id === "SP") foldsOf(state.hw.mk).forEach((v, i, l) => inner.push({ id: i ? `rv_fold${i}` : "rv_fold", kind: "fold", name: (l.length === 1 ? ["พับครึ่ง", "Fold in half"] : ["แนวพับ", "Fold line"])[lang], pts: [[0, n3(k.h * v)], [n3(k.w), n3(k.h * v)]] }));
     if (id === "F" && m.wallet) inner.push({ id: "rv_fold", kind: "fold", name: ["แนวพับกลาง", "Centre fold"][lang], pts: [[n3(W), 0], [n3(W), n3(k.h)]] });
     pieces.push({ pid, name: m.name(id)[lang], count: m.count(id), allow: base, ...(k.allow.some((v) => v !== base) ? { allowEdges: k.allow } : {}), ...(foldEdges ? { foldEdges } : {}), ...(edgeMeta ? { edgeMeta } : {}), shape: k.shape, holes: [], notches: [], at,
       grain: k.h > 4 ? [[n3(W), n3(k.h * 0.35)], [n3(W), n3(k.h * 0.65)]] : [[n3(k.w * 0.4), n3(k.h / 2)], [n3(k.w * 0.6), n3(k.h / 2)]], ...(prev?.mats?.length ? { mats: prev.mats } : {}), ...(inner.length ? { inner } : {}),

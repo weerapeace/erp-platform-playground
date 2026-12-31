@@ -23,6 +23,7 @@ export type Rig = {
   /** แนวซิปหลัก (null = ทรงนี้ไม่มี) */ zip: (s: () => number) => ZipPath | null;
   /** ทิศที่ชิ้นลอยออกเมื่อ "แยกชิ้น" */ offset: (k: string) => V3 | undefined;
   /** ผ้าตัวนอก · ลายย่นไม่ต้องมีที่ขอบ · ผ้าซับ · เห็นเฉพาะจากข้างใน */ body: string[]; plain: string[]; lining: string[]; inside: string[];
+  /** ชิ้นที่ไม่ได้อยู่ใน parts แต่กดโดนได้ (โซ่ หัวเข็มขัด) */ extras?: Three[];
   draw: () => void; vis: () => Record<string, boolean>; moldOn: (k: MoldSlot) => boolean; paint?: () => void;
   /** กรอบกล้อง: กว้าง สูง หนา · up = ของที่สูงพ้นตัว · z = กลางลำตัวตามแนวลึก */ size: () => { w: number; h: number; d: number; up: number; z: number };
 };

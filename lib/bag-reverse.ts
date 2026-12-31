@@ -24,7 +24,8 @@ import { FINISH_ALLOW, FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_LIM, POCKET
 import { LIGHT_DEFAULT, OLD_ZIP, ZIP_KIND, ZIP_METAL, cleanLight, cleanSkins, skinSummary, zipName, zipSize, type PieceSkin, type SkinSlot } from "@/lib/bag-reverse-look";
 import type { LookLight } from "@/lib/bag-look";
 import { addonText, cleanAddons, type Addon } from "@/lib/bag-reverse-addon-kinds";
-import { cleanSteps, newSteps, stepsTouched, type StepState } from "@/lib/bag-reverse-steps";
+import { cleanSteps, newSteps, stepsTouched, type Op, type StepState } from "@/lib/bag-reverse-steps";
+import { ENDS, HEADS, HW_LIB, MAKES, PULLS, STITCHES, STRAPS, TEETH, endOf, headOf, strapLook, twoHeads, type HwLib } from "@/lib/bag-reverse-library";
 export { ZIP_KIND };
 
 /** ข้อความ 2 ภาษา [ไทย, อังกฤษ] — หน้าจอเรียก t(...x) */
@@ -62,7 +63,8 @@ export type ReverseState = {
   link: Record<"F" | "B" | "G" | "FO", boolean>;
   off: Partial<Record<GroupId, true>>;
   fab: Fabric; soft: number; fill: number;
-  hw: { zip: string; clo: string; lab: string; strap: string; pull: string; /** สีโลหะของหัวซิปและฟันโลหะ */ zf: string; zy: number; lx: number; ly: number; cy: number };
+  hw: { zip: string; clo: string; lab: string; strap: string; pull: string; /** สีโลหะของหัวซิปและฟันโลหะ */ zf: string; zy: number; lx: number; ly: number; cy: number } & HwLib;
+  /** วิธีเย็บที่เลือกแทนแบบเดิม ต่อตะเข็บ (คลัง lib/bag-reverse-library) */ alt: Record<string, string>;
   hz: HwSizes;
   col: { body: string; bind: string; lining: string; zip: string; strap: string; label: string };
   text: string;
@@ -94,7 +96,7 @@ const cloneEdits = (): Record<EditId, EditValues> => JSON.parse(JSON.stringify(E
 export const newReverse = (shape: ShapeKey = "flap"): ReverseState => { const d = SHAPES[shape]; return {
   v: 1, P: { ...d.P }, E: cloneEdits(), link: { F: true, B: true, G: true, FO: true }, off: d.fin === "bind" ? {} : { bind: true },
   fab: d.fab, soft: d.soft, fill: d.fill,
-  hw: { zip: "coil", clo: "velcro", lab: "pu", strap: "cord", pull: "cord", zf: "silver", zy: 0, lx: 0, ly: 0, cy: 0, ...d.hw },
+  hw: { zip: "coil", clo: "velcro", lab: "pu", strap: "cord", pull: "cord", zf: "silver", zy: 0, lx: 0, ly: 0, cy: 0, ...HW_LIB, ...d.hw }, alt: {},
   hz: { zipL: 105, zipS: 5, labW: 46, labH: 55, cloW: 40, cloH: 15, stop: 10, ring: 21, strapW: 5, strapL: 900, ...d.hz },
   col: { body: "#c8142c", bind: "#79bfe8", lining: "#b59482", zip: "#35b52f", strap: "#35b52f", label: "#1c1b1d" },
   text: "LOGO", mold: {}, mat: {}, pose: {}, shots: {}, sure: {}, cut: {}, ok: {},
@@ -132,7 +134,7 @@ export const FABRIC_NAME: Record<Fabric, L2> = { nylon: ["ไนลอน", "Nyl
 export const CLO_KIND: Record<string, L2> = { velcro: ["ตีนตุ๊กแก", "Hook-and-loop"], magnet: ["กระดุมแม่เหล็ก", "Magnetic snap"], snap: ["กระดุมแป๊ก", "Press stud"], none: ["ไม่ใส่", "None"] };
 export const LAB_KIND: Record<string, L2> = { pu: ["ป้ายหนัง", "Leather label"], woven: ["ป้ายทอ", "Woven label"], metal: ["ป้ายโลหะ", "Metal label"], none: ["ไม่ใส่", "None"] };
 export const STRAP_KIND: Record<string, L2> = { cord: ["เชือกกลม", "Round cord"], web: ["สายแบน", "Flat webbing"], chain: ["โซ่", "Chain"], fab: ["สายผ้าเย็บเอง", "Sewn cloth strap"], none: ["ไม่ใส่", "None"] };
-export const PULL_KIND: Record<string, L2> = { cord: ["เชือก+ตัวล็อก", "Cord + lock"], tab: ["แถบผ้า", "Fabric tab"], ring: ["ห่วงโลหะ", "Metal ring"], bar: ["ก้านโลหะ", "Metal bar"], ball: ["เชือกคู่+ลูกกลม", "Cords + ball"], tassel: ["พู่หนัง", "Leather tassel"] };
+export const PULL_KIND: Record<string, L2> = PULLS;
 export const HW_KINDS_OF: Record<HwSlot, Record<string, L2>> = { zip: ZIP_KIND, clo: CLO_KIND, lab: LAB_KIND, strap: STRAP_KIND, pull: PULL_KIND };
 export const SIZE_NAME: Record<SizeKey, L2> = { W: ["กว้าง", "Width"], H: ["สูง", "Height"], D: ["หนา", "Depth"], F: ["ฝายาว", "Flap"] };
 export const SIZE_LIM: Record<SizeKey, [number, number, number]> = { W: [8, 40, 0.1], H: [10, 45, 0.1], D: [0, 20, 0.1], F: [3, 16, 0.1] };
@@ -166,14 +168,14 @@ export type CutKey = (typeof CUT_KEYS)[number];
 export function resetPiece(S: ReverseState, id: EditId) { const main = (MAIN[id] ?? id) as "F" | "B" | "G" | "FO"; S.E[id] = { ...EDIT_BASE[id] }; if (S.link[main]) { S.E[main] = { ...EDIT_BASE[main] }; S.E[MATE[main]] = { ...EDIT_BASE[main] }; } }
 export function toggleGroup(S: ReverseState, g: GroupId) {
   if (S.off[g]) delete S.off[g]; else S.off[g] = true;
-  if (g === "bind" || g === "gus") delete S.cut.around;
-  if (g === "lin") { delete S.cut.mouth; delete S.cut.lining; }
+  if (g === "bind" || g === "gus") { delete S.cut.around; delete S.alt.around; }
+  if (g === "lin") for (const k of ["mouth", "lining", "front", "around"]) { if (k === "mouth" || k === "lining") delete S.cut[k]; if (S.alt[k]) { delete S.alt[k]; delete S.cut[k]; } }
 }
 /** วิธีเก็บขอบที่ใช้อยู่ */
 export const finishOf = (S: ReverseState): Finish => (S.off.bind ? S.fin : "bind");
 export function setFinish(S: ReverseState, f: Finish) {
   if (f === "bind") delete S.off.bind; else { S.off.bind = true; S.fin = f; }
-  delete S.cut.around; if (S.shape !== "flap") delete S.cut.front;
+  delete S.cut.around; delete S.alt.around; if (S.shape !== "flap") { delete S.cut.front; delete S.alt.front; }
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /**
@@ -191,12 +193,12 @@ export function switchShape(S: ReverseState, to: ShapeKey) {
   for (const k of ["zy", "lx", "ly", "cy"] as const) S.hw[k] = 0;
   const own = same(S.pk, old.pk) ? [] : S.pk, hosts = SHAPES[to].hosts, wasF = finishOf(S), oldF = finishOf(old);
   S.pk = own.length ? own.map((p) => ({ ...p, on: hosts.includes(p.on) ? p.on : hosts[0] })) : n.pk;
-  S.X = n.X; S.E = n.E; S.link = n.link; S.off = n.off; S.fin = n.fin; S.cut = {}; S.ok = {}; S.pose = {}; S.shape = to; S.st = { ...newSteps(), c: S.st.c };
+  S.X = n.X; S.E = n.E; S.link = n.link; S.off = n.off; S.fin = n.fin; S.cut = {}; S.alt = {}; S.ok = {}; S.pose = {}; S.shape = to; S.st = { ...newSteps(), c: S.st.c };
   for (const k of Object.keys(S.sure) as (SizeKey | XKey)[]) if (!SHAPES[to].sizes.includes(k as SizeKey)) delete S.sure[k];
   if (wasF !== oldF) setFinish(S, wasF);
 }
 /** ลายเซ็นของวิธีเย็บ ณ ตอนยืนยัน */
-export const seamSig = (s: BagSeam) => `${s.type}|${s.cut[0]}`.slice(0, 160).trim();
+export const seamSig = (s: BagSeam) => `${s.type}|${s.alt ? `${s.alt}|` : ""}${s.cut[0]}`.slice(0, 160).trim();
 export const seamSure = (S: ReverseState, s: BagSeam): "ok" | "changed" | "guess" => { const k = S.ok[s.key]; return !k ? "guess" : !k.sig || k.sig === seamSig(s) ? "ok" : "changed"; };
 
 /* ───────── ตรวจข้อมูลก่อนเก็บ ───────── */
@@ -230,6 +232,8 @@ export function cleanReverse(raw: unknown): ReverseState {
   S.fab = pick(o.fab, FABRIC_NAME, S.fab) as Fabric; S.soft = num(o.soft, 0, 100, S.soft); S.fill = num(o.fill, 0, 100, S.fill);
   for (const k of Object.keys(HW_KINDS_OF) as HwSlot[]) S.hw[k] = pick(hw[k], HW_KINDS_OF[k], S.hw[k]);
   { const old = OLD_ZIP[String(hw.zip)]; if (old) S.hw.zip = old[0]; S.hw.zf = pick(hw.zf, ZIP_METAL, S.hw.zf); if (old) S.hz.zipS = old[1]; }
+  S.hw.tooth = pick(hw.tooth, TEETH, ""); S.hw.head = pick(hw.head, HEADS, "std"); S.hw.end = pick(hw.end, ENDS, "hide"); S.hw.sp = pick(hw.sp, STRAPS, ""); S.hw.mk = pick(hw.mk, MAKES, "");
+  for (const [k, v] of Object.entries(obj(o.alt)).slice(0, 40)) { const a = pick(v, STITCHES, ""); if (SEAM_KEY.test(k) && a) S.alt[k] = a; }
   for (const k of ["zy", "lx", "ly", "cy"] as const) S.hw[k] = num(hw[k], -40, 40, 0);
   for (const k of Object.keys(HZ_LIM) as (keyof HwSizes)[]) S.hz[k] = num(hz[k], HZ_LIM[k][0], HZ_LIM[k][1], S.hz[k]);
   S.hz.zipS = zipSize(S.hw.zip, S.hz.zipS); S.skin = cleanSkins(o.skin, cleanKey); S.light = cleanLight(o.light); S.st = cleanSteps(o.st);
@@ -292,7 +296,10 @@ export type PieceDraw = { id: PieceId; sew: Pt[]; cut: Pt[]; w: number; h: numbe
 export type SizeRow = { k: SizeKey | XKey; name: L2; lim: [number, number, number]; get: () => number; set: (v: number) => void };
 /** อะไหล่ 1 แถว (gone = ทำไมไม่มีในใบนี้) */
 /** ของที่ต้องเบิก 1 แถว · qty = กี่เส้น/ตัว · len = ยาวต่อเส้น (ซม.) · more = ซิปของช่องที่เพิ่มเอง รวมกี่ ซม. (ใช้ส่งเข้าตีราคา) */
-export type Supply = { slot: MatSlot; name: L2; amount: L2; qty?: number; len?: number; more?: number };
+export type Supply = { slot: MatSlot; name: L2; amount: L2; qty?: number; len?: number; more?: number; /** ของเพิ่มจากคลัง (หนังหุ้มปลาย สีขอบสาย) — คนละวัตถุดิบกับช่อง slot */ extra?: string };
+/** หัวซิป + หาง ต่อซิป 1 เส้น */
+export const pullSupply = (S: ReverseState): Supply => { const h = headOf(S.hw), n = twoHeads(S.hw) ? 2 : 1, p = PULL_KIND[S.hw.pull]; return { slot: "pull", name: h === "std" ? p : [`${HEADS[h].name[0]} · ${p[0]}`, `${HEADS[h].name[1]} · ${p[1]}`], amount: [`${n} ชุด`, n > 1 ? `${n} sets` : "1 set"], ...(n > 1 ? { qty: n } : {}) }; };
+export const strapName = (S: ReverseState): L2 => (S.hw.sp && strapLook(S.hw, "strap") === STRAPS[S.hw.sp] ? STRAPS[S.hw.sp].name : STRAP_KIND[S.hw.strap]);
 export type HwRow = { slot: MatSlot; title: L2; kinds?: Record<string, L2>; gone?: L2 };
 export type Mark = { pts: Pt[]; as: "zip" | "label" | "part" | "line" };
 export type Handle = { k: string; name: L2; p: Pt; ax: Pt | null; f: number; get: () => number; /** ชิ้นที่จุดนี้อยู่ (ไม่มี = ชิ้นที่เลือก · อะไหล่ = ชิ้นหน้า) */ on?: PieceId };
@@ -300,6 +307,7 @@ export type SeamType = "turn" | "top" | "lap" | "set" | "hem" | "win" | "bind" |
 export type BagSeam = {
   key: string; title: L2; type: SeamType; colors: ("out" | "lin" | "zip" | "hard")[]; name: L2;
   edges: Partial<Record<PieceId, EdgeKey>>; ids: PartId[]; how: L2; cut: L2; machine: L2; why: L2; seen: boolean; len?: number; /** ค่าเผื่อที่ช่างแก้ได้ (ซม.) */ allow?: number;
+  /** วิธีจากคลังที่ใช้แทนอยู่ + วิธีเดิมของตะเข็บนี้ */ alt?: string; was?: { name: L2; type: SeamType }; /** ท่าของวิธีนั้น */ ops?: Op[]; /** ทำทีละข้อ */ list?: L2[];
 };
 export type Mismatch = { a: EditId; b: EditId; diff: number; label: L2; fix: () => void };
 
@@ -515,10 +523,10 @@ export function flapModel(get: () => ReverseState) {
     const S = get(), h = S.hw, o: Supply[] = [], cm = (n: number): L2 => [`${f1(n)} ซม.`, `${f1(n)} cm`], pc: L2 = ["1 ชิ้น", "1 pc"], set: L2 = ["1 ชุด", "1 set"];
     o.push({ slot: "outer", name: ["ผ้าตัวนอก", "Outer cloth"], amount: areaText({ piece, count: () => 1 }, PIECE_IDS.filter((i) => shown(i) && !LINING_IDS[i] && i !== "BN")) });
     if (on("lin") || on("pock")) o.push({ slot: "lining", name: ["ผ้าซับใน", "Lining cloth"], amount: areaText({ piece, count: () => 1 }, PIECE_IDS.filter((i) => shown(i) && LINING_IDS[i])) });
-    if (on("pock")) o.push({ slot: "zip", name: zipName(S), amount: cm(zipW() + 1), len: zipW() + 1 }, { slot: "pull", name: PULL_KIND[h.pull], amount: set });
+    if (on("pock")) o.push({ slot: "zip", name: zipName(S), amount: cm(zipW() + 1), len: zipW() + 1 }, pullSupply(S));
     if (on("flap") && h.clo !== "none") o.push({ slot: "clo", name: CLO_KIND[h.clo], len: h.clo === "velcro" ? cloSize()[0] : undefined, amount: h.clo === "velcro" ? [`${f1(cloSize()[0])} ซม. 1 คู่`, `${f1(cloSize()[0])} cm, 1 pair`] : set });
     if (h.lab !== "none") o.push({ slot: "lab", name: LAB_KIND[h.lab], amount: pc });
-    if (on("loop") && h.strap !== "none") o.push({ slot: "strap", name: STRAP_KIND[h.strap], amount: cm(S.hz.strapL / 10), len: S.hz.strapL / 10 }, { slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pc });
+    if (on("loop") && h.strap !== "none") o.push({ slot: "strap", name: strapName(S), amount: cm(S.hz.strapL / 10), len: S.hz.strapL / 10 }, { slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pc });
     if (on("bind")) o.push({ slot: "bind", name: ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"], amount: bindAmount(S, bindLen()), len: bindLen() });
     else if (fin() === "paint") o.push({ slot: "bind", name: ["สีทาขอบ", "Edge paint"], amount: cm(bindLen() - 3), len: bindLen() - 3 });
     return o;

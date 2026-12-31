@@ -14,10 +14,10 @@ import { createSkins } from "./skin-tex";
 
 export type StepSpec = { key: string; ops: Op[]; seam?: BagSeam; /** รูปชิ้นที่ใช้ในท่าตัด */ outline: Pt[]; col: { out: string; lin: string; zip: string; hard: string; tape: string }; skin: PieceSkin; leather: boolean };
 type Hinge = { s: number; th: (x: number) => number; r: number };
-type Layer = { col: "out" | "lin" | "zip" | "hard" | "tape" | "foam"; L: number; at: number; z: number; y: number; hinges: Hinge[]; base?: number; flip?: boolean; half?: number; th?: number; teeth?: number; cut?: (x: number) => number; thin?: (x: number) => number; dx?: number; strip?: boolean; /** คว่ำหน้า: ด้านสวยอยู่ล่าง */ down?: boolean };
+type Layer = { col: "out" | "lin" | "zip" | "hard" | "tape" | "foam"; L: number; at: number; z: number; y: number; hinges: Hinge[]; base?: number; flip?: boolean; half?: number; th?: number; teeth?: number; cut?: (x: number) => number; thin?: (x: number) => number; dx?: number; strip?: boolean; /** พับลึกเท่าไร (ไม่ใส่ = A) */ fa?: number; /** ตัดริมทั้งสองปลายของชั้น */ both?: boolean; /** คว่ำหน้า: ด้านสวยอยู่ล่าง */ down?: boolean };
 type Stitch = { pts: Pt[]; p: number; hide?: boolean; lift?: number };
-type Tool = { k: "machine" | "brush" | "roller" | "blade" | "pen" | "punch" | "iron" | "wheel" | "scissors"; x: number; z: number; y?: number; spin?: number };
-type St = { L: Layer[]; wait: Layer[]; stitch: Stitch[]; glue: number; /** กาวส่วนที่พับทับไปแล้ว */ gone: number; tool: Tool | null; clips: { x: number; on: boolean }[]; line: number; nick: number; bead: number; holes: number; hard: number; off: number; bag: { f: number; flip: number } | null; piece: { mark: number; cut: number; lift: number } | null; ztop: number };
+type Tool = { k: "machine" | "brush" | "roller" | "blade" | "pen" | "punch" | "iron" | "wheel" | "scissors" | "flame" | "hook" | "needles" | "slick"; x: number; z: number; y?: number; spin?: number };
+type St = { L: Layer[]; wait: Layer[]; stitch: Stitch[]; glue: number; /** กาวส่วนที่พับทับไปแล้ว */ gone: number; tool: Tool | null; clips: { x: number; on: boolean }[]; line: number; nick: number; bead: number; holes: number; hard: number; off: number; bag: { f: number; flip: number } | null; piece: { mark: number; cut: number; lift: number } | null; ztop: number; /** ไส้กลมในหนังที่ม้วน */ core: { y: number; z: number; r: number } | null; /** เส้นไส้ไก่ถึงไหน */ cord: number; /** ท่อผ้า: พลิกแล้วกี่ส่วน · ไส้เข้าแล้วกี่ส่วน */ tube: { p: number; foam: number } | null; /** ห่วง z */ ring: number | null; /** ขอบสูงจากโต๊ะ */ rise: number; /** ขอบขัดเงา ไม่ใช่สี */ shine: boolean };
 
 const HALF = 6, NX = 73, NS = 60, A = 1.3, TH = 0.13, MAXL = 7, clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v)), ease = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t); };
 /** พับไล่ตามแนวเหมือนมือรูดไป */
@@ -48,7 +48,7 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
   /** รูปตัดของชั้นผ้าที่ตำแหน่ง x: [z, y, nz, ny, s] ต่อจุด เรียงจากริมที่เย็บ (s=0) เข้าไปในตัว */
   const sect = new Float32Array(NS * 5), samples = new Float32Array(NS);
   function sample(l: Layer) {
-    const pts: number[] = [], hs = l.hinges; for (const h of hs) { const w = Math.PI * h.r, dir = h.s < l.at ? -1 : 1, n = 14; for (let i = 0; i <= n; i++) pts.push(clamp(h.s + (dir * w * i) / n, 0, l.L)); }
+    const pts: number[] = [], hs = l.hinges; for (const h of hs) { const w = Math.PI * h.r, dir = h.s < l.at ? -1 : 1, n = Math.min(14, Math.floor((NS - 12) / hs.length) - 1); for (let i = 0; i <= n; i++) pts.push(clamp(h.s + (dir * w * i) / n, 0, l.L)); }
     const rest = NS - pts.length; for (let i = 0; i < rest; i++) pts.push((l.L * i) / (rest - 1)); pts.sort((a, b) => a - b); for (let i = 0; i < NS; i++) samples[i] = pts[i];
   }
   function section(l: Layer, x: number, out = sect) {
@@ -57,7 +57,7 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
     for (const dir of [-1, 1] as const) {
       let z = 0, y = 0, prev = l.at;
       for (let i = dir < 0 ? mid - 1 : mid; dir < 0 ? i >= 0 : i < NS; i += dir) {
-        let s = samples[i]; if (dir < 0 && s < k0) s = k0; const ds = Math.abs(s - prev), m = (s + prev) / 2; let a = 0, b = 0;
+        let s = samples[i]; if (dir < 0 && s < k0) s = k0; if (l.both && dir > 0 && s > l.L - k0) s = l.L - k0; const ds = Math.abs(s - prev), m = (s + prev) / 2; let a = 0, b = 0;
         for (const h of th) if (dir < 0 ? h.s <= l.at : h.s > l.at) { const w = Math.max(1e-4, Math.abs(h.t) * h.r), f = (v: number) => clamp((dir < 0 ? h.s - v : v - h.s) / w) * h.t; a += f(m); b += f(s); }
         const g = dir < 0 ? base + a : base + Math.PI - a, e = dir < 0 ? base + b : base + Math.PI - b; z += Math.cos(g) * ds; y += Math.sin(g) * ds; prev = s;
         if (dir < 0) put(i, z, y, -Math.sin(e), Math.cos(e), s); else put(i, z, y, Math.sin(e), -Math.cos(e), s);
@@ -105,6 +105,21 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
   { const g = tool("iron"), s = new T.Shape(); s.moveTo(2.1, 0); s.quadraticCurveTo(0.8, 0.95, -1.4, 0.9); s.lineTo(-1.4, -0.9); s.quadraticCurveTo(0.8, -0.95, 2.1, 0); part(new T.ExtrudeGeometry(s, { depth: 0.16, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04 }), M.steel, g, 0, 0.05, 0, -Math.PI / 2); part(new T.ExtrudeGeometry(s, { depth: 0.8, bevelEnabled: true, bevelSize: 0.12, bevelThickness: 0.2 }), M.enamel, g, -0.1, 0.35, 0, -Math.PI / 2).scale.set(0.82, 0.82, 1); part(new T.TorusGeometry(0.95, 0.17, 10, 24, Math.PI), M.dark, g, -0.35, 1.35, 0); }
   { const g = tool("wheel"), w = new T.Group(); g.add(w); g.userData.wheel = w; part(new T.CylinderGeometry(0.6, 0.6, 0.34, 32), M.bead, w, 0, 0, 0.35, Math.PI / 2); part(new T.CylinderGeometry(0.09, 0.09, 0.9, 12), M.steel, g, 0, 0, 0.6, Math.PI / 2); part(new T.CylinderGeometry(0.22, 0.26, 3.4, 16), M.wood, g, 0.8, 1.7, 1.1, 0.2, 0, -0.45); }
   { const g = tool("scissors"); for (const k of [-1, 1]) { const h = new T.Group(); h.rotation.y = k * 0.16; h.name = `${k}`; g.add(h); const s = new T.Shape(); s.moveTo(0, 0); s.lineTo(2.1, 0.06 * k); s.lineTo(2.1, 0.3 * k); s.quadraticCurveTo(1, 0.3 * k, 0, 0); part(new T.ExtrudeGeometry(s, { depth: 0.07, bevelEnabled: false }), M.steel, h, 0, 0.3 + k * 0.05, 0, -Math.PI / 2, 0, 0); part(new T.TorusGeometry(0.5, 0.13, 10, 24), M.dark, h, 3.1, 0.35, -k * 0.62, Math.PI / 2); part(new T.BoxGeometry(0.9, 0.12, 0.24), M.dark, h, 2.35, 0.35, -k * 0.24, 0, k * 0.3); } g.rotation.y = -Math.PI / 2; }
+  { const g = tool("flame"), fire = mat({ color: lin("#ffb13d"), emissive: lin("#ff7a1a"), roughness: 1, transparent: true, opacity: 0.85 }), blue = mat({ color: lin("#7fb8ff"), emissive: lin("#3b82f6"), roughness: 1, transparent: true, opacity: 0.8 }); part(new T.SphereGeometry(0.2, 16, 12), fire, g, 0, 0.12, 0.35).scale.set(1, 1, 2.4); part(new T.SphereGeometry(0.12, 12, 10), blue, g, 0, 0.12, 0.7).scale.set(1, 1, 1.6); const h = new T.Group(); h.rotation.x = 1.15; h.position.set(0, 0.12, 0.8); g.add(h); part(new T.CylinderGeometry(0.16, 0.2, 0.9, 16), M.steel, h, 0, 0.5, 0); part(new T.CylinderGeometry(0.34, 0.34, 3, 20), M.blue, h, 0, 2.4, 0); }
+  { const g = tool("hook"); part(new T.CylinderGeometry(0.06, 0.06, 15, 10), M.steel, g, 7.5, 0, 0, 0, 0, Math.PI / 2); part(new T.TorusGeometry(0.17, 0.05, 8, 16, Math.PI * 1.3), M.steel, g, -0.02, 0.15, 0, 0, 0, Math.PI * 0.7); part(new T.TorusGeometry(0.5, 0.09, 10, 24), M.steel, g, 15.4, 0, 0); }
+  { const g = tool("needles"); for (const k of [-1, 1]) { const h = new T.Group(); h.name = `${k}`; g.add(h); part(new T.CylinderGeometry(0.05, 0.012, 2.1, 8), M.steel, h, 0, 1.05, 0); part(new T.CylinderGeometry(0.02, 0.02, 2.6, 6), M.thread, h, 0.5, 2.9, 0, 0, 0, -0.4); h.rotation.x = k * 0.75; } }
+  { const g = tool("slick"); part(new T.CylinderGeometry(0.5, 0.5, 0.5, 24), M.wood, g, 0, 0, 0.42); part(new T.CylinderGeometry(0.34, 0.34, 0.3, 24), M.wood, g, 0, 0.4, 0.42); part(new T.CylinderGeometry(0.26, 0.34, 2.4, 20), M.wood, g, 0, 1.7, 0.42); }
+  /* ── ไส้กลม · เส้นไส้ไก่ · ห่วง · ท่อผ้าที่กำลังพลิก ── */
+  const coreM = part(new T.CylinderGeometry(1, 1, 2 * HALF + 0.8, 28), M.foam, world, 0, 0, 0, 0, 0, Math.PI / 2), cordM = part(new T.CylinderGeometry(0.16, 0.16, 1, 14), M.tape, world, 0, 0, 0, 0, 0, Math.PI / 2), ringG = new T.Group(); world.add(ringG);
+  for (const z of [-0.75, 0.75]) part(new T.CylinderGeometry(0.14, 0.14, 4.2, 14), M.steel, ringG, 0, 0, z, 0, 0, Math.PI / 2); for (const x of [-2.1, 2.1]) part(new T.CylinderGeometry(0.14, 0.14, 1.78, 14), M.steel, ringG, x, 0, 0, Math.PI / 2);
+  const TU = 40, TV = 25, pipeOf = (m: Three) => { const g = keep(new T.BufferGeometry()) as Three, uv: number[] = []; g.setAttribute("position", new T.BufferAttribute(new Float32Array(TU * TV * 3), 3)); for (let j = 0; j < TV; j++) for (let i = 0; i < TU; i++) uv.push((i / (TU - 1)) * 3, (j / (TV - 1)) * 2); g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2)); g.setIndex(quad(TU, TV)); const o = new T.Mesh(g, m); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; world.add(o); return { o, set: (f: (u: number, a: number) => [number, number, number]) => { const p = g.attributes.position; let n = 0; for (let j = 0; j < TV; j++) for (let i = 0; i < TU; i++) p.setXYZ(n++, ...f(i / (TU - 1), (j / (TV - 1)) * Math.PI * 2)); p.needsUpdate = true; g.computeVertexNormals(); } }; };
+  const tubeR = pipeOf(M.out), tubeW = pipeOf(M.outBack), stuffM = part(new T.BoxGeometry(2 * HALF, 0.62, 2.1), M.foam, world);
+  function drawTube(q: { p: number; foam: number }) {
+    // ซ้าย = พลิกออกมาแล้ว (ด้านสวย) · ขวา = ยังกลับด้านอยู่ · ไส้เข้าทางขวา ท่อพองตามถึงตรงไหน
+    const x0 = -HALF + 2 * HALF * q.p, head = HALF - 2 * HALF * q.foam, ring = (x: number, a: number, w: number, k: number): [number, number, number] => { const fat = q.foam > 0 ? ease((x - head) / 1.2 + 0.5) : 0, b = 0.11 + fat * 0.33, c = Math.cos(a), s = Math.sin(a); return [x, 0.02 + b * k + Math.sign(s) * Math.abs(s) ** 0.7 * b * k, -1.9 + Math.sign(c) * Math.abs(c) ** 0.55 * w * (1 - fat * 0.12)]; };
+    tubeR.o.visible = q.p > 0.02; tubeW.o.visible = q.p < 0.98; if (tubeR.o.visible) tubeR.set((u, a) => { const x = -HALF + (x0 + HALF) * u, lip = q.p < 1 ? 1 + 0.12 * ease((x - x0 + 0.8) / 0.8) : 1; return ring(x, a, 1.62 * lip, 1.12 * lip); }); if (tubeW.o.visible) tubeW.set((u, a) => ring(x0 + (HALF - x0) * u, a, 1.5, 1));
+    stuffM.visible = q.foam > 0 && q.foam < 1; stuffM.position.set(head + HALF + 0.3, 0.42, -1.9);
+  }
   const clips = [-4.4, -1.5, 1.5, 4.4].map(() => { const g = new T.Group(); world.add(g); for (const k of [1, -1]) part(new T.BoxGeometry(0.72, 0.13, 1.7), k > 0 ? M.blue : M.enamel, g, 0, k * 0.2, 0.05, k * 0.1); part(new T.CylinderGeometry(0.13, 0.13, 0.66, 12), M.steel, g, 0, 0, 0.35, 0, 0, Math.PI / 2); return g; });
   const hard = new T.Group(); world.add(hard); const stud = part(new T.CylinderGeometry(0.62, 0.68, 0.2, 36), M.steel, hard, 0, 0.12, 0), cap = part(new T.SphereGeometry(0.62, 32, 12, 0, Math.PI * 2, 0, 0.7), M.steel, hard, 0, -0.26, 0); void stud; void cap;
 
@@ -135,9 +150,24 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
   /* ── ท่าต่าง ๆ ── */
   const sheet = (col: Layer["col"], o: Partial<Layer> = {}): Layer => ({ col, L: 6.5, at: 3.6, z: -3.6, y: TH / 2, hinges: [], ...o });
   function start(sp: StepSpec): St {
-    const base: St = { L: [], wait: [], stitch: [], glue: 0, gone: 0, tool: null, clips: [], line: 0, nick: 0, bead: 0, holes: 0, hard: 0, off: 0, bag: null, piece: null, ztop: 0 }, s = sp.seam;
+    const base: St = { L: [], wait: [], stitch: [], glue: 0, gone: 0, tool: null, clips: [], line: 0, nick: 0, bead: 0, holes: 0, hard: 0, off: 0, bag: null, piece: null, ztop: 0, core: null, cord: 0, tube: null, ring: null, rise: 0, shine: false }, s = sp.seam;
     if (!s) { base.L = [sheet("out")]; return base; }
     const c = s.colors;
+    // วิธีทำสายจากคลัง: วางผ้าให้ตรงกับจำนวนชั้นจริง
+    if (s.key === "handle" && s.alt) {
+      const flat = (o: Partial<Layer> = {}) => sheet("out", { L: 4, at: 2, z: -2, ...o });
+      switch (s.alt) {
+        case "lam": case "lamcore": base.L = [flat({ down: true })]; base.wait = [flat()]; return base;
+        case "turn": case "turnfoam": base.L = [sheet("out", { L: 6.6, at: 1.6, z: -1.6 })]; return base;
+        case "centre": case "four": base.L = [sheet("out", { L: 6.4, at: 4.7, z: -4.7, strip: true, down: true, fa: 1.6 })]; return base;
+        case "roll": base.L = [sheet("out", { L: 7, at: 3.5, z: -3.2, down: true, both: true })]; return base;
+        case "webtop": base.L = [sheet("tape", { L: 3.8, at: 1.9, z: -1.7, th: 0.18, y: 0.09 })]; base.wait = [sheet("out", { L: 2.4, at: 1.2, z: -1.7, half: 5.6 })]; return base;
+        case "bought": base.L = [sheet("tape", { L: 7.4, at: 4.6, z: -4.6, half: 1.75, th: 0.16, y: 0.08 })]; return base;
+        case "raw": base.L = [flat({ th: 0.3, y: 0.15 })]; return base;
+        default: base.L = [flat()]; return base;
+      }
+    }
+    if (s.alt === "butt") { base.L = [sheet(c[0], { L: 4.4, at: 2.2, z: -3.8 })]; base.wait = [sheet(c[1] ?? "out", { L: 3.6, at: 1.8, z: 0.2, flip: true })]; return base; }
     if (s.key === "handle") { base.L = [sheet("out", { L: 6.4, at: 4.7, z: -4.7, strip: true, down: true })]; return base; }
     if (s.type === "win") { base.L = [sheet("out", { L: 4, at: 2.4, z: -4.2 }), sheet("out", { L: 3, at: 2.4, z: 0.6, flip: true })]; base.wait = [sheet("zip", { L: 3.2, at: 1.6, z: -1.8, half: 4.2, teeth: 1.6 })]; return base; }
     if (s.type === "set") { base.L = [sheet(c[1] ?? "out")]; return base; }
@@ -151,7 +181,7 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
     base.L = [one(c[0])]; base.wait = c.slice(1).map((k) => one(k)); return base;
   }
   /** ความหนากองผ้าที่ริม */
-  const pile = (st: St) => st.L.reduce((a, l) => a + (l.th ?? TH), 0);
+  const pile = (st: St) => st.L.reduce((a, l) => a + (l.th ?? TH) * (l.both && l.hinges.length ? 2 : 1), 0);
   const drop = (st: St, t: number, y?: number) => { const n = st.wait.length; st.wait.forEach((l, i) => { const p = ease((t * (n + 0.6) - i) / 1.6), h = (y ?? pile(st)) + (l.th ?? TH) / 2; st.L.push({ ...l, y: h + (1 - p) * (3.6 + i), dx: (l.dx ?? 0) + (1 - p) * 0.7 }); }); st.wait = []; };
   const row = (z: number, a = -HALF + 0.25, b = HALF - 0.25): Pt[] => [[a, z], [b, z]];
   const go = (t: number) => -HALF + 0.25 + (2 * HALF - 0.5) * t;
@@ -161,15 +191,18 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
     skive: (s, t) => { const x = go(t); s.L[0] = { ...s.L[0], thin: (v) => (v < x ? 1 : clamp(1 - (v - x) / 0.5)) }; s.tool = { k: "blade", x, z: -0.5 }; s.off = t; },
     glue: (s, t) => { s.glue = t; s.tool = { k: "brush", x: go(t), z: -0.75 + Math.sin(t * 34) * 0.45 }; },
     fold: (s, t) => {
-      s.tool = null; s.gone = clamp(t * 1.25); const r = TH * 0.56; s.L = s.L.map((l) => (l.hinges.length ? l : { ...l, hinges: [{ s: A, th: along(t, Math.PI), r }, ...(l.strip ? [{ s: l.L - A, th: along(t, Math.PI), r }] : [])] }));
+      s.tool = null; const twice = s.L[0]?.hinges.length === 1 && !s.L[0].strip && !s.wait.length;
+      if (twice) { s.L = s.L.map((l) => ({ ...l, hinges: [...l.hinges, { s: 2 * A + 0.15, th: along(t, Math.PI), r: TH * 1.15 }] })); return; }   // พับซ้ำ: ริมดิบเข้าไปอยู่ข้างใน
+      s.gone = clamp(t * 1.25); const r = TH * 0.56; s.L = s.L.map((l) => (l.hinges.length ? l : { ...l, hinges: [{ s: l.fa ?? A, th: along(t, Math.PI), r }, ...(l.strip ? [{ s: l.L - (l.fa ?? A), th: along(t, Math.PI), r }] : [])] }));
       s.wait = s.wait.map((l) => (l.col === "zip" ? l : { ...l, hinges: [{ s: A, th: () => -Math.PI, r }] }));
       if (s.wait.length && s.L.length && t > 0) s.L = s.L.slice(); if (t >= 1) s.glue = s.gone = 0;
     },
     half: (s, t) => { s.glue = 0; const foam = s.L.find((l) => l.col === "foam"), r = TH * 1.65 + (foam ? 0.2 : 0); s.L = s.L.map((l) => (l.col === "foam" ? l : { ...l, hinges: [...l.hinges.filter((h) => h.s !== l.L / 2), { s: l.L / 2, th: along(t, Math.PI), r }].sort((a, b) => a.s - b.s) })); },
-    foam: (s, t) => { const l = s.L[0], w = l?.strip ? 1.5 : 4; s.L.push({ col: "foam", L: w, at: w / 2, z: l?.strip ? -4.05 : -3.4, y: TH * 1.6 + 0.2 + (1 - ease(t)) * 3.5, hinges: [], th: 0.36 }); },
-    press: (s, t) => { s.tool = { k: "roller", x: -4.6 + 9.2 * (0.5 - 0.5 * Math.cos(t * Math.PI * 4)), z: -0.95 }; },
-    iron: (s, t) => { s.tool = { k: "iron", x: -3.2 + 6.4 * (0.5 - 0.5 * Math.cos(t * Math.PI * 3)), z: -1.6 }; },
+    foam: (s, t) => { const l = s.L[0], w = l?.strip ? 1.5 : l && l.L < 5 ? 3.9 : 4; s.L.push({ col: "foam", L: w, at: w / 2, z: l?.strip ? -4.05 : l && l.L < 5 ? -2 : -3.4, y: (l?.strip ? TH * 1.6 + 0.2 : TH + 0.18) + (1 - ease(t)) * 3.5, hinges: [], th: 0.36 }); },
+    press: (s, t) => { s.tool = { k: "roller", x: -4.6 + 9.2 * (0.5 - 0.5 * Math.cos(t * Math.PI * 4)), z: s.core ? -1.05 : -0.95 }; },
+    iron: (s, t) => { s.tool = { k: "iron", x: -3.2 + 6.4 * (0.5 - 0.5 * Math.cos(t * Math.PI * 3)), z: s.tube ? -1.9 : -1.6, ...(s.tube ? { y: 0.26 } : {}) }; },
     lay: (s, t, sp) => {
+      if (sp.seam?.alt === "butt") { drop(s, t, 0); return; }
       if (sp.seam?.type === "fold") { s.L = s.L.map((l) => l); const n = s.wait.length; s.wait.forEach((l, i) => { const p = ease((t * (n + 0.6) - i) / 1.6), last = i === n - 1, h = TH * (last ? 2.62 + i : 2.6 + i); s.L.push({ ...l, hinges: last ? l.hinges : [], L: last ? l.L : l.L - A, at: last ? l.at : l.at - A, y: h + (last ? TH : 0) + (1 - p) * (3.6 + i) }); }); s.wait = []; return; }
       if (sp.seam?.type === "bind" || sp.seam?.type === "paint" || s.wait.length) drop(s, t); else if (!sp.seam) { s.wait = [sheet("lin")]; drop(s, t); } if (t >= 1) s.glue = 0;
     },
@@ -179,15 +212,16 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
       if (lap) { const w = (lap.half ?? 2) - 0.28, a = lap.z + lap.at - 0.28, b = sp.seam!.key === "attach" ? a - 2.9 : lap.z - (lap.L - lap.at) + 0.28, path: Pt[] = [[-w, a], [-w, b], [w, b], [w, a], [-w, a], ...(sp.seam!.key === "attach" ? ([[w, b], [w, a], [-w, b]] as Pt[]) : [])]; s.stitch.push({ pts: path, p: t }); const [x, z] = walk(path, t); s.tool = { k: "machine", x, z, spin: t * 150 }; return; }
       const z = sp.seam?.type === "paint" ? -0.75 : sp.seam?.type === "bind" ? -0.5 : -A, x = go(t); s.stitch.push({ pts: row(z), p: t }); s.tool = { k: "machine", x, z, spin: t * 150 }; s.clips = s.clips.map((c) => ({ ...c, on: c.on && c.x > x + 0.7 })).filter((c) => c.on);
     },
-    edge: (s, t) => { s.glue = 0; const strip = s.L[0]?.strip, z0 = strip ? s.L[0].z + s.L[0].at - s.L[0].L / 2 + 0.05 : -A + 0.1, rows = strip ? [z0 - 0.35, s.L[0].z - (s.L[0].L - s.L[0].at - A) + 0.35] : [z0 - 0.38], n = rows.length, i = Math.min(n - 1, Math.floor(t * n)), p = t * n - i; rows.forEach((z, k) => { if (k <= i) s.stitch.push({ pts: row(z), p: k < i ? 1 : p }); }); s.tool = { k: "machine", x: go(p), z: rows[i], spin: t * 150 }; if (s.wait.length) { const l = s.wait[0]; s.L.splice(0, 0, { ...l, y: TH / 2 }); s.L = s.L.map((q, k) => (k ? { ...q, y: q.y + TH } : q)); s.wait = []; } },
-    open: (s, t) => {
+    edge: (s, t) => { s.glue = 0; const l0 = s.L[0], deep = l0 && !s.wait.length && s.L.length === 1 && !l0.strip && l0.hinges.length === 2; if (deep || (l0?.strip && !l0.hinges.some((h) => h.s === l0.L / 2))) { const a = l0.fa ?? A, zs = deep ? [l0.z + l0.at - 3 * A - 0.05 + 0.25 + 0.9 * (A - 1)] : [l0.z + l0.at - a - 0.3, l0.z + l0.at - l0.L + a + 0.3], i = Math.min(zs.length - 1, Math.floor(t * zs.length)), p = t * zs.length - i; zs.forEach((z, k) => { if (k <= i) s.stitch.push({ pts: row(z), p: k < i ? 1 : p }); }); s.tool = { k: "machine", x: go(p), z: zs[i], spin: t * 150 }; return; }
+      const strip = s.L[0]?.strip, z0 = strip ? s.L[0].z + s.L[0].at - s.L[0].L / 2 + 0.05 : -A + 0.1, rows = strip ? [z0 - 0.35, s.L[0].z - (s.L[0].L - s.L[0].at - A) + 0.35] : [z0 - 0.38], n = rows.length, i = Math.min(n - 1, Math.floor(t * n)), p = t * n - i; rows.forEach((z, k) => { if (k <= i) s.stitch.push({ pts: row(z), p: k < i ? 1 : p }); }); s.tool = { k: "machine", x: go(p), z: rows[i], spin: t * 150 }; if (s.wait.length) { const l = s.wait[0]; s.L.splice(0, 0, { ...l, y: TH / 2 }); s.L = s.L.map((q, k) => (k ? { ...q, y: q.y + TH } : q)); s.wait = []; } },
+    open: (s, t, sp) => {
       s.clips = []; s.stitch = s.stitch.map((q) => ({ ...q, hide: true })); const p = clamp(t / 0.45), n = s.L.length, top = Math.max(1, n - 1), r = TH * 0.6 * Math.max(1, n - top);
       s.L = s.L.map((l, i) => (i < top ? l : { ...l, at: 0.6, z: -0.6, hinges: [{ s: A, th: along(p, Math.PI), r: r + (n - 1 - i) * 0.02 }] })); s.ztop = p;
-      if (t > 0.45) { const q = (t - 0.45) / 0.55, z = -A + 0.55; s.stitch.push({ pts: row(z), p: q }); s.tool = { k: "machine", x: go(q), z, spin: q * 150 }; }
+      if (t > 0.45) { const q = (t - 0.45) / 0.55, z = -A + 0.55; s.stitch.push({ pts: row(z), p: q }); if (sp.seam?.alt === "fell") s.stitch.push({ pts: row(z - 0.45), p: q }); s.tool = { k: "machine", x: go(q), z, spin: q * 150 }; }
     },
     notch: (s, t) => { s.tool = { k: "scissors", x: -4.2 + Math.min(5, Math.floor(t * 6)) * 1.7, z: 0.7 - 0.9 * Math.abs(Math.sin(t * 6 * Math.PI)), y: pile(s), spin: Math.cos(t * 12 * Math.PI) }; s.nick = Math.floor(t * 6 + 0.4); },
-    trim: (s, t) => { const x = go(t), c = (v: number) => (v < x ? 0.3 : 0); s.L = s.L.map((l) => ({ ...l, cut: c })); s.tool = { k: "blade", x, z: -0.3, y: 0.1 }; s.off = t; },
-    paint: (s, t) => { s.bead = t; s.tool = { k: "wheel", x: go(t), z: s.L[0]?.cut ? 0.05 : 0.35, y: pile(s) / 2, spin: t * 18 }; },
+    trim: (s, t) => { const x = go(t), c = (v: number) => (v < x ? 0.3 : 0); s.L = s.L.map((l) => ({ ...l, cut: c })); s.tool = { k: "blade", x, z: -0.3, y: 0.1 + s.rise }; s.off = t; },
+    paint: (s, t) => { s.bead = t; s.tool = { k: "wheel", x: go(t), z: s.L[0]?.cut ? 0.05 : 0.35, y: pile(s) / 2 + s.rise, spin: t * 18 }; },
     bind: (s, t) => {
       const p = clamp(t / 0.5), h = pile(s), w = along(p, Math.PI / 2), q = clamp((t - 0.5) / 0.5), far = (1 - ease(t * 6)) * 2.5; s.L.push({ col: "tape", L: 2.7, at: 1.35, z: TH * 0.8 + far, y: h / 2, base: Math.PI / 2, th: 0.1, hinges: [{ s: 1.35 - h / 2 - 0.02, th: w, r: 0.09 }, { s: 1.35 + h / 2 + 0.02, th: w, r: 0.09 }] });
       if (q > 0) { s.stitch.push({ pts: row(-0.75), p: q }); s.tool = { k: "machine", x: go(q), z: -0.75, spin: q * 150 }; }
@@ -199,6 +233,28 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
     punch: (s, t) => { s.line = 0; const n = 2, i = Math.min(n - 1, Math.floor(t * n)), p = t * n - i; s.holes = i + (p > 0.5 ? 1 : 0); s.tool = { k: "punch", x: i ? 0.35 : -0.35, z: -2.3, y: TH + Math.abs(Math.cos(p * Math.PI)) * 1.6 }; },
     set: (s, t) => { s.holes = 0; s.hard = ease(t / 0.5); if (t > 0.5) s.tool = { k: "punch", x: 0, z: -2.3, y: TH + 0.45 + Math.abs(Math.cos((t - 0.5) * 4 * Math.PI)) * 1.3 }; },
     turn: (s, t) => { s.L = []; s.stitch = []; s.clips = []; s.bag = { f: ease(t / 0.75), flip: Math.PI * ease((t - 0.7) / 0.3) }; },
+    spread: (s, t) => {
+      // กางสองชิ้นออก มองจากด้านใน: ริมตั้งขึ้น แล้วแบะออกคนละข้าง
+      s.clips = []; const [a, b] = [s.L[0], s.L[s.L.length - 1]], p = clamp(t / 0.45), r = TH * 0.56, th = (x: number) => Math.PI / 2 + along(p, Math.PI / 2)(x), mk = (l: Layer, flip: boolean): Layer => ({ col: l.col, L: flip ? 5 : 6, at: A + 0.02, z: -1.9 + (flip ? 0.02 : -0.02), y: TH / 2, flip, down: true, hinges: [{ s: A, th, r }] }); if (!a) return; s.L = [mk(a, false), mk(b, true)]; s.stitch = [];
+      if (t < 0.45) s.tool = { k: "roller", x: -4.8 + 9.6 * p, z: -1.9, y: TH * 2 }; else { const q = (t - 0.45) / 0.55, i = q < 0.5 ? 0 : 1, k = q * 2 - i; [-2.45, -1.35].forEach((z, n) => { if (n <= i) s.stitch.push({ pts: row(z), p: n < i ? 1 : k }); }); s.tool = { k: "machine", x: go(k), z: i ? -1.35 : -2.45, spin: q * 150 }; }
+    },
+    zig: (s, t) => { const n = 26, pts: Pt[] = Array.from({ length: n + 1 }, (_, i) => [-HALF + 0.25 + ((2 * HALF - 0.5) * i) / n, -1.6 + (i % 2 ? 0.42 : -0.42)]); s.stitch.push({ pts, p: t }); const [x, z] = walk(pts, t); s.tool = { k: "machine", x, z, spin: t * 190 }; },
+    pipe: (s, t) => { s.L.push({ col: "tape", L: A - 0.1, at: 0.6, z: -0.6, y: TH * 1.45, th: 0.09, hinges: [], dx: (1 - ease(t / 0.6)) * -9 }); s.cord = ease(t / 0.6); if (t > 0.6) { const q = (t - 0.6) / 0.4; s.stitch.push({ pts: row(-A + 0.35), p: q, hide: q >= 1 }); s.tool = { k: "machine", x: go(q), z: -A + 0.35, spin: q * 120 }; } },
+    hand: (s, t) => { s.glue = 0; s.stitch.push({ pts: row(-0.75), p: t }); s.tool = { k: "needles", x: go(t), z: -0.75, spin: t * 26 * Math.PI }; },
+    cross: (s, t, sp) => {
+      s.glue = 0; const l = s.L[s.L.length - 1], own = s.ring != null || !l, w = own ? 1.4 : Math.min(2.2, (l.half ?? HALF) - 0.3), a = own ? -3.35 : l.z + l.at - 0.3, b = own ? -5 : Math.max(a - 2.6, l.z - (l.L - l.at) + 0.3); void sp;
+      const p: Pt[] = [[-w, a], [-w, b], [w, b], [w, a], [-w, a], [w, b], [w, a], [-w, b]]; s.stitch.push({ pts: p, p: t }); const [x, z] = walk(p, t); s.tool = { k: "machine", x, z, spin: t * 170 };
+    },
+    roll: (s, t) => {
+      s.glue = 0; const p = ease(t / 0.6), q = ease((t - 0.6) / 0.4), R = 0.62, l = s.L[0]; if (!l) return; const base = (Math.PI / 2) * q, k = (Math.PI * 140) / 180, o = 0.06;
+      const z = -3.2 + q * 0.25, y = TH / 2 + q * 0.72, turn = { th: () => k * p, r: R }, back = { th: () => -((Math.PI * 50) / 180) * p, r: 0.16 }, at = 3.5, d = o + k * R + 0.4;
+      s.L[0] = { ...l, base, flip: true, z, y, hinges: [{ s: at - d, ...back }, { s: at - o, ...turn }, { s: at + o, ...turn }, { s: at + d, ...back }] }; s.core = { y: y + (R + TH * 0.4) * Math.cos(base) + (1 - ease(t / 0.2)) * 3, z: z + (R + TH * 0.4) * Math.sin(base), r: R - TH * 0.6 }; s.rise = q * (y - TH);
+    },
+    burn: (s, t, sp) => { const own = sp.seam?.alt === "bought", p = 0.5 - 0.5 * Math.cos(t * Math.PI * 3); if (own) s.tool = { k: "flame", x: -1.6 + 3.2 * p, z: 0.12, y: 0.02 }; else s.tool = { k: "flame", x: HALF - 0.35, z: -3.2 + 2.9 * p, y: 0.02 }; },
+    hook: (s, t) => { s.L = []; s.stitch = []; s.clips = []; s.tube = { p: ease(clamp((t - 0.2) / 0.8)), foam: 0 }; const x = t < 0.2 ? HALF - 2 * HALF * ease(t / 0.2) : -HALF + 2 * HALF * ease((t - 0.2) / 0.8); s.tool = { k: "hook", x, z: -1.9, y: 0.16 }; },
+    stuff: (s, t) => { s.L = []; s.stitch = []; s.tube = { p: 1, foam: Math.max(0.001, ease(t)) }; },
+    rub: (s, t) => { s.bead = t; s.shine = true; s.tool = { k: "slick", x: go(t) + Math.sin(t * 60) * 0.35, z: 0.05, y: pile(s) / 2 + 0.1 }; },
+    thread: (s, t) => { const p = ease(t / 0.4), q = clamp((t - 0.4) / 0.6), l = s.L[0]; if (!l) return; s.ring = 5 - 7.35 * p; s.L[0] = { ...l, hinges: [{ s: 2.35, th: () => Math.PI * ease(q), r: 0.24 }] }; },
     check: (s, t) => { s.L = []; s.stitch = []; s.clips = []; s.bag = { f: 1, flip: Math.PI }; s.ztop = t; },
   };
   function walk(a: Pt[], p: number): Pt { let L = 0; for (let i = 1; i < a.length; i++) L += Math.hypot(a[i][0] - a[i - 1][0], a[i][1] - a[i - 1][1]); let d = L * clamp(p); for (let i = 1; i < a.length; i++) { const l = Math.hypot(a[i][0] - a[i - 1][0], a[i][1] - a[i - 1][1]); if (d <= l || i === a.length - 1) { const f = clamp(d / (l || 1)); return [a[i - 1][0] + (a[i][0] - a[i - 1][0]) * f, a[i - 1][1] + (a[i][1] - a[i - 1][1]) * f]; } d -= l; } return a[0]; }
@@ -224,12 +280,16 @@ export function createStepScene(T: Three, canvas: HTMLCanvasElement, changed: ()
     { for (let i = 0; i < s.nick; i++) { const x = -4.2 + i * 1.7; pO.set(x, top + 0.012, -0.36); qO.setFromEuler(eO.set(-Math.PI / 2, 0, 0)); nickM.setMatrixAt(i, mO.compose(pO, qO, new T.Vector3(0.8, 1, 0.12))); } nickM.count = s.nick; nickM.instanceMatrix.needsUpdate = true; }
     { let c = 0; const put = (x: number, y: number, z: number, a: number) => { pO.set(x, y, z); qO.setFromEuler(eO.set(0, -a, 0)); dashM.setMatrixAt(c++, mO.compose(pO, qO, one)); }; if (s.piece && s.piece.mark > 0) for (let i = 0; i < Math.floor(90 * s.piece.mark); i++) { const a = outline[i], b = outline[(i + 1) % 90]; put(a[0], TH + 0.01, -1.5 - a[1], Math.atan2(-(b[1] - a[1]), b[0] - a[0])); } else if (s.line > 0) for (let i = 0; i < Math.floor(18 * s.line); i++) put(-3.4 + i * 0.4, topAt(s.L, -3.4 + i * 0.4, -2.3) + 0.01, -2.3, 0); dashM.count = c; dashM.instanceMatrix.needsUpdate = true; }
     glue.o.visible = s.glue > 0.01 && s.L.length > 0; if (glue.o.visible) { const w = sp.seam?.type === "lap" ? { a: -2.35, z0: -1.55, z1: -3.6 } : { a: -HALF, z0: -0.1, z1: -A - 0.75 }; glue.set((i, j) => { const x = w.a + (2 * -w.a) * s.glue * (s.gone + (1 - s.gone) * (i / 59)), z = w.z0 + (w.z1 - w.z0) * (j / 4); return [x, TH + 0.012 + 0.012 * Math.sin(x * 9 + j * 2), z]; }); }
-    bead.o.visible = s.bead > 0.01; if (bead.o.visible) { const z = s.L[0]?.cut ? -0.3 : 0; bead.set((i, j) => { const x = -HALF + (2 * HALF) * s.bead * (i / 59), a = (j / 8) * Math.PI - Math.PI / 2; return [x, top / 2 + Math.sin(a) * (top / 2 + 0.03), z + Math.cos(a) * 0.12]; }); }
+    coreM.visible = !!s.core; if (s.core) { coreM.position.set(0, s.core.y, s.core.z); coreM.scale.set(s.core.r, 1, s.core.r); }
+    cordM.visible = s.cord > 0.02 && !!s.L.length; if (cordM.visible) { cordM.scale.y = 2 * HALF * s.cord; cordM.position.set(-HALF + HALF * s.cord, TH + 0.16, -A - 0.12); }
+    ringG.visible = s.ring != null && !!s.L.length; if (s.ring != null) ringG.position.set(0, 0.32, s.ring - 0.62); if (s.tube) drawTube(s.tube); else tubeR.o.visible = tubeW.o.visible = stuffM.visible = false;
+    M.bead.color = s.shine ? M.rim.color.clone().multiplyScalar(0.45) : lin(sp.col.tape); M.bead.roughness = s.shine ? 0.12 : 0.25;
+    bead.o.visible = s.bead > 0.01; if (bead.o.visible) { const z = s.L[0]?.cut ? -0.3 : 0; bead.set((i, j) => { const x = -HALF + (2 * HALF) * s.bead * (i / 59), a = (j / 8) * Math.PI - Math.PI / 2; return [x, s.rise + top / 2 + Math.sin(a) * (top / 2 + 0.03), z + Math.cos(a) * 0.12]; }); }
     offcut.o.visible = s.off > 0.03 && s.off < 1 && !!s.L.length; if (offcut.o.visible) { const x1 = go(s.off); offcut.set((i, j) => { const f = i / 39, x = -HALF + (x1 + HALF) * f, k = 1 - f; return [x - k * 0.5, 0.08 + 0.5 * Math.sin(f * Math.PI) * 0.35 + (j === 1 ? 0.04 : 0), 0.15 + k * 1.1 + j * 0.13]; }); }
     clips.forEach((g, i) => { const c = s.clips[i]; g.visible = !!c?.on; if (c) g.position.set(c.x, top / 2, -0.35); });
     hard.visible = s.hard > 0; hard.position.set(0, topAt(s.L, 0, -2.3) + (1 - s.hard) * 4, -2.3);
     for (const k of Object.keys(tools) as Tool["k"][]) tools[k].visible = s.tool?.k === k;
-    if (s.tool) { const g = tools[s.tool.k], w = s.tool; g.position.set(w.x, w.y ?? topAt(s.L, w.x, w.z), w.z); if (w.k === "machine") needle.position.y = 0.55 * Math.abs(Math.sin((w.spin ?? 0) * 0.9)); if (g.userData.wheel) g.userData.wheel.rotation.z = -(w.spin ?? w.x / 0.75); if (w.k === "scissors") for (const h of g.children) h.rotation.y = Number(h.name) * (0.1 + 0.12 * (1 + (w.spin ?? 0))); }
+    if (s.tool) { const g = tools[s.tool.k], w = s.tool; g.position.set(w.x, w.y ?? topAt(s.L, w.x, w.z), w.z); if (w.k === "needles") for (const h of g.children) h.rotation.x = Number(h.name) * (0.55 + 0.35 * Math.sin((w.spin ?? 0) + (Number(h.name) > 0 ? 0 : 0.6))); if (w.k === "machine") needle.position.y = 0.55 * Math.abs(Math.sin((w.spin ?? 0) * 0.9)); if (g.userData.wheel) g.userData.wheel.rotation.z = -(w.spin ?? w.x / 0.75); if (w.k === "scissors") for (const h of g.children) h.rotation.y = Number(h.name) * (0.1 + 0.12 * (1 + (w.spin ?? 0))); }
     if (s.piece && pieceO) { sheetM.position.y = TH / 2; gapM.visible = s.piece.lift > 0; gapM.position.set(0, TH + 0.004, -1.5); pieceO.position.set(0, s.piece.cut < 1 ? 0.004 : 0.01 + s.piece.lift * 2.4, -1.5 + s.piece.lift * 0.6); }
     if (s.bag) drawBag(s.bag.f, s.bag.flip);
     // กล้อง

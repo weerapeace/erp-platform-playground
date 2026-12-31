@@ -3,6 +3,8 @@ import type { FlapModel, MoldSlot } from "@/lib/bag-reverse";
 import { JC, NG, NL, NU, NV, RIM, createCloth, iB, iF, iG, iL } from "@/lib/bag-reverse-cloth";
 import { metalOf, type Kit, type P3, type Rig, type V3 } from "./rig";
 import { slotPath } from "./zipper";
+import { strapLook } from "@/lib/bag-reverse-library";
+import { createStrap, strapUv, type StrapUse3 } from "./strap-3d";
 
 /** ทิศที่ชิ้นลอยออกเมื่อ "แยกชิ้น" */
 const OFFSET: Record<string, V3> = { TR: [0, 0, 15], F: [0, 0, 10.5], PB: [0, -1, 7], G: [0, 0, 4], LF: [0, 0, 0.5], LG: [0, 0, -3], LB: [0, 0, -8], B: [0, 0, -12], BN: [0, 0, -15], BF: [0, 8, 0], FO: [0, 6.5, 0], FI: [0, 3.5, 0], LP: [0, 1.5, -17] };
@@ -14,8 +16,9 @@ export function flapRig(kit: Kit): Rig {
   grid("LF", "LF", NU, NV, mat({ roughness: 0.8 })); grid("LB", "LB", NU, NV, mat({ roughness: 0.8 }), true); grid("LG", "LG", RIM, NG + 1, mat({ roughness: 0.8 }), true);
   grid("label", "TR", 13, 13, mat({ map: kit.tex.label, roughness: 0.45 })); grid("cloF", "TR", 13, 9, mat()); grid("cloI", "TR", 13, 9, mat());
   grid("PB", "PB", 13, 13, mat({ roughness: 0.8 })); grid("PB2", "PB", 13, 13, mat({ roughness: 0.8 })); grid("LP", "LP", 7, 9, mat());
-  sweep("BN", "BN", RIM, mat({ roughness: 0.7 })); sweep("BF", "BN", 2 * NL + NU - 2, mat({ roughness: 0.7 })); sweep("strap", "TR", 60, mat()); sweep("ring", "TR", 24, mat({ color: lin("#c9ccd0"), metalness: 1, roughness: 0.25, envMapIntensity: 1.3 }));
+  sweep("BN", "BN", RIM, mat({ roughness: 0.7 })); sweep("BF", "BN", 2 * NL + NU - 2, mat({ roughness: 0.7 })); sweep("strap", "TR", 60, mat()); sweep("pad", "TR", 24, mat()); sweep("ring", "TR", 24, mat({ color: lin("#c9ccd0"), metalness: 1, roughness: 0.25, envMapIntensity: 1.3 }));
   const clo = () => m.on("flap") && S().hw.clo !== "none", loop = () => m.on("loop") && S().hw.strap !== "none" && view.ex < 0.05;
+  const sling = createStrap(kit, "TR"), worn = (): StrapUse3 => { const s = S(); return { look: strapLook(s.hw, "strap"), w: s.hz.strapW / 10, col: s.col.strap, bind: s.col.bind }; };
   function draw() {
     const st = S(), { hw, hz } = st, nod = (id: (i: number, j: number) => number, o = 0) => (i: number, j: number) => { const k = id(i, j) * 3; return [X[k] + N3[k] * o, X[k + 1] + N3[k + 1] * o, X[k + 2] + N3[k + 2] * o]; };
     done("F", nod(iF)); done("B", nod(iB)); done("G", nod(iG)); done("FOb", nod((i, j) => iB(i, j + JC)), "FO"); done("FO", nod(iL)); done("FI", nod(iL, -0.13)); done("LF", cloth.lin(false)); done("LB", cloth.lin(true)); done("LG", cloth.linG);
@@ -32,20 +35,20 @@ export function flapRig(kit: Kit): Rig {
       const a = t * Math.PI * 2, w = st.P.W / 2, k = Math.sin(t * Math.PI);
       return [c[0] + Math.sin(a) * (w * 0.55 + 1.2 * k) + k * k * (w + 5), Math.max(0.25, c[1] * (1 - Math.min(1, k * 1.45)) ** 1.4), c[2] - 1.2 * Math.sin(t * Math.PI * 2) * k - k * 3.4, 0, 1, 0];
     });
-    tube(parts.strap, strap, half, hw.strap === "web" ? 0.08 : half, off("LP"));
+    const u = worn(); if (!loop()) sling.hide(); else { const q = sling.draw(strap, u, off("LP")); if (q) { tube(parts.strap, q.pts, u.look ? q.a : half, u.look ? q.b : hw.strap === "web" ? 0.08 : half, off("LP")); strapUv(parts.strap, hz.strapL / 10, 2 * q.a, q.a === q.b); if (q.pad) tube(parts.pad, q.pad, u.w * 1.05, 0.42, off("LP"), 0); } }
     const cl = map3("FO", 0, 2.4 - hw.cy, 0.12), lb = map3("F", ...m.labC(), 0.12); seat("clo", cl, off("FO")); seat("lab", lb, off("TR")); seat("ring", [lp[0], lp[1] + rr * 0.92, lp[2], 0, 0, -1], off("LP"));
   }
   function vis(): Record<string, boolean> {
     const { hw } = S(), flap = m.on("flap");
-    return { label: hw.lab !== "none" && !hasMold("lab"), cloF: clo() && !hasMold("clo"), cloI: clo(), strap: loop(), ring: loop() && !hasMold("ring"), BF: m.on("bind") && flap };
+    return { label: hw.lab !== "none" && !hasMold("lab"), cloF: clo() && !hasMold("clo"), cloI: clo(), strap: loop() && (!worn().look?.links || !!worn().look?.fit), pad: loop() && !!worn().look?.fit?.includes("pad"), ring: loop() && !hasMold("ring"), BF: m.on("bind") && flap };
   }
   function paint() {
     const { hw, col } = S(), metal = metalOf(kit);
-    metal("cloF", hw.clo !== "velcro", "#17171a", 0.95); metal("cloI", hw.clo !== "velcro", "#17171a", 0.95); metal("strap", hw.strap === "chain", col.strap, 0.6);
+    metal("cloF", hw.clo !== "velcro", "#17171a", 0.95); metal("cloI", hw.clo !== "velcro", "#17171a", 0.95); metal("strap", false, col.strap, 0.6); parts.strap.material.map = null; parts.strap.material.clearcoat = 0; sling.paint(parts.strap.material.opacity, worn(), parts.strap.material, parts.pad.material); parts.strap.material.needsUpdate = true;
     parts.BN.material.color = parts.BF.material.color = lin(col.bind); parts.label.material.metalness = hw.lab === "metal" ? 0.8 : 0;
   }
   return {
-    cloth, draw, vis, paint, zip: (s) => (m.on("pock") ? slotPath(kit, "F", 0, m.zipY(), m.zipW(), s, off("TR")) : null), offset: (k) => OFFSET[k], body: ["F", "B", "G", "FOb", "FO", "FI", "LP"], plain: ["G", "FOb", "LP"], lining: ["LF", "LB", "LG", "PB", "PB2"], inside: ["LF", "LB", "LG"],
+    extras: [sling.root], cloth, draw, vis, paint, zip: (s) => (m.on("pock") ? slotPath(kit, "F", 0, m.zipY(), m.zipW(), s, off("TR")) : null), offset: (k) => OFFSET[k], body: ["F", "B", "G", "FOb", "FO", "FI", "LP"], plain: ["G", "FOb", "LP"], lining: ["LF", "LB", "LG", "PB", "PB2"], inside: ["LF", "LB", "LG"],
     moldOn: (k: MoldSlot) => (k === "clo" ? clo() : k === "lab" ? S().hw.lab !== "none" : k === "pull" ? m.on("pock") : loop()),
     size: () => { const { P } = S(); return { w: P.W, h: P.H, d: P.D, up: view.open * 8, z: 0 }; },
   };
