@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { plateFit, ripple, stripFit } from "@/lib/bag-reverse-lining";
 import { GROUP_IDS, PIECE_IDS, flapModel, cleanReverse, lineLen, mergeReverse, newReverse, reverseProgress, reverseText, seamSig, seamSure, sideLine, toggleGroup, type ReverseState } from "@/lib/bag-reverse";
 import { reverseToProject } from "@/lib/bag-reverse-shapes";
 import { createCloth } from "@/lib/bag-reverse-cloth";
@@ -46,12 +47,22 @@ describe("ชิ้นและขนาด", () => {
   });
 });
 
+describe("ซับในย่นหรือตึงตามแพทเทิร์น", () => {
+  const p = { wt: 30, wb: 30, h: 30, bl: 0, r: 0.1 };
+  it("ความยาวคลื่นรวมเท่าผ้าที่เหลือ · เท่ากันแล้วไม่ขยับ · ไม่ทะลุอีกฝั่ง", () => {
+    const { wave, amp } = ripple(3, 30); let len = 0; for (let i = 0; i < 3000; i++) { const y = (x: number) => amp * Math.sin((2 * Math.PI * x) / wave); len += Math.hypot(0.01, y((i + 1) / 100) - y(i / 100)); } expect(len).toBeGreaterThan(32.2); expect(len).toBeLessThan(33.5);
+    expect(plateFit(p, { ...p }, "flat", 5)(0.3, 0.4)).toEqual({ in: 0, dx: 0, up: 0 }); expect(stripFit(80, 80, () => 10, () => 10, 4)(0.4, 0.5)).toBe(0);
+    const big = plateFit(p, { ...p, wt: 45, wb: 45, h: 40 }, "flat", 1.5); for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) { const q = big(i / 10 - 1, j / 20); expect(q.in).toBeGreaterThanOrEqual(0); expect(q.in).toBeLessThanOrEqual(1.5); }
+    expect(plateFit(p, { ...p, wt: 26, wb: 26 }, "flat", 5)(1, 0.5).dx).toBeCloseTo(-2, 2); expect(plateFit(p, { ...p, h: 26 }, "flat", 5)(0, 0).up).toBeCloseTo(4, 2); expect(plateFit(p, { ...p, h: 26 }, "flat", 5)(0, 1).up).toBe(0);
+  });
+});
+
 describe("ส่งเข้ากระดานแพทเทิร์น", () => {
   const cases: [string, (S: ReverseState) => void][] = [["ใบตั้งต้น", () => {}], ["ไม่มีข้าง", (S) => { S.off.gus = true; }], ["ไม่มีซับ ไม่มีฝา", (S) => { S.off.lin = true; S.off.flap = true; }], ["ไม่มีกุ๊น", (S) => { S.off.bind = true; }], ["หนา 12", (S) => { S.P.D = 12; }]];
   it.each(cases)("%s: ผ่านตัวตรวจของกระดาน ตะเข็บยาวเท่ากันทุกคู่", (_n, f) => {
     const { S, m } = make(f), out = reverseToProject(S), clean = cleanProjectPieces(out.pieces);
     expect(clean).toHaveLength(out.pieces.length);
-    expect(clean.length).toBe(PIECE_IDS.filter((i) => m.shown(i) && i !== "BN").length);
+    expect(clean.length).toBe(PIECE_IDS.filter((i) => m.shown(i)).length);
     const seams = cleanSeams(out.seams, new Set(clean.map((p) => p.pid))); expect(seams).toHaveLength(out.seams.length);
     const shapes = new Map(clean.map((p) => [p.pid, { shape: p.shape, inner: p.inner, meta: p.edgeMeta ?? null }]));
     for (const s of seams) expect([s.id, checkSeam(shapes, s).status]).toEqual([s.id, "ok"]);
@@ -67,6 +78,12 @@ describe("ส่งเข้ากระดานแพทเทิร์น", (
     expect(slitList(pieces)[0].len).toBeCloseTo(m.zipW(), 2);
     expect(Math.abs(bindRuns(pieces, seams).total - (m.bindLen() - 3))).toBeLessThan(0.5);
     expect(projectSummary(pieces).areaCm2).toBeGreaterThan(500);
+  });
+  it("กุ๊นตัดเองออกเป็นแถบ ยาวรวมพอดีหักเผื่อต่อ · เลือกเทปสำเร็จแล้วไม่มีชิ้น", () => {
+    const { S, m } = make(), tape = (q = S) => reverseToProject(q).pieces.find((p) => p.pid === "rv_BN"), p = tape()!, w = (p.shape as { w: number }).w;
+    expect(p.count * w - (p.count - 1) * 2).toBeGreaterThanOrEqual(m.bindLen()); expect(p.count * w).toBeLessThan(m.bindLen() + 2 * p.count + 4); expect((p.shape as { h: number }).h).toBeCloseTo(3.4, 2); expect(m.supplies().find((s) => s.slot === "bind")!.amount[0]).toContain("ตัดเอง");
+    S.fab = "pu"; expect((tape()!.shape as { h: number }).h).toBeCloseTo(2.2, 2); expect(cleanProjectPieces([tape()!])).toHaveLength(1);
+    S.mat.bind = { id: "x1", code: "T", name: "เทป", image: null }; expect(tape()).toBeUndefined(); expect(m.supplies().find((s) => s.slot === "bind")!.amount[0]).toContain("ซม."); expect(m.supplies().find((s) => s.slot === "bind")!.amount[0]).not.toContain("ตัดเอง");
   });
   it("ส่งซ้ำแทนที่เฉพาะชุดเดิม เก็บวัสดุ ตำแหน่ง และชิ้นที่ทำเอง", () => {
     const { S } = make(), first = reverseToProject(S);

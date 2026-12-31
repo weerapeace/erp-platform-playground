@@ -18,7 +18,7 @@ export function flapRig(kit: Kit): Rig {
   const clo = () => m.on("flap") && S().hw.clo !== "none", loop = () => m.on("loop") && S().hw.strap !== "none" && view.ex < 0.05;
   function draw() {
     const st = S(), { hw, hz } = st, nod = (id: (i: number, j: number) => number, o = 0) => (i: number, j: number) => { const k = id(i, j) * 3; return [X[k] + N3[k] * o, X[k + 1] + N3[k + 1] * o, X[k + 2] + N3[k + 2] * o]; };
-    done("F", nod(iF)); done("B", nod(iB)); done("G", nod(iG)); done("FOb", nod((i, j) => iB(i, j + JC)), "FO"); done("FO", nod(iL)); done("FI", nod(iL, -0.13)); done("LF", nod(iF, -0.2)); done("LB", nod(iB, -0.2)); done("LG", nod(iG, -0.2));
+    done("F", nod(iF)); done("B", nod(iB)); done("G", nod(iG)); done("FOb", nod((i, j) => iB(i, j + JC)), "FO"); done("FO", nod(iL)); done("FI", nod(iL, -0.13)); done("LF", cloth.lin(false)); done("LB", cloth.lin(true)); done("LG", cloth.linG);
     patch("label", ...m.labC(), ...m.labSize(), 0.12);
     const round = hw.clo !== "velcro", [cw, ch] = m.cloSize(); patch("cloF", 0, m.cloY(), cw, ch, round ? 0.25 : 0.08, "F", round); patch("cloI", 0, 2.4 - hw.cy, cw, ch, -0.2, "FI", round);
     const pw = m.pocketW(), bagP = (z: number) => (i: number, j: number) => { const q = map3("PB", (i / 12 - 0.5) * pw, 18 - (j / 12) * 18); return [q[0], q[1], q[2] - z]; };

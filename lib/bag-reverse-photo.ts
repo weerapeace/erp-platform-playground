@@ -57,7 +57,7 @@ const extra = (S: ReverseState, k: XKey, v: number) => { if (k in SHAPES[S.shape
 /** width = กว้างจริงของตัวกระเป๋าส่วนที่กว้างที่สุดในรูป (ซม.) */
 export function fromMeasure(q: Measured, tpl: BagTemplate, width: number, colours = true): ReverseState {
   const S = makeTemplate(tpl), old = S.P.W, flare = Math.max(0, q.flare) * width, W = "fl" in S.X ? width - flare : width; size(S, "W", W); size(S, "H", q.ratio * width); size(S, "D", (S.P.D * S.P.W) / old);
-  extra(S, "fl", flare); extra(S, "r", Math.max(0.3, q.rb * width)); extra(S, "rt", Math.max(0.3, q.rt * width)); if (S.shape === "tote" || S.shape === "bucket") if (q.handle) extra(S, "hl", q.handle * width * 2.4); if (S.shape === "flap") size(S, "F", (S.P.F * S.P.H) / (SHAPES.flap.P.H || 1));
+  extra(S, "fl", flare); extra(S, "r", Math.max(0.3, q.rb * width)); extra(S, "rt", Math.max(0.3, q.rt * width)); if (S.shape === "tote" || S.shape === "bucket" || S.shape === "barrel") if (q.handle) extra(S, "hl", q.handle * width * 2.4); if (S.shape === "flap") size(S, "F", (S.P.F * S.P.H) / (SHAPES.flap.P.H || 1));
   for (const p of S.pk) { p.w = Math.min(p.w, S.P.W * 0.86); p.h = Math.min(p.h, S.P.H * 0.8); }
   if (colours) paint(S, { body: q.colour, strap: q.accent }); return cleanReverse(S);
 }

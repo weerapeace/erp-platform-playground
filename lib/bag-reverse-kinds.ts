@@ -6,7 +6,7 @@
  */
 import type { EdgeKey, Fabric, GroupId, HwSizes, L2, PieceId, ReverseState, ShotKey, SizeKey } from "@/lib/bag-reverse";
 
-export type ShapeKey = "flap" | "box" | "wallet" | "tote" | "pouch" | "backpack" | "bucket";
+export type ShapeKey = "flap" | "box" | "wallet" | "tote" | "pouch" | "backpack" | "bucket" | "barrel";
 /** ค่าเฉพาะทรง (ซม.): r มุมล่าง · rt มุมบน · fl ปากกว้างกว่าก้น · zd ซิปลงมาข้าง · hl/hw/hg หูยาว/กว้าง/ห่าง · sl/sw สายบ่ายาว/กว้าง */
 export type XKey = "r" | "rt" | "fl" | "zd" | "hl" | "hw" | "hg" | "sl" | "sw";
 export type Finish = "bind" | "turn" | "fold" | "paint";
@@ -87,6 +87,12 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
     hw: { clo: "none", lab: "metal", strap: "none" }, hz: { labW: 40, labH: 14 }, pk: [], hosts: PLATES,
     shots: { front: zipShots.front!, bottom: { how: ["คว่ำใบ วัดเส้นผ่านศูนย์กลางก้น", "Turn it over and measure the base across"] }, top: { how: ["ถ่ายตรงลงมา เห็นปากกลม", "Shoot straight down into the round mouth"] }, inside: { how: ["อ้าปากออก เห็นก้นข้างใน", "Hold the mouth open to show the base"], view: { ry: 0, rx: 0.9 } }, lining: { how: ["ดึงซับออกมา เห็นตะเข็บข้างใน", "Pull the lining out to show the inner seams"], view: { ry: -0.4, rx: 0.3, ex: 0.45 } } },
   },
+  barrel: {
+    key: "barrel", word: "duffel", name: ["กระบอกนอน", "Barrel duffel"], parts: ["ตัวหน้า ตัวหลัง หัวท้ายกลม หู สาย", "Front and back body, round ends, handles, strap"], icon: "M9 15h23c6 0 6 19 0 19H9c-6 0-6-19 0-19zM9 15c6 0 6 19 0 19M13 15h16M16 21C16 5 28 5 28 21",
+    P: { W: 45, H: 24, D: 24, F: 5.7 }, lim: LIM({ W: [12, 80, 0.1], H: [7, 45, 0.1] }), sizes: ["W", "H"], size: { W: ["ยาว หัวถึงท้าย", "Length, end to end"], H: ["เส้นผ่านศูนย์กลางหัวท้าย", "End diameter"] }, X: { hl: 50, hw: 3, hg: 16 }, groups: ["lin", "hand"], fin: "turn", fab: "nylon", soft: 35, fill: 55,
+    hw: { zip: "coil", clo: "none", lab: "woven", strap: "web", pull: "tab" }, hz: { labW: 45, labH: 20, ring: 25, strapW: 38, strapL: 1200, zipS: 8 }, pk: [], hosts: PLATES,
+    shots: { front: zipShots.front!, side: { how: ["ถ่ายหัวกลมตรง ๆ วัดเส้นผ่านศูนย์กลาง", "Shoot the round end straight on and measure across"] }, top: zipShots.top!, bottom: { how: ["คว่ำใบ เห็นตะเข็บก้น", "Turn it over to show the bottom seam"] }, inside: zipShots.inside!, lining: zipShots.lining! },
+  },
   pouch: {
     key: "pouch", word: "pouch", name: ["ซองซิป", "Zip pouch"], parts: ["หน้า หลัง ซิปปาก", "Front, back, mouth zip"], icon: "M7 14h30v18H7zM7 18h30M33 18v6",
     P: { W: 19, H: 12, D: 4, F: 5.7 }, lim: LIM({ D: [0.5, 14, 0.1] }), sizes: ["W", "H", "D"], size: { D: ["หนาตอนใส่ของ", "Depth when filled"] }, X: { r: 1.5 }, groups: ["lin"], fin: "turn", fab: "nylon", soft: 45, fill: 45,
@@ -98,4 +104,4 @@ export const SHAPES: Record<ShapeKey, ShapeDef> = {
     hw: { zip: "coil", clo: "none", lab: "pu", strap: "none", pull: "tab" }, hz: { labW: 50, labH: 22 }, pk: [{ k: 1, kind: "patch", on: "F", x: 0, y: 0.3, w: 20.4, h: 14, n: 1 }], hosts: PLATES, shots: zipShots,
   },
 };
-export const SHAPE_KEYS: ShapeKey[] = ["box", "wallet", "tote", "bucket", "pouch", "backpack", "flap"];
+export const SHAPE_KEYS: ShapeKey[] = ["box", "wallet", "tote", "bucket", "barrel", "pouch", "backpack", "flap"];

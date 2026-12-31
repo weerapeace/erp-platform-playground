@@ -25,7 +25,7 @@ describe("ทรงใหม่ 5 ทรง", () => {
     for (const id of m.ids()) for (const [x, y] of m.piece(id).cut) expect(Number.isFinite(x + y)).toBe(true);
     const keys = m.seams().map((s) => s.key); expect(new Set(keys).size).toBe(keys.length);
     const out = reverseToProject(S), clean = cleanProjectPieces(out.pieces), seams = cleanSeams(out.seams, new Set(clean.map((p) => p.pid)));
-    expect(clean).toHaveLength(m.ids().filter((i) => i !== "BN").length); expect(seams).toHaveLength(out.seams.length);
+    expect(clean).toHaveLength(m.ids().length); expect(seams).toHaveLength(out.seams.length);
     const shapes = new Map(clean.map((p) => [p.pid, { shape: p.shape, inner: p.inner, meta: p.edgeMeta ?? null }]));
     for (const s of seams) { const c = checkSeam(shapes, s); expect([s.id, c.status, c.la, c.lb]).toEqual([s.id, "ok", c.la, c.lb]); }
   });
@@ -95,6 +95,15 @@ describe("ผ้าจำลองของทรงใหม่", () => {
       const { c, m } = sim(k, 1), f = m.edge("F", "side")[0], g = m.edge("G", "front")[0]; expect(d(c.map3("F", ...f[0]), c.map3("G", ...g[0]))).toBeLessThan(1.2); expect(d(c.map3("F", 0, 0), c.map3("G", ...g[30]))).toBeLessThan(1.5);
       if (k !== "tote") { const z = m.edge("ZF", "front")[0], t = m.edge("F", "top")[0]; expect(d(c.map3("ZF", ...z[0]), c.map3("F", ...t[0]))).toBeLessThan(1.2); expect(d(c.map3("ZF", ...z[24]), c.map3("G", ...g[60]))).toBeLessThan(1.2); }
     }
+  });
+  it("กระบอกนอน: หัวท้ายกลมพอดีรอบตัว ตั้งแล้วยังกลม และขอบหัวท้ายติดตัวหน้าตัวหลัง", () => {
+    const { c, m, S } = sim("barrel", 0), R = (m as unknown as ShapeModel).disc(), d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); expect(2 * R).toBeCloseTo(S.P.H, 1);
+    const mid = c.map3("F", 0, m.plate("F").h / 2), back = c.map3("B", 0, m.plate("B").h / 2); expect(mid[2] - back[2]).toBeGreaterThan(R * 1.6); expect(mid[2] - back[2]).toBeLessThan(R * 2.4); expect(c.map3("F", 0, m.plate("F").h)[1]).toBeGreaterThan(R * 1.6);
+    expect(d(c.map3("G", 0, 2 * R), c.map3("F", -S.P.W / 2, m.plate("F").h / 2))).toBeLessThan(1.5); expect(d(c.map3("G", 0, 0), c.map3("B", -S.P.W / 2, m.plate("B").h / 2))).toBeLessThan(1.5); expect(m.count("G")).toBe(2); expect(m.count("HD")).toBe(2);
+  });
+  it("ซับที่ปรับแยก: ใหญ่กว่า = ย่นเข้าใน · เตี้ยกว่า = ก้นซับลอย · เท่ากัน = ภาพเดิม", () => {
+    const deep = (f?: (S: ReverseState) => void) => { const { c, m } = sim("tote", 1, 0.6, (S) => { S.link.F = false; f?.(S); }), l = c.lin(false), n = c.sR; void n; let dip = 0; for (let j = 4; j < 33; j++) for (let i = 4; i < 27; i++) { const k = (j * 31 + i) * 3, p = l(i, j); dip = Math.max(dip, Math.hypot(p[0] - c.X[k], p[1] - c.X[k + 1], p[2] - c.X[k + 2])); } return { dip, low: l(15, 0)[1] - c.X[15 * 3 + 1], m }; };
+    const same = deep(), big = deep((S) => { S.E.LF.wt = 6; S.E.LF.wb = 6; }), short = deep((S) => { S.E.LF.h = -4; }); expect(same.dip).toBeCloseTo(0.2, 3); expect(big.dip).toBeGreaterThan(0.9); expect(short.low).toBeGreaterThan(3);
   });
   it("กระเป๋าสตางค์พับปิดและกางออกได้จริง", () => { const x = (o: number) => { const { c, S } = sim("wallet", 1, o); return c.map3("F", S.P.W - 0.5, 4); }; expect(x(1)[0]).toBeGreaterThan(9.5); expect(x(0)[0]).toBeLessThan(1.5); expect(x(0)[2]).toBeGreaterThan(8.5); });
 });

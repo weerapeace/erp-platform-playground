@@ -6,6 +6,7 @@
  *   โหมดแรงโน้มถ่วง view.grav: 0 คงทรง · 1 วางบนโต๊ะ · 2 แขวน — เป็นภาพประมาณให้เห็นทรง ไม่ใช่ค่าทดสอบความแข็งแรง
  */
 import type { Pt } from "@/lib/pattern-shape";
+import { plateFit, stripFit } from "@/lib/bag-reverse-lining";
 import { BACK_TAB, LINING_IDS, MAIN, clamp, halfAt, type FlapModel, type Fabric, type PieceId, type Plate } from "@/lib/bag-reverse";
 
 export type ClothView = { open: number; grav: 0 | 1 | 2; ex: number; /** รูดซิปหลักเปิดไปแค่ไหน 0–1 */ zip?: number };
@@ -44,6 +45,12 @@ export function createCloth(m: FlapModel, view: ClothView) {
   const rowY = (j: number, h: number) => (j <= JC ? (h - BACK_TAB) * Math.pow(j / JC, 1.15) : h - BACK_TAB + (BACK_TAB * (j - JC)) / (NV - 1 - JC));
   let flatF: Pt[] = [], flatB: Pt[] = [], flatL: Pt[] = [], gx: number[] = [];
 
+  /* ซับที่ปรับแยก: ย่นหรือตึงตามขนาดจริงของชิ้นซับ (lib/bag-reverse-lining) */
+  let fitF = plateFit(front(), front(), "flat", 1), fitB = fitF, fitG = stripFit(1, 1, () => 1, () => 1, 1);
+  /** จุดบนซับหน้า/หลังที่ตาข่าย i, j · ซับข้าง */
+  const lin = (bk: boolean) => (i: number, j: number): Spot => { const p = node((bk ? iB : iF)(i, j)), h = (bk ? back() : front()).h, q = (bk ? fitB : fitF)((2 * i) / (NU - 1) - 1, rowY(j, h) / h), o = -0.2 - q.in; return [p[0] + p[3] * o + q.dx, p[1] + p[4] * o + q.up, p[2] + p[5] * o, p[3], p[4], p[5]]; };
+  const linG = (i: number, k: number): Spot => { const p = node(iG(i, k)), o = -0.2 - fitG(gx[i] / gx[RIM - 1], k / NG); return [p[0] + p[3] * o, p[1] + p[4] * o, p[2] + p[5] * o, p[3], p[4], p[5]]; };
+
   /** ความยาวเส้นผ้าทุกเส้น = ระยะจริงบนแพทเทิร์น */
   function rests() {
     const grid = (s: Plate, nv: number, yy: (j: number) => number) => Array.from({ length: NU * nv }, (_, n): Pt => { const y = yy(Math.floor(n / NU)); return [halfAt(s, y) * ((2 * (n % NU)) / (NU - 1) - 1), y]; });
@@ -53,6 +60,7 @@ export function createCloth(m: FlapModel, view: ClothView) {
     for (let i = 1; i < RIM; i++) { const p = flatF[iF(...rim(i))], q = flatF[iF(...rim(i - 1))]; gx.push(gx[i - 1] + Math.hypot(p[0] - q[0], p[1] - q[1])); }
     const k = m.gLen("G") / gx[RIM - 1]; gx = gx.map((v) => v * k);
     const G = m.on("gus"), gd = gx.map((v) => (G ? m.gDep("G", v / gx[RIM - 1]) : 0.12));
+    if (m.on("lin")) { const room = depth() * 0.4; fitF = plateFit(f, m.plate("LF"), "flat", room); fitB = plateFit(b, m.plate("LB"), "flat", room); if (G) fitG = stripFit(m.gLen("G"), m.gLen("LG"), (t) => m.gDep("G", t), (t) => m.gDep("LG", t), room); }
     let n = 0;
     const run = (p: (i: number, j: number) => Pt, nu: number, nv: number) => eachLink(nu, nv, (ai, aj, bi, bj) => { const u = p(ai, aj), v = p(bi, bj); LEN[n++] = Math.hypot(u[0] - v[0], u[1] - v[1]); });
     run((i, j) => flatF[j * NU + i], NU, NV); run((i, j) => flatB[j * NU + i], NU, NV); run((i, j) => [gx[i], (gd[i] * j) / NG], RIM, NG + 1); run((i, j) => flatL[j * NU + i], NU, NL);
@@ -169,7 +177,7 @@ export function createCloth(m: FlapModel, view: ClothView) {
   /** จุดบนแพทเทิร์น (x, y ของชิ้น) → จุดบนกระเป๋า · off = ลอยออกจากผิว */
   function map3(id: PieceId, x: number, y: number, off = 0): Spot {
     const mm = MAIN[id] ?? id, ins = LINING_IDS[id] ? -0.22 : 0;
-    if (mm === "F" || mm === "B") { const s = m.plate(id as "F" | "B" | "LF" | "LB"), r = m.plate(mm); return onGrid(mm === "F" ? iF : iB, NU, NV, ((x / Math.max(0.5, halfAt(s, y)) + 1) / 2) * (NU - 1), rowOf((y / s.h) * r.h, r.h), off + ins); }
+    if (mm === "F" || mm === "B") { const s = m.plate(id as "F" | "B" | "LF" | "LB"), r = m.plate(mm), u = x / Math.max(0.5, halfAt(s, y)), q = ins ? (mm === "F" ? fitF : fitB)(clamp(u, -1, 1), clamp(y / s.h, 0, 1)) : null, p = onGrid(mm === "F" ? iF : iB, NU, NV, ((u + 1) / 2) * (NU - 1), rowOf((y / s.h) * r.h, r.h), off + ins - (q?.in ?? 0)); if (q) { p[0] += q.dx; p[1] += q.up; } return p; }
     if (mm === "FO") {
       const s = m.plate(id as "FO" | "FI"), L = m.plate("FO").h - BACK_TAB, d = s.h - y - (id === "FO" ? BACK_TAB : 0);
       if (d < 0) return onGrid(iB, NU, NV, ((x / halfAt(s, s.h) + 1) / 2) * (NU - 1), NV - 1 + (d / BACK_TAB) * (NV - 1 - JC), off);
@@ -182,6 +190,6 @@ export function createCloth(m: FlapModel, view: ClothView) {
     const p = m.on("flap") ? loopBack().concat(loopFlap().reverse()) : loopBack();   // เทปกุ๊น
     return p[clamp(Math.round((x / m.bindLen() + 0.5) * (p.length - 1)), 0, p.length - 1)];
   }
-  return { X, N3, rests, place, step, normals, map3, loopBack, loopFlap };
+  return { X, N3, rests, place, step, normals, map3, lin, linG, loopBack, loopFlap };
 }
 export type Cloth = ReturnType<typeof createCloth>;

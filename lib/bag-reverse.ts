@@ -18,6 +18,7 @@
  */
 import type { PNode, Pt, Shape } from "@/lib/pattern-shape";
 import type { ProjectPiece } from "@/lib/pattern-project";
+import { bindingPlan } from "@/lib/pattern-bagparts";
 import { pieceEdges, rangedSide, type Seam, type SeamKind, type SeamSide } from "@/lib/pattern-seams";
 import { FINISH_ALLOW, FINISH_KEYS, FINISH_NAME, MAX_POCKETS, POCKET_LIM, POCKET_NAME, SHAPES, X_LIM, type Finish, type Pocket, type PocketKind, type ShapeKey, type XKey } from "@/lib/bag-reverse-kinds";
 import { LIGHT_DEFAULT, OLD_ZIP, ZIP_KIND, ZIP_METAL, cleanLight, cleanSkins, skinSummary, zipName, zipSize, type PieceSkin, type SkinSlot } from "@/lib/bag-reverse-look";
@@ -277,7 +278,7 @@ export function sideLine(s: Plate, top = s.h): Pt[] {
 export const box = (x: number, y: number, w: number, h: number): Pt[] => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2], [x - w / 2, y - h / 2]];
 export const segLine = (a: Pt, b: Pt): Pt[] => Array.from({ length: 25 }, (_, i): Pt => [a[0] + ((b[0] - a[0]) * i) / 24, a[1] + ((b[1] - a[1]) * i) / 24]);
 
-export type PieceDraw = { id: PieceId; sew: Pt[]; cut: Pt[]; w: number; h: number; as: number; at: number; allow: L2; plate?: Plate };
+export type PieceDraw = { id: PieceId; sew: Pt[]; cut: Pt[]; w: number; h: number; as: number; at: number; /** ค่าเผื่อขอบล่างเมื่อไม่เท่าข้าง (ทรงที่ก้นกับข้างอยู่คนละตะเข็บ) */ ab?: number; allow: L2; plate?: Plate };
 /** ขนาดหลัก 1 แถวในแผง "ทั้งใบ" */
 export type SizeRow = { k: SizeKey | XKey; name: L2; lim: [number, number, number]; get: () => number; set: (v: number) => void };
 /** อะไหล่ 1 แถว (gone = ทำไมไม่มีในใบนี้) */
@@ -303,6 +304,12 @@ export interface BagModel {
   mismatches: () => Mismatch[]; seams: () => BagSeam[]; supplies: () => { slot: MatSlot; name: L2; amount: L2 }[]; sizes: () => SizeRow[]; rows: () => HwRow[];
   /** จุดบนชิ้นที่เส้นโยงสองจอใช้ */ anchor: (id: PieceId) => Pt;
 }
+/**
+ * แถบกุ๊นที่ต้องตัดเอง (ตัวคิดกลาง bindingPlan) · null = ไม่ใช้กุ๊น หรือเลือกเทปสำเร็จจากวัตถุดิบไว้แล้ว
+ *   ผ้า = ตัดเฉียง พับทบเดียว · PU/หนัง = ตัดตรง หุ้มไม่พับ · len = bindLen() (รวมเผื่อ 3 ซม. อยู่แล้ว)
+ */
+export const bindStrips = (S: ReverseState, len: number) => (S.off.bind || S.mat.bind ? null : bindingPlan(len, { w: 1.1, kind: S.fab === "pu" ? "wrap" : "single", bias: S.fab !== "pu", ends: 2 }));
+export const bindAmount = (S: ReverseState, len: number): L2 => { const p = bindStrips(S, len); return p ? [`ตัดเอง ${p.strips} เส้น ${f1(p.stripLen)} × ${f1(p.cutW)} ซม.`, `Cut ${p.strips} strips ${f1(p.stripLen)} × ${f1(p.cutW)} cm`] : [`${f1(len)} ซม.`, `${f1(len)} cm`]; };
 /** ชื่อ/หน้าที่ของชิ้นคงที่ */
 export const fixedName = (id: PartId): L2 => PART_NAME[id as FixedPiece]?.name ?? [id, id];
 export const fixedHint = (id: PartId): L2 => PART_NAME[id as FixedPiece]?.hint ?? ["", ""];
@@ -501,7 +508,7 @@ export function flapModel(get: () => ReverseState) {
     if (on("flap") && h.clo !== "none") o.push({ slot: "clo", name: CLO_KIND[h.clo], amount: h.clo === "velcro" ? [`${f1(cloSize()[0])} ซม. 1 คู่`, `${f1(cloSize()[0])} cm, 1 pair`] : set });
     if (h.lab !== "none") o.push({ slot: "lab", name: LAB_KIND[h.lab], amount: pc });
     if (on("loop") && h.strap !== "none") o.push({ slot: "strap", name: STRAP_KIND[h.strap], amount: cm(S.hz.strapL / 10) }, { slot: "ring", name: ["ห่วงคล้องสาย", "Strap ring"], amount: pc });
-    if (on("bind")) o.push({ slot: "bind", name: ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"], amount: cm(bindLen()) });
+    if (on("bind")) o.push({ slot: "bind", name: ["เทปกุ๊น 2.2 ซม.", "Binding tape 2.2 cm"], amount: bindAmount(S, bindLen()) });
     else if (fin() === "paint") o.push({ slot: "bind", name: ["สีทาขอบ", "Edge paint"], amount: cm(bindLen() - 3) });
     return o;
   }
@@ -564,7 +571,7 @@ export function plateShape(s: Plate, top: number, as: number, at: number): Maker
 }
 /**
  * ชิ้น + ตะเข็บสำหรับกระดานแพทเทิร์น — keep = ชิ้นบนกระดานตอนนี้ (ชุดเดิมที่รหัสตรงกัน เก็บวัสดุและตำแหน่งไว้)
- * เทปกุ๊นไม่เป็นชิ้นตัด (ซื้อเป็นม้วน) — ตะเข็บหุ้มขอบบอกความยาวให้รายการอะไหล่อยู่แล้ว
+ * เทปกุ๊นเติมให้ทีหลังใน reverseToProject (bindStrips) เหมือนกันทุกทรง
  */
 export function flapToProject(state: ReverseState, keep: ProjectPiece[] = [], lang: 0 | 1 = 0): { pieces: ProjectPiece[]; seams: Seam[] } {
   const m = flapModel(() => state), old = new Map(keep.map((p) => [p.pid, p])), pieces: ProjectPiece[] = [], b = m.on("bind");

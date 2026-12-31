@@ -1,4 +1,4 @@
-/** ภาพ 3 มิติของ 5 ทรงใหม่ — ผ้าจาก lib/bag-reverse-cloth-shapes · ทุกชิ้นวาดจากจุดบนแพทเทิร์นจริงผ่าน map3 */
+/** ภาพ 3 มิติของทุกทรงที่ไม่ใช่ซองฝาปิด — ผ้าจาก lib/bag-reverse-cloth-shapes · ทุกชิ้นวาดจากจุดบนแพทเทิร์นจริงผ่าน map3 */
 import type { MoldSlot, PieceId } from "@/lib/bag-reverse";
 import type { ShapeModel } from "@/lib/bag-reverse-shapes";
 import { finishOf } from "@/lib/bag-reverse";
@@ -11,13 +11,15 @@ import { colourFor } from "@/lib/bag-reverse-look";
 const OFFSET: Record<string, V3> = { TR: [0, 0, 15], F: [0, 0, 10.5], G: [0, 0, 4], ZF: [0, 4, 5.5], ZB: [0, 4, 2.5], LF: [0, 0, 0.5], LG: [0, 0, -3], LZ: [0, 4, -3], LB: [0, 0, -8], B: [0, 0, -12], BN: [0, 0, -15], LP: [0, 2, 4], HD: [0, 6, 0], SP: [0, 1, -18] };
 const WALLET: Record<string, V3> = { TR: [0, 0, -9], F: [0, 0, -5], IN: [0, 0, 5], BN: [0, 0, -8] };
 const TUB: Record<string, V3> = { ...OFFSET, G: [0, -9, 0], LG: [0, -5, 0] };
+const BARREL: Record<string, V3> = { ...OFFSET, G: [-10, 0, 0], G2: [10, 0, 0], LG: [-5.5, 0, 0], LG2: [5.5, 0, 0], LF: [0, 0, 2.5], LB: [0, 0, -3], LP: [0, 5, 0], HD: [0, 7, 0], SP: [0, 3, -18] };
 const COLS = 110, ZCOLS = 72, EDGE = 200;
 
 export function shapeRig(kit: Kit): Rig {
-  const m = kit.m as unknown as ShapeModel, { S, view, parts, map3, mat, colour, grid, sweep, done, tube, patch, off, hasMold, seat } = kit, cloth = createShapeCloth(m, view), { X, N3, Dp } = cloth, zip = m.ring || m.pouch, pack = m.shape === "backpack", box = m.shape === "box";
+  const m = kit.m as unknown as ShapeModel, { S, view, parts, map3, mat, colour, grid, sweep, done, tube, patch, off, hasMold, seat } = kit, cloth = createShapeCloth(m, view), { X, N3, Dp } = cloth, zip = m.ring || m.zipTop, pack = m.shape === "backpack", box = m.sling;
   const cloths = () => mat({ roughness: 0.8 });
   grid("F", "F", NU, NV, mat()); grid("B", "B", NU, NV, mat(), true); grid("G", "G", COLS, NG + 1, mat(), true); grid("ZF", "ZF", ZCOLS, 4, mat()); grid("ZB", "ZB", ZCOLS, 4, mat()); grid("IN", "IN", NU, NV, cloths());
   grid("LF", "LF", NU, NV, cloths()); grid("LB", "LB", NU, NV, cloths(), true); grid("LG", "LG", COLS, NG + 1, cloths(), true); grid("LZ", "LZ", ZCOLS, 4, cloths()); grid("LZ2", "LZ", ZCOLS, 4, cloths());
+  if (m.barrel) { grid("G2", "G", COLS, NG + 1, mat(), true); grid("LG2", "LG", COLS, NG + 1, cloths(), true); }
   grid("label", "TR", 13, 13, mat({ map: kit.tex.label, roughness: 0.45 }));
   sweep("strap", "TR", 60, mat()); sweep("SP", "SP", 60, mat()); sweep("SP2", "SP", 60, mat()); sweep("HD", "HD", 50, mat()); sweep("HD2", "HD", 50, mat()); sweep("web1", "TR", 12, mat()); sweep("web2", "TR", 12, mat());
   for (const k of ["ring", "ring2"]) sweep(k, "TR", 24, steel(kit)); for (const k of ["LP", "LP2"]) sweep(k, "LP", 12, mat());
@@ -36,9 +38,10 @@ export function shapeRig(kit: Kit): Rig {
     done("F", node(sF, m.wallet ? -0.06 : 0));
     if (m.wallet) { const p = m.plate("IN" as "F"); done("IN", (i, j) => { const y = (j / (NV - 1)) * p.h, half = (i / (NU - 1)) * 2 - 1; return map3("IN", half * Math.max(0.5, m.plate("F").wb / 2 - (y < p.r ? p.r - Math.sqrt(Math.max(0, p.r ** 2 - (p.r - y) ** 2)) : 0)), y, -0.04); }); }
     else {
-      done("B", node(sB)); done("LF", node(sF, -0.2)); done("LB", node(sB, -0.2));
-      const a = cloth.arc(), [s0, s1] = m.tub ? cloth.under() : [a.split, a.split + a.low];
-      for (const [k, o] of [["G", 0], ["LG", -0.2]] as const) done(k, (i, j) => cloth.onRing(s0 + (i / (COLS - 1)) * (s1 - s0), j / NG, o));
+      done("B", node(sB)); done("LF", cloth.lin(false)); done("LB", cloth.lin(true));
+      const a = cloth.arc(), u = cloth.under(), side = (k: string, o: number, [s0, s1]: number[], fit = false) => done(k, (i, j) => { const t = i / (COLS - 1); return cloth.onRing(s0 + t * (s1 - s0), j / NG, o - (fit ? cloth.linG(t, j / NG) : 0)); });
+      if (m.barrel) { side("G", 0, [0, u[0]]); side("LG", -0.2, [0, u[0]]); side("G2", 0, [u[1], a.low]); side("LG2", -0.2, [u[1], a.low]); }
+      else { const r = m.tub ? u : [a.split, a.split + a.low]; side("G", 0, r); side("LG", -0.2, r, !m.tub); }
       if (m.ring) { const half = (lo: number, o: number) => (i: number, j: number) => cloth.onRing(a.split - (i / (ZCOLS - 1)) * (a.total - a.low), lo + (j / 3) * 0.5, o, lo ? -1 : 1); done("ZF", half(0, 0)); done("ZB", half(0.5, 0)); done("LZ", half(0, -0.2)); done("LZ2", half(0.5, -0.2), "LZ"); }
     }
     patch("label", ...m.labC(), ...m.labSize(), 0.12);
@@ -53,7 +56,7 @@ export function shapeRig(kit: Kit): Rig {
       if (pack) { c.SP.forEach((l, i) => tube(parts[i ? "SP2" : "SP"], l, w("SP"), 0.42, off("SP"))); c.SP.forEach((l, i) => { const p = l[l.length - 1], q = l[l.length - 6]; tube(parts[`web${i + 1}`], Array.from({ length: 12 }, (_, n) => { const t = n / 11; return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t - 0.1, 0, 0, -1]; }), 1.25, 0.5, off("SP")); }); }
       if (box) {
         const flat = hw.strap === "web" || hw.strap === "fab", half = hz.strapW / 20; tube(parts[hw.strap === "fab" ? "SP" : "strap"], c.strap, flat ? half : Math.min(half, 0.6), flat ? 0.1 : Math.min(half, 0.6), off("SP"));
-        const a = cloth.arc(); [a.split, a.split + a.low].forEach((s, i) => { const p = cloth.onRing(s, 0.5, 0.25), q = cloth.onRing(s + (i ? -2.4 : 2.4), 0.5, 0.2), rr = hz.ring / 20; tube(parts[i ? "LP2" : "LP"], Array.from({ length: 12 }, (_, n) => { const t = n / 11; return [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] + 0.7 - q[1]) * t, q[2] + (p[2] - q[2]) * t, p[3], p[4], p[5]]; }), Math.min(1.5, rr * 0.85), 0.14, off("LP")); tube(parts[i ? "ring2" : "ring"], loopRing([p[0], p[1] + 0.3, p[2]], rr), 0.11, 0.11, off("LP")); if (!i) seat("ring", [p[0], p[1] + 0.3 + rr, p[2], -1, 0, 0], off("LP")); });
+        const a = cloth.arc(); [a.split, a.split + a.low].forEach((s, i) => { const lap = m.barrel ? 0.45 : 0.2, p = cloth.onRing(s, 0.5, 0.25), q = cloth.onRing(s + (i ? -2.4 : 2.4), 0.5, lap), rr = hz.ring / 20; tube(parts[i ? "LP2" : "LP"], Array.from({ length: 12 }, (_, n) => { const t = n / 11; return [q[0] + (p[0] - q[0]) * t, q[1] + (p[1] + 0.7 - q[1]) * t, q[2] + (p[2] - q[2]) * t, p[3], p[4], p[5]]; }), Math.min(1.5, rr * 0.85), 0.14, off("LP")); tube(parts[i ? "ring2" : "ring"], loopRing([p[0], p[1] + 0.3, p[2]], rr), 0.11, 0.11, off("LP")); if (!i) seat("ring", [p[0], p[1] + 0.3 + rr, p[2], -1, 0, 0], off("LP")); });
       }
     }
     seat("lab", map3("F", ...m.labC(), 0.12), off("TR"));
@@ -63,7 +66,7 @@ export function shapeRig(kit: Kit): Rig {
     const { hw } = S(), F = finishOf(S()), two = !m.wallet && !m.pouch, hand = m.on("hand"), web = pack && hand, seeBind = m.wallet || m.tote || view.ex > 0.05  /* กุ๊นอยู่ด้านใน ประกอบแล้วมองไม่เห็นจากข้างนอก */, tabs = m.on("loop") && view.ex < 0.05;
     return {
       LZ2: m.shown("LZ"), label: hw.lab !== "none" && !hasMold("lab"),
-      eF: !(m.wallet && F === "bind"), eB: two, BN: F === "bind" && seeBind, BN2: F === "bind" && two && seeBind, HD: m.shown("HD"), HD2: m.shown("HD") && m.tote, SP: pack ? hand : strapOn() && hw.strap === "fab", SP2: web, web1: web, web2: web, strap: strapOn() && hw.strap !== "fab",
+      eF: !(m.wallet && F === "bind"), eB: two, BN: F === "bind" && seeBind, BN2: F === "bind" && two && seeBind, HD: m.shown("HD"), HD2: m.shown("HD") && m.pair, ...(m.barrel ? { G2: true, LG2: m.shown("LG") } : {}), SP: pack ? hand : strapOn() && hw.strap === "fab", SP2: web, web1: web, web2: web, strap: strapOn() && hw.strap !== "fab",
       LP: m.on("loop"), LP2: m.on("loop"), ring: tabs && !hasMold("ring"), ring2: tabs,
     };
   }
@@ -74,8 +77,8 @@ export function shapeRig(kit: Kit): Rig {
     parts.eF.material.color = parts.eB.material.color = F === "paint" ? colour(col.bind) : F === "fold" ? body : dark;
   }
   return {
-    cloth, draw, vis, paint, zip: () => (zip ? path() : null), offset: (k) => (m.wallet ? WALLET : m.tub ? TUB : OFFSET)[k], body: ["F", "B", "G", "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], plain: ["G", "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], lining: ["LF", "LB", "LG", "LZ", "LZ2", "IN"], inside: ["LF", "LB", "LG", "LZ", "LZ2"],
+    cloth, draw, vis, paint, zip: () => (zip ? path() : null), offset: (k) => (m.wallet ? WALLET : m.tub ? TUB : m.barrel ? BARREL : OFFSET)[k], body: ["F", "B", "G", ...(m.barrel ? ["G2"] : []), "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], plain: ["G", ...(m.barrel ? ["G2"] : []), "ZF", "ZB", "LP", "LP2", "HD", "HD2", "SP", "SP2"], lining: ["LF", "LB", "LG", ...(m.barrel ? ["LG2"] : []), "LZ", "LZ2", "IN"], inside: ["LF", "LB", "LG", ...(m.barrel ? ["LG2"] : []), "LZ", "LZ2"],
     moldOn: (k: MoldSlot) => (k === "lab" ? S().hw.lab !== "none" : k === "pull" ? zip : k === "ring" ? strapOn() : false),
-    size: () => { const { P } = S(), f = m.plate("F"); if (m.wallet) { const A = ((1 - view.open) * Math.PI) / 2; return { w: 2 * P.W * Math.max(0.35, Math.cos(A)), h: P.H, d: P.W * Math.sin(A), up: 0, z: (P.W / 2) * Math.sin(A) }; } if (m.tub) { const w = (Math.max(f.wt, f.wb) * 2) / Math.PI; return { w, h: f.h, d: w, up: m.on("hand") ? m.X("hl") * 0.36 : 0, z: 0 }; } return { w: Math.max(f.wt, f.wb), h: f.h, d: P.D, up: m.tote && m.on("hand") ? m.X("hl") * 0.36 : pack ? 3 : 0, z: 0 }; },
+    size: () => { const { P } = S(), f = m.plate("F"); if (m.wallet) { const A = ((1 - view.open) * Math.PI) / 2; return { w: 2 * P.W * Math.max(0.35, Math.cos(A)), h: P.H, d: P.W * Math.sin(A), up: 0, z: (P.W / 2) * Math.sin(A) }; } if (m.tub) { const w = (Math.max(f.wt, f.wb) * 2) / Math.PI; return { w, h: f.h, d: w, up: m.on("hand") ? m.X("hl") * 0.36 : 0, z: 0 }; } if (m.barrel) return { w: Math.max(f.wt, f.wb), h: 2 * m.disc(), d: 2 * m.disc(), up: m.on("hand") ? m.X("hl") * 0.34 : 0, z: 0 }; return { w: Math.max(f.wt, f.wb), h: f.h, d: P.D, up: m.tote && m.on("hand") ? m.X("hl") * 0.36 : pack ? 3 : 0, z: 0 }; },
   };
 }
