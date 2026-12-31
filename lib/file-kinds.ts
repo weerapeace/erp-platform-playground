@@ -78,7 +78,7 @@ function cleanFileSubs(raw: unknown): FileSub[] {
   return out;
 }
 /** ค่าดิบ → รายการที่ใช้ได้ (ตัดตัวซ้ำ / ไม่มีชื่อ / เกินจำนวน) */
-export function cleanFileKinds(raw: unknown): FileKind[] {
+export function cleanFileKinds(raw: unknown, defaults: FileKind[] = DEFAULT_FILE_KINDS): FileKind[] {
   const out: FileKind[] = [];
   const seen = new Set<string>();
   for (const x of Array.isArray(raw) ? raw : []) {
@@ -91,7 +91,7 @@ export function cleanFileKinds(raw: unknown): FileKind[] {
       icon: isIconValue(o.icon) ? o.icon : FALLBACK_KIND_ICON,
       exts: cleanExtList(o.exts, FILE_KIND_EXTS_MAX),
       place: isPlaceKey(o.place) ? o.place : "",
-      subs: cleanFileSubs(o.subs ?? DEFAULT_FILE_KINDS.find((k) => k.key === o.key)?.subs),   // ไม่เคยตั้งประเภทย่อย = ชุดเริ่มต้น · [] = ตั้งใจให้ไม่มี
+      subs: cleanFileSubs(o.subs ?? defaults.find((k) => k.key === o.key)?.subs),   // ไม่เคยตั้งประเภทย่อย = ชุดเริ่มต้น · [] = ตั้งใจให้ไม่มี
       ...(o.hidden === true ? { hidden: true } : {}),
     });
   }
@@ -99,11 +99,11 @@ export function cleanFileKinds(raw: unknown): FileKind[] {
 }
 
 /** ค่าใน ui_config → ชุดประเภท (ไม่เคยตั้ง / ข้อมูลเสียจนไม่เหลือ = ชุดเริ่มต้น) */
-export function readFileKindSet(value: unknown): FileKindSet {
+export function readFileKindSet(value: unknown, defaults: FileKind[] = DEFAULT_FILE_KINDS): FileKindSet {
   const o = (value ?? {}) as Record<string, unknown>;
-  const kinds = cleanFileKinds(o.kinds);
+  const kinds = cleanFileKinds(o.kinds, defaults);
   const rev = typeof o.rev === "number" && Number.isInteger(o.rev) && o.rev > 0 ? o.rev : 0;
-  return kinds.length ? { rev, kinds } : { rev, kinds: structuredClone(DEFAULT_FILE_KINDS) };
+  return kinds.length ? { rev, kinds } : { rev, kinds: structuredClone(defaults) };
 }
 
 /** ปัญหาก่อนบันทึก: ไม่มีชื่อ / ชื่อซ้ำ (เฉพาะตัวที่ยังใช้อยู่) → key ที่ผิด · ประเภทย่อย = "ประเภท/ย่อย" (ห้ามซ้ำในประเภทเดียวกัน) */
@@ -183,7 +183,7 @@ export function applyFileKinds(s: FlowScene, kinds: FileKind[] | null, t: T): Fl
 }
 
 /** ชุด Lottie ใช้ชื่อไม่ตรงกับไอคอนเส้นบางตัว — รูปนิ่ง (บันทึกรูป/พิมพ์) เล่นแอนิเมชันไม่ได้ ต้องหาเส้นแทน */
-const LT_LINE: Record<string, string> = { image: "photo", video: "movie", film: "movie", "video-v2": "movie", "edit-2": "pencil", "edit-3": "pencil", "pen-tool": "pencil", "file-plus": "file-text" };
+const LT_LINE: Record<string, string> = { image: "photo", video: "movie", film: "movie", "video-v2": "movie", "edit-2": "pencil", "edit-3": "pencil", "pen-tool": "pencil", "file-plus": "file-text", zap: "bolt", layout: "palette", type: "typography", "check-circle": "circle-check" };
 /** ไอคอนขยับ → ไอคอนเส้นนิ่งที่ใกล้เคียง (สีเดิม) · has = มีไอคอนเส้นชื่อนี้ไหม */
 export function stillIconValue(icon: string | undefined, has: (key: string) => boolean): string {
   const { value, color } = splitIconColor(icon ?? "");

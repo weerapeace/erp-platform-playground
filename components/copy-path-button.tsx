@@ -29,7 +29,9 @@ export function isLocalPath(s: string): boolean {
 
 type Notify = (type: "success" | "error", msg: string) => void;
 
-export function CopyPathButton({ paths, onAdd, notify, emptyHint, className = "" }: {
+export function CopyPathButton({ paths, onAdd, notify, emptyHint, className = "", icon }: {
+  /** ไอคอนตอนมี path เดียว (ไม่ส่ง = โฟลเดอร์) */
+  icon?: string;
   paths: PathItem[];
   /** มี = ตอนยังไม่มี path กดแล้วให้วาง path ใหม่ได้ (และมีปุ่ม ＋ ท้ายรายการ) */
   onAdd?: (path: string) => Promise<void>;
@@ -52,7 +54,7 @@ export function CopyPathButton({ paths, onAdd, notify, emptyHint, className = ""
 
   if (list.length === 1) {
     // path เดียว: กดคัดลอกเลย (เพิ่ม path อื่นได้ที่ส่วนไฟล์ของหน้านั้น ๆ)
-    return <button type="button" onClick={() => void copy(list[0].path)} title={`${t("คัดลอก path", "Copy path")}: ${list[0].path}${list[0].label ? `\n(${list[0].label})` : ""}`} className={base}><Icon name="folder" /></button>;
+    return <button type="button" onClick={() => void copy(list[0].path)} title={`${t("คัดลอก path", "Copy path")}: ${list[0].path}${list[0].label ? `\n(${list[0].label})` : ""}`} className={base}>{icon ? <Icon value={icon} /> : <Icon name="folder" />}</button>;
   }
   if (list.length === 0 && !onAdd) {
     return <button type="button" disabled title={emptyHint ?? t("ยังไม่มี path", "No path yet")} className={`${base} opacity-40 cursor-not-allowed`}><Icon name="folder" /></button>;
@@ -88,7 +90,7 @@ export function CopyPathButton({ paths, onAdd, notify, emptyHint, className = ""
 }
 
 /** ช่องวาง path ใหม่ (ใช้ในป๊อปของ CopyPathButton และส่วนไฟล์ของหน้าต่าง ๆ) */
-export function AddPathForm({ onAdd, say, onDone, first = false }: { onAdd: (path: string) => Promise<void>; say?: Notify; onDone?: () => void; first?: boolean }) {
+export function AddPathForm({ onAdd, say, onDone, first = false, hint }: { /** ข้อความเหนือช่อง (ไม่ส่ง = ของหน้าโพสต์) */ hint?: string; onAdd: (path: string) => Promise<void>; say?: Notify; onDone?: () => void; first?: boolean }) {
   const t = useT();
   const toast = useToast();
   const notify: Notify = say ?? ((type, msg) => (type === "success" ? toast.success(msg) : toast.error(msg)));
@@ -105,7 +107,7 @@ export function AddPathForm({ onAdd, say, onDone, first = false }: { onAdd: (pat
   if (!open) return <button type="button" onClick={() => setOpen(true)} className="w-full text-left text-[11px] font-medium text-violet-700 hover:underline px-1">＋ {t("เพิ่ม path", "Add path")}</button>;
   return (
     <div className="space-y-1">
-      {first && <p className="text-[11px] text-slate-500 px-1">{t("ยังไม่มี path — วางที่อยู่โฟลเดอร์/ไฟล์ที่จะใช้โพสต์", "No path yet — paste the folder/file location")}</p>}
+      {first && <p className="text-[11px] text-slate-500 px-1">{hint ?? t("ยังไม่มี path — วางที่อยู่โฟลเดอร์/ไฟล์ที่จะใช้โพสต์", "No path yet — paste the folder/file location")}</p>}
       <div className="flex gap-1.5">
         <input autoFocus value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
           placeholder="Z:\Work In Process\…" className="flex-1 min-w-0 h-8 border border-slate-200 rounded-md px-2 text-xs font-mono" />

@@ -14,6 +14,7 @@ import { ColorPicker } from "@/components/color-picker";
 import { RICH_SIZES, sanitizeRich, type FlowAlign, type RichWrap } from "@/lib/flowchart-rich";
 import { FontSelect, type FontOption } from "@/components/font-select";
 import { TextFormatBar, applyTextShortcut, domTextAdapter, isInTextBar, useLinkRequest } from "@/components/text-format-bar";
+import { autoListInput, autoListUndo } from "@/components/text-format-bar/auto-list";
 import { WEB_FONT_NAMES, webFontOptions } from "@/components/website-text-pickers";
 
 const RECENT_KEY = "flowchart-recent-colors";
@@ -125,6 +126,7 @@ export function RichEditor({ initialHtml, boxW, boxH, textColor, onDone, t }: {
   const [ready, setReady] = useState(false);
   useEffect(() => { setReady(true); }, []);
   const key = (e: React.KeyboardEvent) => {
+    if (ed.current && autoListUndo(ed.current, e)) return;
     if (e.key === "Escape") { e.preventDefault(); finish(false); }
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true); }
     if (ed.current) applyTextShortcut(e, domTextAdapter(ed.current), askLink);
@@ -138,7 +140,7 @@ export function RichEditor({ initialHtml, boxW, boxH, textColor, onDone, t }: {
       </div>
       <div ref={ed} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true"
         title={t("ลากคลุมคำแล้วกดปุ่มด้านบน · คลิกข้างนอก / Ctrl+Enter = บันทึก · Esc = ยกเลิก · ลากขอบขวา = ขยายกว้าง", "Select words then use the bar · click outside / Ctrl+Enter to save · Esc to cancel")}
-        onKeyDown={key}
+        onKeyDown={key} onInput={(e) => autoListInput(e.currentTarget, e.nativeEvent)}
         onPaste={(e) => { e.preventDefault(); const txt = e.clipboardData.getData("text/plain"); try { document.execCommand("insertText", false, txt); } catch { /* ไม่รองรับ */ } }}
         className="fc-rich rounded-md border border-violet-300 bg-white px-1.5 py-1 text-[12px] leading-snug shadow-sm outline-none focus:ring-2 focus:ring-violet-200"
         style={{ width: Math.max(160, (boxW ?? 0) - 8), minHeight: Math.max(40, (boxH ?? 0) - 8), color: textColor, resize: "horizontal", overflow: "hidden", whiteSpace: "pre-wrap", wordBreak: "break-word" }} />

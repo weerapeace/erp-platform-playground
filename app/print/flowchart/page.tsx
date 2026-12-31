@@ -14,6 +14,7 @@ import { LoadingState, ErrorState } from "@/components/state-views";
 import { flowSceneToHtml } from "@/components/flowchart-board/export-html";
 import { apiFetch } from "@/lib/api";
 import { applyFileKinds } from "@/lib/file-kinds";
+import { applyActionKinds } from "@/lib/action-kinds";
 import { useFileKinds } from "@/components/flowchart-board/use-file-kinds";
 import { parseFlowScene, type FlowScene } from "@/lib/flowchart";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -69,12 +70,14 @@ function FlowchartPrint() {
   // กล่องไฟล์แบบประเภทงาน → ชื่อ/ไอคอนล่าสุดจากชุดกลาง (โหลดไม่ได้ = ใช้สำเนาในกล่อง)
   const hasKinds = !!scene?.nodes.some((n) => n.data.fileKind);
   const kinds = useFileKinds(hasKinds);
-  const waiting = hasKinds && !kinds.set && !kinds.error;
+  const hasActs = !!scene?.nodes.some((n) => n.type === "action");
+  const acts = useFileKinds(hasActs, "action");
+  const waiting = (hasKinds && !kinds.set && !kinds.error) || (hasActs && !acts.set && !acts.error);
   const html = useMemo(() => {
     if (!scene || waiting) return "";
     const printed = new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
-    return buildReportHtmlMulti(TEMPLATE, [{ title: name, printed_at: printed, body: flowchartPrintBody(applyFileKinds(scene, kinds.set?.kinds ?? null, (th) => th)) }], name);
-  }, [scene, name, waiting, kinds.set]);
+    return buildReportHtmlMulti(TEMPLATE, [{ title: name, printed_at: printed, body: flowchartPrintBody(applyActionKinds(applyFileKinds(scene, kinds.set?.kinds ?? null, (th) => th), acts.set?.kinds ?? null, (th) => th)) }], name);
+  }, [scene, name, waiting, kinds.set, acts.set]);
 
   useEffect(() => {
     if (!html) return;

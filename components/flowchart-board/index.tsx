@@ -41,6 +41,9 @@ import { guessPlace, storagePlaceOf } from "@/lib/storage-places";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { StoragePlaceModal } from "./place-modal";
 import { useFileKinds } from "./use-file-kinds";
+import { ActionPicker, FolderPathPopover } from "./action-kind-picker";
+import { actionData, actionView, applyActionKinds, insertOnEdge } from "@/lib/action-kinds";
+import { copyText } from "@/components/copy-button";
 import { applyFileKinds, fileKindData, fileKindName, fileKindView, searchFileSubs, findPlaceNode, sidesBetween, type FileKind } from "@/lib/file-kinds";
 // แผงเล็กปุ่ม "ไฟล์" (ประเภทงาน + ตั้งค่า) — โหลดเมื่อเปิดใช้
 const FileKindPicker = dynamic(() => import("./file-kind-picker").then((m) => m.FileKindPicker), { ssr: false });
@@ -56,7 +59,7 @@ import {
   flowIconScale, iconBoxBaseSize, nextIconScale, nodesInsideZone, refitIconBox, resizeIconBox, toFlowScene, type FlowClip, type FlowEdgeState, type FlowKind, type FlowNodeData, type FlowScene,
   FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_PALETTE, edgeShapeOf, isEdgeShape, nodeColor, type FlowEdgeShape,
   isSysId, sysId, unSysId, type FlowPins,
-  OPPOSITE_SIDE, freeSpotNear, setFileExtsShown, setFileSubsFold, hasFileSubs, isFlowSide, nextNodePos, type FlowSide, type FlowSceneNode,
+  OPPOSITE_SIDE, actionNodeSize, freeSpotNear, setFileExtsShown, setFileSubsFold, hasFileSubs, isFlowSide, nextNodePos, type FlowSide, type FlowSceneNode,
   openTodos, DEFAULT_TODO_TAGS, type FlowTodoTag, edgesOfItem, isItemHandle, itemHandleId,
 } from "@/lib/flowchart";
 import { AUTO_STATUS_META, listAutos } from "@/lib/flow-automation";
@@ -300,6 +303,9 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const [filePick, setFilePick] = useState<FilePick | null>(null);
+  /** กล่อง "งาน": วางใหม่ / เปลี่ยนงานของกล่อง · edge = แทรกกลางเส้นนี้ */
+  const [actPick, setActPick] = useState<(FilePick & { edge?: string }) | null>(null);
+  const [pathPick, setPathPick] = useState<string | null>(null);   // โฟลเดอร์ที่กำลังวางที่อยู่
   const [found, setFound] = useState<Set<string> | null>(null);   // กล่องที่กำลังไฮไลต์จาก "หาตามประเภทไฟล์"
   const [placePick, setPlacePick] = useState<{ id: string | null } | null>(null);   // ป๊อปเลือกที่เก็บ (id = เปลี่ยนกล่องเดิม · null = เพิ่มใหม่)   // ป๊อปเลือกประเภทไฟล์ (id = แก้กล่องเดิม · null = เพิ่มใหม่)
   const [pagePick, setPagePick] = useState<{ id: string | null } | null>(null);     // ป๊อปเลือกหน้าใน ERP (id = เปลี่ยนกล่องเดิม · null = เพิ่มใหม่)
@@ -896,6 +902,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     const first = made[0].id;
     if (kind === "storage") setPlacePick({ id: first });
     else if (kind === "page") setPagePick({ id: first });
+    else if (kind === "action") setTimeout(() => setActPick({ id: first }), 60);
     else if (kind === "file") setTimeout(() => setFilePick({ id: first }), 60);   // รอกล่องขึ้นจอ แผงจะได้เกาะถูกที่
     else setTimeout(() => setAutoEditId(first), 30);   // รอกล่องขึ้นจอก่อน แล้วเข้าโหมดพิมพ์
   }, [nextMenu, edges, t]);
@@ -918,8 +925,13 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
 
   const openFolder = useCallback((path: string) => {
     if (!path) return;
-    openCanvasFolder(path);
-    pushToast("info", t("กำลังเปิดโฟลเดอร์... ถ้าไม่เปิด: ลง .reg แล้วปิด-เปิดเบราว์เซอร์ใหม่ 1 ครั้ง (path คัดลอกให้แล้ว วางใน File Explorer ได้)", "Opening folder... if nothing happens: install .reg then restart the browser once (path copied as fallback)"));
+    const touchOnly = window.matchMedia("(hover: none)").matches;   // มือถือเปิดโฟลเดอร์ในคอมไม่ได้ → คัดลอกอย่างเดียว
+    void copyText(path).then((ok) => {
+      if (!ok) pushToast("error", t(`คัดลอกไม่สำเร็จ — ที่อยู่คือ ${path}`, `Copy failed. The path is ${path}`));
+      else if (touchOnly) pushToast("success", t("คัดลอกที่อยู่โฟลเดอร์แล้ว", "Folder path copied"));
+      else pushToast("success", t("คัดลอกที่อยู่แล้ว กำลังเปิดโฟลเดอร์… ถ้าไม่เปิด วางใน File Explorer ได้เลย (หรือติดตั้งตัวเปิดโฟลเดอร์ที่หน้าโปรแกรมของฉัน)", "Path copied, opening the folder… If nothing opens, paste it in File Explorer (or install the folder opener from My programs)"));
+    });
+    if (!touchOnly) openCanvasFolder(path);
   }, [pushToast, t]);
 
   // กล่องที่เลือก — คงตัวเดิมไว้ถ้าการเลือกไม่เปลี่ยน (ลากกล่องอยู่ ไม่ต้องวาดทุกกล่องใหม่)
@@ -932,6 +944,8 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const kindKey = useMemo(() => nodes.map((n) => n.data.fileKind).filter(Boolean).join(","), [nodes]);
   const fileKinds = useFileKinds(!!kindKey).set?.kinds ?? null;
   const kindCounts = useMemo(() => { const c: Record<string, number> = {}; for (const k of kindKey ? kindKey.split(",") : []) c[k] = (c[k] ?? 0) + 1; return c; }, [kindKey]);
+  const hasAction = nodes.some((n) => n.type === "action");
+  const actionKinds = useFileKinds(hasAction, "action").set?.kinds ?? null;
   // กล่องที่เก็บผูกกฎจริง: โหลดกฎเฉพาะตอนมีกล่องผูกกฎ / เปิดป๊อปเลือกกฎ
   const hasRule = nodes.some((n) => n.type === "storage" && !!n.data.rule);
   const storageRules = useStorageRules(hasRule || !!rulePick);
@@ -950,6 +964,9 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     readOnly, t, openFolder, selectedIds,
     editFileTypes: (id) => setFilePick({ id }),
     fileKinds,
+    editAction: (id) => setActPick({ id }),
+    actionKinds,
+    editFolderPath: (id) => setPathPick(id),
     editPlace: (id) => setPlacePick({ id }),
     editPage: (id) => setPagePick({ id }),
     openPage: (href) => { window.open(href, "_blank", "noopener"); },
@@ -1055,7 +1072,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         .then((v) => { if (v !== null) setEdges((es) => es.map((e) => (e.id === id ? { ...e, label: v.trim() } : e))); });
     },
     removeEdge: (id) => opsRef.current.removeEdges([id]),
-  }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick, edgeBadge, nodeBadge, fileKinds]);
+  }), [readOnly, t, openFolder, selectedIds, edges, menu.status, menu.menus, menu.apps, storageRules.rules, autoEditId, meName, recentShapes, rememberShape, boardStyle, boardTheme, capturingId, todoTags, linkFrom, onItemClick, edgeBadge, nodeBadge, fileKinds, actionKinds]);
   const actionsRef = useRef<FlowBoardActions | null>(null); actionsRef.current = actions;
   // 🧑 คนบนกระดาน (./person-node) — กล่องไหนมีคนดูแล · เปลี่ยนบทบาทเส้น · เปิดการ์ดคน
   const personIds = useMemo(() => nodes.filter((n) => n.type === "person").map((n) => n.id).join(","), [nodes]);
@@ -1194,8 +1211,8 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const [findQ, setFindQ] = useState("");
   const findItems = useMemo(() => [
     ...(locked?.boxes ?? []).map((b) => ({ id: sysId(b.id), label: b.label })),
-    ...(locked && hideOwn ? [] : nodes.map((n) => ({ id: n.id, label: (fileKindView(n.data, fileKinds, t)?.label ?? n.data.label).replace(/\n/g, " ") }))),
-  ], [locked, hideOwn, nodes, fileKinds, t]);
+    ...(locked && hideOwn ? [] : nodes.map((n) => ({ id: n.id, label: (n.type === "action" ? Object.values(actionView(n.data, actionKinds, t)).slice(0, 2).join(" ").trim() : fileKindView(n.data, fileKinds, t)?.label ?? n.data.label).replace(/\n/g, " ") }))),
+  ], [locked, hideOwn, nodes, fileKinds, actionKinds, t]);
   const findHits = useMemo(() => searchBoxes(findItems, findQ), [findItems, findQ]);
   // ── หาตามประเภทงานของไฟล์: พิมพ์ชื่อประเภท → ไฮไลต์ทุกกล่องของประเภทนั้น ──
   useEffect(() => { if (!found) return; const id = setTimeout(() => setFound(null), 6000); return () => clearTimeout(id); }, [found]);
@@ -1244,7 +1261,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     if (!s.nodes.length) { pushToast("warning", t("กระดานยังว่าง", "The board is empty")); return; }
     setExporting(true);
     try {
-      const { html, width, height: h } = flowSceneToHtml(applyFileKinds(s, fileKinds, t));
+      const { html, width, height: h } = flowSceneToHtml(applyActionKinds(applyFileKinds(s, fileKinds, t), actionKinds, t));
       const scale = fitImageScale(width, h, 2);
       if (!scale) throw new Error(t("แผนผังใหญ่เกินจะทำเป็นรูปเดียว", "The chart is too large for one image"));
       const blob = await htmlToPngBlob(html, { width, scale });
@@ -1280,8 +1297,11 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       if (!ro && target.kind === "box" && sel.length === 1) {
         items.push({ key: "edit", label: t("แก้ชื่อ", "Rename"), icon: "edit", onSelect: () => { setNodes((ns) => ns.map((x) => ({ ...x, selected: x.id === n.id }))); setTimeout(() => setAutoEditId(n.id), 30); } });
         if (n.type === "file") items.push({ key: "file-kind", label: t("เปลี่ยนประเภทไฟล์…", "Change file kind…"), icon: FLOW_KIND_META.file.icon, onSelect: () => setFilePick({ id: n.id, at: pointRect(client) }) });
+        if (n.type === "action") items.push({ key: "action-kind", label: t("เปลี่ยนงาน…", "Change action…"), icon: FLOW_KIND_META.action.icon, onSelect: () => setActPick({ id: n.id, at: pointRect(client) }) });
+        if (n.type === "folder" && !n.data.path) items.push({ key: "folder-path", label: t("วางที่อยู่โฟลเดอร์…", "Paste the folder path…"), icon: "folder", onSelect: () => setPathPick(n.id) });
         if (n.type !== "zone" && wr && client) items.push({ key: "next", label: t("เพิ่มกล่องถัดไป →", "Add next box →"), icon: "plus", onSelect: () => setNextMenu({ id: n.id, side: "r", x: client.clientX - wr.left, y: client.clientY - wr.top }) });
       }
+      if (target.kind === "box" && n.type === "folder" && n.data.path && sel.length === 1) items.push({ key: "folder-open", label: t("คัดลอกที่อยู่ + เปิดโฟลเดอร์", "Copy path + open folder"), icon: "folder-open", onSelect: () => openFolder(n.data.path!) });
       const kindBoxes = nodesRef.current.filter((x) => sel.includes(x.id) && x.type === "file" && x.data.fileKind);
       if (!ro && kindBoxes.length) {
         const on = !kindBoxes.every((x) => x.data.showExts);
@@ -1306,6 +1326,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       if (!e) return;
       title = flat(String(e.label ?? "")) || t("เส้น", "Line");
       if (!ro) items.push({ key: "label", label: t("แก้ป้ายบนเส้น", "Edit line label"), icon: "edit", onSelect: () => actionsRef.current?.editEdgeLabel(e.id) });
+      if (!ro && !e.role) items.push({ key: "insert-action", label: t("แทรกงานกลางเส้น…", "Insert an action here…"), icon: FLOW_KIND_META.action.icon, onSelect: () => setActPick({ id: null, edge: e.id, at: pointRect(client), spot: target.at }) });
       if (onItemClick) items.push({ key: "info", label: t("ดูรายละเอียดเส้น", "Line details"), icon: "info-circle", onSelect: () => onItemClick({ kind: "line", id: e.id }) });
       if (extra.length) items.push({ type: "divider", key: "d-extra" }, ...extra);
       if (!ro) items.push({ key: "del", label: t("ลบเส้น", "Delete line"), icon: "trash", danger: true, hint: "Del", onSelect: () => op.removeEdges([e.id]) });
@@ -1315,6 +1336,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
           const m = FLOW_KIND_META[k];
           items.push({ key: `add-${k}`, label: t(`เพิ่ม${m.th}ตรงนี้`, `Add ${m.en.toLowerCase()} here`), icon: m.icon, onSelect: () => addNodeAt(k, target.at) });
         }
+        items.push({ key: "add-action", label: t("เพิ่มงานตรงนี้…", "Add action here…"), icon: FLOW_KIND_META.action.icon, onSelect: () => setActPick({ id: null, at: pointRect(client), spot: target.at }) });
         items.push({ key: "add-file", label: t("เพิ่มไฟล์ตรงนี้…", "Add file here…"), icon: FLOW_KIND_META.file.icon, onSelect: () => setFilePick({ id: null, at: pointRect(client), spot: target.at }) });
         if (clipReady) items.push({ key: "paste", label: t("วางตรงนี้", "Paste here"), icon: "clipboard", hint: "Ctrl+V", onSelect: () => { if (client) pointerRef.current = { x: client.clientX, y: client.clientY }; pasteRemembered(); } });
       }
@@ -1437,6 +1459,35 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     });
     if (newEdges.length) setEdges((es) => [...es, ...newEdges]);
   };
+  const actPickNode = actPick?.id ? nodes.find((n) => n.id === actPick.id) ?? null : null;
+  /** เลือกงานแล้ว: เปลี่ยนกล่องเดิม · แทรกกลางเส้น · วางใหม่ (จุดที่กด หรือที่ว่างกลางจอ) */
+  const pickAction = (kind: FileKind, own: string) => {
+    const p = actPick;
+    setActPick(null);
+    if (!p) return;
+    const d = actionData(kind, own);
+    if (p.id) {
+      setNodes((ns) => ns.map((n) => {
+        if (n.id !== p.id) return n;
+        const data: FlowNodeData = { ...n.data, ...d };
+        delete data.rich; delete data.tr;
+        const b = boxOf(n), s = actionNodeSize(d.label, kind.name);
+        return { ...n, data, width: Math.max(b.width, s.w), height: Math.max(b.height, s.h) };
+      }));
+      return;
+    }
+    const node = makeFlowNode("action", p.spot ?? viewCenter(), t, d);
+    const ins = p.edge ? insertOnEdge(sceneRef.current, p.edge, node, p.spot ?? viewCenter()) : null;
+    if (ins) node.position = { x: ins.center.x - node.width / 2, y: ins.center.y - node.height / 2 };
+    else if (!p.spot) {
+      const rects = nodesRef.current.filter((n) => n.type !== "zone").map((n) => { const b = boxOf(n); return { x: b.position.x, y: b.position.y, w: b.width, h: b.height }; });
+      const at = freeSpotNear({ x: node.position.x + node.width / 2, y: node.position.y + node.height / 2 }, { w: node.width, h: node.height }, rects);
+      node.position = { x: at.x - node.width / 2, y: at.y - node.height / 2 };
+    }
+    setNodes((ns) => [...ns.map((x) => (ins?.moved[x.id] || x.selected ? { ...x, selected: false, position: ins?.moved[x.id] ?? x.position } : x)), ...toRFNodes({ ...EMPTY_FLOW_SCENE, nodes: [node] }, new Set([node.id]))]);
+    if (ins) setEdges((es) => [...es.filter((e) => e.id !== p.edge), ...toRFEdges({ ...EMPTY_FLOW_SCENE, edges: ins.edges })]);
+  };
+  const boxRect = (id: string | null | undefined) => (id ? boardRef.current?.querySelector(`.react-flow__node[data-id="${id}"]`) ?? wrapRef.current : wrapRef.current)?.getBoundingClientRect() ?? { left: 80, right: 80, top: 80, bottom: 80 };
   const placePickNode = placePick?.id ? nodes.find((n) => n.id === placePick.id) ?? null : null;
   const pagePickNode = pagePick?.id ? nodes.find((n) => n.id === pagePick.id) ?? null : null;
   const tb = "inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent";
@@ -1481,7 +1532,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             const m = FLOW_KIND_META[k];
             return (
               <button key={k} type="button" className={tb} title={t(m.hintTh, m.hintEn)}
-                onClick={(e) => (k === "folder" ? setFolderOpen(true) : k === "file" ? setFilePick({ id: null, at: e.currentTarget.getBoundingClientRect() }) : k === "storage" ? setPlacePick({ id: null }) : k === "page" ? setPagePick({ id: null }) : k === "icon" ? setIconPick({ id: null }) : k === "appicon" ? setAppPick({ id: null }) : addNode(k))}>
+                onClick={(e) => (k === "folder" ? setFolderOpen(true) : k === "file" ? setFilePick({ id: null, at: e.currentTarget.getBoundingClientRect() }) : k === "action" ? setActPick({ id: null, at: e.currentTarget.getBoundingClientRect() }) : k === "storage" ? setPlacePick({ id: null }) : k === "page" ? setPagePick({ id: null }) : k === "icon" ? setIconPick({ id: null }) : k === "appicon" ? setAppPick({ id: null }) : addNode(k))}>
                 <Icon value={m.icon} />{t(m.th, m.en)}
               </button>
             );
@@ -1837,6 +1888,15 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       {bigPage && <FlowPagePreview nodeId={null} page={bigPage} onClose={() => setBigPage(null)} />}
       <FolderCardModal open={folderOpen} onClose={() => setFolderOpen(false)}
         onPlace={(_skeletons, info) => { addNode("folder", { label: info.label, path: info.path }); setFolderOpen(false); }} />
+
+      {actPick && (
+        <ActionPicker key={`${actPick.id ?? "new"}${actPick.edge ?? ""}`} anchor={() => actPick.at ?? boxRect(actPick.id)} editing={actPickNode?.data ?? null} inserting={!!actPick.edge}
+          onClose={() => setActPick(null)} onPick={pickAction} />
+      )}
+      {pathPick && (
+        <FolderPathPopover anchor={() => boxRect(pathPick)} onClose={() => setPathPick(null)}
+          onAdd={(path) => setNodes((ns) => ns.map((n) => (n.id === pathPick ? { ...n, data: { ...n.data, path } } : n)))} />
+      )}
 
       {/* กล่อง "ไฟล์" / ไฟล์ในกล่อง "ที่เก็บ": เลือกประเภทไฟล์ (ไอคอนกลาง lib/file-types) — แก้กล่องเดิม = ขยายกล่องให้พอดี (ไม่ย่อ) */}
       {filePick && filePickNode?.type !== "storage" && (

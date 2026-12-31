@@ -15,7 +15,7 @@ import { DEFAULT_SHAPE, flowShapeOf, isShapeKey } from "./flowchart-shapes";
 import { isFlowStyle, type FlowStyleKey } from "./flowchart-styles";
 
 /** ลำดับ = ลำดับปุ่มบนแถบเครื่องมือ (กล่อง · ข้อความ ขึ้นก่อน — เจ้าของสั่ง 2026-11-19) */
-export const FLOW_KINDS = ["step", "text", "start", "question", "storage", "file", "folder", "page", "note", "todo", "bullet", "icon", "appicon", "auto", "shape", "zone", "person"] as const;
+export const FLOW_KINDS = ["step", "text", "start", "question", "storage", "file", "action", "folder", "page", "note", "todo", "bullet", "icon", "appicon", "auto", "shape", "zone", "person"] as const;
 export type FlowKind = (typeof FLOW_KINDS)[number];
 
 export const FLOW_COLORS = ["slate", "violet", "emerald", "blue", "amber", "rose", "cyan"] as const;
@@ -40,7 +40,8 @@ export const FLOW_KIND_META: Record<FlowKind, { w: number; h: number; color: Flo
   question: { w: 190, h: 104, color: "amber",   th: "คำถาม ใช่/ไม่ใช่", en: "Yes/no question", hintTh: "แยกทาง — ลากเส้นออก 2 เส้น ระบบใส่ ใช่ / ไม่ใช่ ให้", hintEn: "Branch — draw 2 lines out, labelled yes / no", icon: "i:help-circle" },
   storage:  { w: 180, h: 96,  color: "violet",  th: "ที่เก็บ",      en: "Storage",     hintTh: "ที่เก็บไฟล์/ข้อมูล เช่น R2 · Supabase · Drive", hintEn: "Where files/data live, e.g. R2 · Supabase · Drive", icon: "i:database" },
   file:     { w: 200, h: 120, color: "slate",   th: "ไฟล์",         en: "File",        hintTh: "ประเภทไฟล์ เช่น JPG · CR2 · PSD · AI · PDF (เลือกได้หลายชนิด)", hintEn: "File types, e.g. JPG · CR2 · PSD · AI · PDF (pick several)", icon: "i:files" },
-  folder:   { w: 220, h: 64,  color: "cyan",    th: "โฟลเดอร์",     en: "Folder",      hintTh: "ทางลัด ดับเบิลคลิกเปิดโฟลเดอร์ในเครื่อง", hintEn: "Shortcut — double-click opens a local folder", icon: "i:folder" },
+  action:   { w: 180, h: 60,  color: "slate",   th: "งาน",          en: "Action",      hintTh: "สิ่งที่ต้องทำในขั้นนี้ เช่น แต่งรูป · ถ่ายรูป · ตรวจงาน (ตั้งรายการเองได้)", hintEn: "What happens at this step, e.g. retouch · photo shoot · review (editable list)", icon: "i:tool" },
+  folder:   { w: 220, h: 64,  color: "cyan",    th: "โฟลเดอร์",     en: "Folder",      hintTh: "ทางลัด ดับเบิลคลิก = คัดลอกที่อยู่ + เปิดโฟลเดอร์ในเครื่อง", hintEn: "Shortcut — double-click opens a local folder", icon: "i:folder" },
   page:     { w: 220, h: 80,  color: "emerald", th: "หน้าใน ERP",   en: "ERP page",    hintTh: "บอกว่าดูไฟล์ได้ที่หน้าไหนในระบบ — เลือกจากเมนูจริง · กด เปิด ↗ บนกล่อง = ไปหน้านั้น", hintEn: "Shows which ERP page has these files — picked from the real menu · click Open ↗ to go there", icon: "i:apps" },
   todo:     { w: 260, h: 150, color: "amber",   th: "รายการงาน",    en: "To-do list",  hintTh: "สิ่งที่ต้องทำหลายข้อ ติ๊กเมื่อเสร็จ — ครบทุกข้อกล่องเป็นสีเขียว", hintEn: "Several tasks with check boxes — turns green when all are done", icon: "i:list-check" },
   bullet:   { w: 260, h: 140, color: "slate",   th: "บุลเล็ต",      en: "Bullet list", hintTh: "รายการหัวข้อ (ไม่มีช่องติ๊ก) — Tab = ข้อย่อย · เลือกแบบเลข 1 2 3 ได้", hintEn: "A list of points (no check boxes) — Tab for sub-points · numbered option", icon: "i:list" },
@@ -111,7 +112,11 @@ export const isIconValue = (v: unknown): v is string => typeof v === "string" &&
 /** fileKind = กล่อง "ไฟล์" แบบประเภทงาน (key ใน lib/file-kinds) · kindLabel = ชื่อประเภทตอนวาง (label ยังเท่ากัน = ชื่อตามชุดกลาง) · icon/exts = สำเนาตอนวาง */
 /** ประเภทย่อย 1 แถวในกล่อง "ไฟล์" (สำเนาตอนติ๊ก · ชื่อล่าสุดดูจาก lib/file-kinds) — key ใช้เป็นจุดต่อเส้นรายแถวแบบเดียวกับข้อในรายการงาน */
 export type FlowFileSub = { key: string; name: string; exts?: string[]; place?: string };
-export type FlowNodeData = { fileKind?: string; kindLabel?: string; /** ประเภทย่อยที่ติ๊กไว้ในกล่อง */ subs?: FlowFileSub[]; /** พับรายการประเภทย่อย */ subsFold?: true; /** กล่องประเภทงาน: โชว์แถวนามสกุล (ไม่มี = ซ่อน) */ showExts?: true; uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string; tr?: FlowLabelTr };
+export type FlowNodeData = { /** กล่อง "งาน": key ในชุดกลาง lib/action-kinds (ชื่อ/ไอคอนตอนวางอยู่ที่ kindLabel/icon) */ act?: string; fileKind?: string; kindLabel?: string; /** ประเภทย่อยที่ติ๊กไว้ในกล่อง */ subs?: FlowFileSub[]; /** พับรายการประเภทย่อย */ subsFold?: true; /** กล่องประเภทงาน: โชว์แถวนามสกุล (ไม่มี = ซ่อน) */ showExts?: true; uid?: string; eid?: string; play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string; detail?: string; tr?: FlowLabelTr };
+/** ช่องของกล่อง "งาน" */
+const cleanActionData = (d: Partial<Record<keyof FlowNodeData, unknown>>): Partial<FlowNodeData> =>
+  typeof d.act === "string" && /^[a-z0-9_-]{1,40}$/.test(d.act)
+    ? { act: d.act, ...(typeof d.kindLabel === "string" && d.kindLabel ? { kindLabel: d.kindLabel.slice(0, 60) } : {}), ...(isIconValue(d.icon) ? { icon: d.icon } : {}) } : {};
 /** tr = คำแปลชื่อกล่องที่ระบบตั้งให้ (เช่น ผังเริ่มต้น) — เก็บชื่อไทยใน label เสมอ · คนเปิดภาษาอังกฤษเห็น en ตราบที่ label ยังเป็นคำเดิม (th) · แก้ชื่อแล้ว = เห็นที่พิมพ์ (2026-12-20) */
 export const FILE_SUBS_MAX = 20;
 const fileSubsData = (d: { subs?: unknown; subsFold?: unknown }): Pick<FlowNodeData, "subs" | "subsFold"> => {
@@ -154,7 +159,7 @@ export const PERSON_ROLE_META: Record<FlowPersonRole, { th: string; en: string; 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isPersonId = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 /** กล่องที่ควรมีคนดูแล (ป้าย "ยังไม่มีคนดูแล") — ไม่นับกรอบโซน/ข้อความ/โน้ต */
-export const OWNED_KINDS: readonly string[] = ["page", "step", "todo"];
+export const OWNED_KINDS: readonly string[] = ["page", "step", "todo", "action"];
 
 /** แบบลูกศร (หักมุม = แบบเดิม) · svg = ไอคอนเล็ก 16×16 บนปุ่ม */
 export const FLOW_EDGE_SHAPES = ["step", "straight", "curve"] as const;
@@ -277,6 +282,7 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (isPlaceKey(d.place)) data.place = d.place;
     if (o.type === "page") Object.assign(data, cleanPageData(d));
     if (o.type === "file") Object.assign(data, cleanFileKindData(d));
+    if (o.type === "action") Object.assign(data, cleanActionData(d));
     if (o.type === "storage" && isRuleKey(d.rule)) data.rule = d.rule;
     if (o.type === "todo" || o.type === "bullet") { const items = cleanTodos(d.items); if (items.length) data.items = items; }
     if (o.type === "bullet" && d.num === true) data.num = true;
@@ -613,13 +619,19 @@ export function setFileExtsShown(n: IconBoxSized, on: boolean): { data: FlowNode
   return { data, width: Math.round(b.w * s), height: Math.round(b.h * s) };
 }
 
+/** ขนาดกล่องงาน: กว้างตามข้อความ (180-320) · ชื่อยาวกว่านั้นตัดท้าย (ลากขยายเองได้) */
+export function actionNodeSize(label: string, kindLabel = ""): { w: number; h: number } {
+  const len = (s: string) => s.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, "").length;   // ไม่นับสระบน/ล่าง วรรณยุกต์
+  return { w: Math.min(320, Math.max(FLOW_KIND_META.action.w, Math.ceil((78 + Math.max(len(label), len(kindLabel)) * 8) / GRID) * GRID)), h: FLOW_KIND_META.action.h };
+}
+
 /** สร้างกล่องใหม่ตามชนิด (ตำแหน่งชิดตาราง) */
 export function makeFlowNode(kind: FlowKind, at: { x: number; y: number }, t: (th: string, en: string) => string, data?: Partial<FlowNodeData>): FlowSceneNode {
   const meta = FLOW_KIND_META[kind];
   const exts = kind === "file" || kind === "storage" ? cleanExtList(data?.exts) : [];
   const place = kind === "storage" && isPlaceKey(data?.place) ? data!.place! : "";
   const shp = kind === "shape" ? flowShapeOf(data?.shape) : null;
-  const { w, h } = kind === "file" ? (data && hasFileSubs(data) ? fileSubsSize(data) : data?.fileKind ? fileKindNodeSize(data.showExts ? exts.length : 0) : fileNodeSize(exts.length)) : place ? STORAGE_ICON_SIZE : shp ? { w: shp.w, h: shp.h } : { w: meta.w, h: meta.h };
+  const { w, h } = kind === "action" ? actionNodeSize(data?.label ?? "", data?.kindLabel) : kind === "file" ? (data && hasFileSubs(data) ? fileSubsSize(data) : data?.fileKind ? fileKindNodeSize(data.showExts ? exts.length : 0) : fileNodeSize(exts.length)) : place ? STORAGE_ICON_SIZE : shp ? { w: shp.w, h: shp.h } : { w: meta.w, h: meta.h };
   const defLabel = shp ? t(shp.th, shp.en) : place ? t(storagePlaceOf(place)!.th, storagePlaceOf(place)!.en) : t(meta.th, meta.en);
   return {
     id: newFlowId("n"), type: kind,
@@ -628,6 +640,7 @@ export function makeFlowNode(kind: FlowKind, at: { x: number; y: number }, t: (t
     data: {
       label: data?.label ?? defLabel, ...(data?.color ? { color: data.color } : {}), ...(data?.path ? { path: data.path } : {}), ...(exts.length ? { exts } : {}), ...(place ? { place } : {}),
       ...(kind === "file" && data ? cleanFileKindData(data) : {}),
+      ...(kind === "action" && data ? cleanActionData(data) : {}),
       ...(kind === "page" && data ? cleanPageData(data as Record<string, unknown>) : {}),
       ...(kind === "todo" ? { label: data?.label ?? t("สิ่งที่ต้องทำ", "To do"), items: cleanTodos(data?.items) } : {}),
       ...(kind === "bullet" ? { label: data?.label ?? t("หัวข้อ", "Points"), items: cleanTodos(data?.items), ...(data?.num ? { num: true } : {}) } : {}),

@@ -11,6 +11,7 @@ import { sanitizeRich } from "@/lib/flowchart-rich";
 import { AUTO_STATUS_META, autoPickLabel } from "@/lib/flow-automation";
 import { flowShapeOf, flowShapeSvg } from "@/lib/flowchart-shapes";
 import { themePalette } from "@/lib/flowchart-themes";
+import { FALLBACK_ACTION_ICON } from "@/lib/action-kinds";
 import { FLOW_STYLE_EDGE, effectiveStyle, flowStyleBoxCss, flowStyleLook, type FlowStyleKey } from "@/lib/flowchart-styles";
 import { FILE_SUB_BOX, bentEdgePath, hasFileSubs } from "@/lib/flowchart";
 import { erpIconDef } from "@/lib/erp-icons";
@@ -56,6 +57,7 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
     : `<div style="width:100%;text-align:${tAlign};white-space:pre-wrap;word-break:break-word;line-height:1.35"><div style="font-size:13px;font-weight:700;color:${p.text}">${esc(title) || "&nbsp;"}</div>${sub ? `<div style="font-size:11px;margin-top:2px;color:${p.sub}">${esc(sub)}</div>` : ""}</div>`;
   const col = (inner: string, gap = 4) => `<div style="display:flex;flex-direction:column;align-items:center;gap:${gap}px;width:100%">${inner}</div>`;
   const icons = flowIconSizes(n);   // ไอคอนโตตามกล่อง — สูตรเดียวกับบนจอ
+  const actionAccent = n.data.stroke ?? (look || n.data.color ? p.stroke : splitIconColor(n.data.icon ?? "").color ?? "#f97316");
   let text: string;
   if (n.type === "file" && n.data.fileKind) {
     // ประเภทงาน: รูปนิ่ง = ไอคอนเส้นที่ใกล้เคียง (ผู้เรียกใส่ชื่อ/ไอคอนล่าสุดให้แล้วด้วย applyFileKinds)
@@ -74,6 +76,13 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
       }).join("");
       text = `<div style="width:100%;text-align:left;color:${ink}"><div style="display:flex;align-items:center;gap:8px;height:${B.head}px;box-sizing:border-box;padding:0 10px;line-height:1.3">${svg(30)}<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;${clip}">${esc(title)}</div>${sub ? `<div style="font-size:12px;opacity:.8;${clip}">${esc(sub)}</div>` : ""}</div><span style="font-size:11px;opacity:.7">${n.data.subs!.length}</span></div>${rows}</div>`;
     } else text = col(`${svg(icons.place)}${labelHtml}${extRow(n.data.exts, icons.ext)}`);
+  } else if (n.type === "action") {
+    // แคปซูลงาน (ผู้เรียกใส่ชื่อ/ไอคอนล่าสุดให้แล้วด้วย applyActionKinds)
+    const { value, color: hex } = splitIconColor(stillIconValue(n.data.icon ?? FALLBACK_ACTION_ICON, (k) => !!erpIconDef(k)));
+    const own = n.data.kindLabel && title !== n.data.kindLabel && !sub ? title : sub, name = own && !sub ? n.data.kindLabel! : title;   // ไม่ได้ผ่าน applyActionKinds = ชื่อเองอยู่ใน label
+    const ink = look || n.data.color, clip = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+    text = `<div style="display:flex;align-items:center;gap:10px;width:100%;min-width:0;text-align:left"><span style="flex:none;width:40px;height:40px;border-radius:50%;background:${actionAccent}22;display:flex;align-items:center;justify-content:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${hex ?? actionAccent}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${(erpIconDef(value.slice(2))?.d ?? []).map((x) => `<path d="${x}"/>`).join("")}</svg></span>`
+      + `<div style="flex:1;min-width:0;line-height:1.3"><div style="font-size:13px;font-weight:700;color:${ink ? p.text : "#1e293b"};${clip}">${esc(name)}</div>${own ? `<div style="font-size:12px;color:${ink ? p.sub : "#64748b"};${clip}">${esc(own)}</div>` : ""}</div></div>`;
   } else if (n.type === "file") {
     const exts = n.data.exts?.length ? n.data.exts : [""];
     text = col(`<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:4px;line-height:0">${exts.map((e) => fileTypeSvg(e, icons.file)).join("")}</div>${labelHtml}`, 6);
@@ -130,9 +139,10 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
   }
   let shape = "";
   let box = frameless ? ""
-    : look ? Object.entries(flowStyleBoxCss(look, n.type === "start" ? "999px" : n.type === "note" ? "4px" : "10px")).map(([k, v]) => `${k}:${v};`).join("")
+    : n.type === "action" && !look ? `background:${n.data.fill ?? (n.data.color ? p.fill : "#ffffff")};border:2px solid ${actionAccent};border-radius:999px;`
+    : look ? Object.entries(flowStyleBoxCss(look, n.type === "start" || n.type === "action" ? "999px" : n.type === "note" ? "4px" : "10px")).map(([k, v]) => `${k}:${v};`).join("")
     : `background:${fillC};border:2px solid ${strokeC};border-radius:${n.type === "start" ? 999 : n.type === "note" ? 4 : 10}px;`;
-  let pad = frameless ? "4px 6px" : n.type === "note" ? "10px 12px" : "6px 12px";
+  let pad = frameless ? "4px 6px" : n.type === "note" ? "10px 12px" : n.type === "action" ? "4px 16px 4px 8px" : "6px 12px";
   if (n.type === "question") {
     box = ""; pad = `${Math.round(h * 0.18)}px ${Math.round(w * 0.22)}px`;
     shape = `<svg width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;left:0;top:0;overflow:visible"><polygon points="50,1 99,50 50,99 1,50" fill="${fillC}" stroke="${strokeC}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
@@ -152,7 +162,7 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
   const align = subs || n.type === "note" || n.type === "todo" || n.type === "auto" ? "flex-start" : "center";
   // สถานะงาน: กรอบประส้ม (กำลังทำ) / เขียว (เสร็จ) รอบกล่อง — ในรูปไม่ขยับ
   const st = n.data.status;
-  const frame = st ? `<div style="position:absolute;left:-6px;top:-6px;right:-6px;bottom:-6px;border:2px ${st === "doing" ? "dashed #d97706" : "solid #059669"};border-radius:${n.type === "start" ? 999 : 15}px;pointer-events:none"></div><div style="position:absolute;left:4px;top:-18px;background:${st === "doing" ? "#d97706" : "#059669"};color:#fff;border-radius:999px;padding:0 6px;font-size:10px;font-weight:600;line-height:16px;white-space:nowrap">${st === "doing" ? "กำลังทำ" : "เสร็จ"}</div>` : "";
+  const frame = st ? `<div style="position:absolute;left:-6px;top:-6px;right:-6px;bottom:-6px;border:2px ${st === "doing" ? "dashed #d97706" : "solid #059669"};border-radius:${n.type === "start" || n.type === "action" ? 999 : 15}px;pointer-events:none"></div><div style="position:absolute;left:4px;top:-18px;background:${st === "doing" ? "#d97706" : "#059669"};color:#fff;border-radius:999px;padding:0 6px;font-size:10px;font-weight:600;line-height:16px;white-space:nowrap">${st === "doing" ? "กำลังทำ" : "เสร็จ"}</div>` : "";
   return `<div style="position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;display:flex;align-items:${align};justify-content:center;padding:${pad};${box}${n.data.font || look?.font ? `font-family:'${n.data.font || look?.font}',${FONT};` : ""}">${shape}<div style="position:relative;width:100%;display:flex;justify-content:center">${text}</div>${frame}</div>`;
 }
 

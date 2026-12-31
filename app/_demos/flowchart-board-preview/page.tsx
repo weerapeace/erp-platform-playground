@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { FlowchartBoard } from "@/components/flowchart-board";
 import type { FlowScene } from "@/lib/flowchart";
 import { cleanFileKinds, readFileKindSet } from "@/lib/file-kinds";
+import { KIND_SETS } from "@/lib/action-kinds";
 
 const KEY = "flowchart-board-preview";
 const KINDS_KEY = "flowchart-board-preview:file-kinds";
@@ -40,11 +41,12 @@ function installMock(viewer: boolean) {
     if (path === "/api/menu") return json({ data: MOCK_MENUS, error: null });
     if (path === "/api/menu/apps") return json({ data: MOCK_APPS, error: null });
     if (path === "/api/flowchart/file-kinds") {
-      let set = readFileKindSet(null);
-      try { set = readFileKindSet(JSON.parse(localStorage.getItem(KINDS_KEY) ?? "null")); } catch { /* ใช้ชุดเริ่มต้น */ }
+      const which = url.includes("set=action") ? "action" : "file", key = `${KINDS_KEY}${which === "action" ? ":action" : ""}`, defaults = KIND_SETS[which].defaults;
+      let set = readFileKindSet(null, defaults);
+      try { set = readFileKindSet(JSON.parse(localStorage.getItem(key) ?? "null"), defaults); } catch { /* ใช้ชุดเริ่มต้น */ }
       if ((init?.method ?? "GET").toUpperCase() === "PUT") {
-        set = { rev: set.rev + 1, kinds: cleanFileKinds(JSON.parse(String(init?.body ?? "{}")).kinds) };
-        localStorage.setItem(KINDS_KEY, JSON.stringify(set));
+        set = { rev: set.rev + 1, kinds: cleanFileKinds(JSON.parse(String(init?.body ?? "{}")).kinds, defaults) };
+        localStorage.setItem(key, JSON.stringify(set));
       }
       return json({ data: set, can_edit: !viewer, error: null });
     }
