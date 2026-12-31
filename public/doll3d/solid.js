@@ -2,7 +2,7 @@
 // They follow the page's own bones, so poses, dances, blinking and expressions work; data: b/so<id>.bin, b/so<id>-b.webp, b/so<id>-h.webp
 window.DOLLSO = ({ T, S, BO, JP, scene, girl, isM, uL, redraw }) => {
 const G = new T.Group(); scene.add(G); G.visible = false;
-const C = {}; let cur = null, want = '';
+const C = {}; let cur = null, want = '', bad = '';
 const V3 = a => new T.Vector3(a[0], a[1], a[2]), tl = new T.TextureLoader();
 const tex = u => new Promise((r, j) => tl.load(u, t => { t.colorSpace = T.SRGBColorSpace; t.flipY = true; t.anisotropy = 8; r(t) }, undefined, j));
 const LIMB = { ua: 'fa', fa: 'ha', ha: 'fi', ul: 'll', ll: 'ft' };
@@ -41,7 +41,7 @@ const mat = (map, hd) => {
   }; m.customProgramCacheKey = () => 'so2' + (hd ? 'h' : 'b'); return m;
 };
 const load = async id => {
-  const [b, tb, th] = await Promise.all([fetch('b/so' + id + '.bin?v=4').then(r => { if (!r.ok) throw r.status; return r.arrayBuffer() }), tex('b/so' + id + '-b.webp?v=4'), tex('b/so' + id + '-h.webp?v=4')]);
+  const [b, tb, th] = await Promise.all([fetch('b/so' + id + '.bin?v=4').then(r => { if (!r.ok) throw r.status; return r.arrayBuffer() }), tex('b/so' + id + '-b.webp?v=5'), tex('b/so' + id + '-h.webp?v=5')]);
   const n = new DataView(b).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), o = 4 + n, g = new T.Group(), J = {}; for (const k in h.joints) J[k] = V3(h.joints[k]);
   const bones = h.bones.map(() => { const x = new T.Bone(); x.matrixAutoUpdate = false; return x }), inv = h.bones.map(k => new T.Matrix4().makeTranslation(-J[k].x, -J[k].y, -J[k].z)), sk = new T.Skeleton(bones, inv), BM = h.bones.map(k => ({ q: new T.Quaternion(), p: new T.Vector3(), s: 1, j: J[k] }));
   sk.update = () => { const m = sk.boneMatrices; BM.forEach((b, i) => { const q = b.q, o = i * 16, t = v3.copy(b.j).applyQuaternion(q).negate().add(b.p); m[o] = q.x; m[o + 1] = q.y; m[o + 2] = q.z; m[o + 3] = q.w; m[o + 4] = .5 * (t.x * q.w + t.y * q.z - t.z * q.y); m[o + 5] = .5 * (t.y * q.w + t.z * q.x - t.x * q.z); m[o + 6] = .5 * (t.z * q.w + t.x * q.y - t.y * q.x); m[o + 7] = -.5 * (t.x * q.x + t.y * q.y + t.z * q.z); m[o + 8] = b.j.x; m[o + 9] = b.j.y; m[o + 10] = b.j.z; m[o + 11] = b.s }); if (sk.boneTexture) sk.boneTexture.needsUpdate = true };
@@ -125,14 +125,18 @@ const put = (c, p, dt) => { // forward from the hips with the page's turns, then
   }
   h.bones.forEach((k, i) => { const B = c.BM[i], q = /^(ha|kn)L/.test(k) ? hid[0] : /^(ha|kn)R/.test(k) ? hid[1] : 0; B.q.copy(Q[k]); B.p.copy(P[k]); B.s = 1 - .9 * q; if (q > .01 && k[0] === 'k') B.p.lerp(P['ha' + k[2]], .9 * q) })
 };
+// the middle of the eyes, seen from the head joint: what the camera looks at up close
+const eyeAt = c => { const f = c.h.face, x = c.h.pic, e = f.e, m = c.g.children.find(k => k.name === 'sohead'); if (!e || !m) return new T.Vector3(0, f.hc || .9, 0); const P = m.geometry.attributes.position, r = x.r, q = x.q, o = new T.Vector3(), tx = (e[0][0] + e[1][0]) / 2, ty = (e[0][1] + e[1][1]) / 2; let b = 1e9; for (let i = 0; i < P.count; i++) { const a = [P.getX(i) - x.t[0], P.getY(i) - x.t[1], P.getZ(i) - x.t[2]].map(n => n / x.s), d = k => r[k] * a[0] + r[k + 1] * a[1] + r[k + 2] * a[2]; if (d(6) < 0) continue; const w = Math.hypot(q[1] * d(0) + q[2] - tx, q[3] - q[1] * d(3) - ty); if (w < b) { b = w; o.set(P.getX(i), P.getY(i), P.getZ(i)) } } o.sub(c.J.head); o.z = 0; return o };
 const api = {
   fit() {
     const id = isM() && S.so && S.so !== '0' ? S.so : ''; want = id; if (!id) { if (cur) cur.g.visible = false; cur = null; G.visible = false; girl.visible = true; return }
     if (C[id]?.g) { if (cur && cur !== C[id]) cur.g.visible = false; cur = C[id]; cur.g.visible = G.visible = true; girl.visible = false; return }
-    if (!C[id]) C[id] = api.busy = load(id).then(c => { C[id] = c; if (want === id) api.fit(); redraw() }).catch(e => { delete C[id]; console.warn('solid', id, e); girl.visible = true });
+    if (!C[id]) C[id] = api.busy = load(id).then(c => { C[id] = c; if (want === id) api.fit(); redraw() }).catch(e => { delete C[id]; bad = id; console.warn('solid', id, e); girl.visible = true; redraw() });
   },
+  // shown, or given up on
+  ok(id) { return bad === id || !!cur && cur === C[id] },
   get on() { return !!cur }, get cur() { return cur },
-  head(o) { return cur ? o.copy(cur.P.head).add(v.set(0, cur.h.face.hc || .9, 0).applyQuaternion(cur.Q.head)) : null },
+  head(o) { return cur ? o.copy(cur.P.head).add(v.copy(cur.eye || (cur.eye = eyeAt(cur))).applyQuaternion(cur.Q.head)) : null },
   tick(t, ex, bl, br, st, p, lg) { if (!cur) return; const w = POK[S.pose] || [0, 0], dt = t - t0; t0 = t; for (const i of [0, 1]) hid[i] = dt > 0 && dt < .2 ? hid[i] + (w[i] - hid[i]) * (1 - Math.exp(-dt * 6)) : w[i]; put(cur, p, dt); if (lg && S.pose === 'mlean') lg.scale.y = ledY / 3.6; if (st) st.scale.y = Math.max(.3, (Math.min(cur.P.ulL.y, cur.P.ulR.y) - .42) / 2.05); /* the stool is 2.05 high */ U.uBl.value.set(br, bl); const op = Math.max(0, ex[5] || 0) * 6; U.uEx.value.set(ex[0] || 0, (ex[1] || 0), (ex[2] || 0), Math.min(.75, op)); U.uEy.value.set(ex[8] || 0, ex[9] || 0, 0, 0) },
   G, U, C };
 return api;
