@@ -8,7 +8,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { STUDIO_EDIT, STUDIO_VIEW } from "@/lib/creative-studio";
-import { DEFAULT_WORDS, TPL_WORDS_KEY, cleanWords, wordsFromConfig, type WordSet } from "@/lib/studio-tpl-words";
+import { DEFAULT_WORDS, TPL_WORDS_KEY, cleanWords, wordsFromConfig, wordsValue, type WordSet } from "@/lib/studio-tpl-words";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -34,7 +34,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   let before: WordSet[];
   try { before = wordsFromConfig(await load()); } catch { return NextResponse.json({ error: "โหลดคลังคำเดิมไม่ได้ ยังไม่ได้บันทึก ลองใหม่" }, { status: 500 }); }
   const admin = supabaseAdmin();
-  const { error } = await admin.from("ui_config").upsert({ key: TPL_WORDS_KEY, value: { words: r.words }, updated_at: new Date().toISOString() }, { onConflict: "key" });
+  const { error } = await admin.from("ui_config").upsert({ key: TPL_WORDS_KEY, value: wordsValue(r.words), updated_at: new Date().toISOString() }, { onConflict: "key" });
   if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
   await writeAuditFor(request, admin, { action: "setting_change", entityType: "ui_config", entityId: null, metadata: { key: TPL_WORDS_KEY, name: "คลังคำเทมเพลต Photoshop", changes: [{ field: "words", label: "สำนวน", old: text(before), new: text(r.words) }] } });
   return NextResponse.json({ data: r.words, error: null });

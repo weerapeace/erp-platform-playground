@@ -14,7 +14,8 @@ export const PSD_JOBS_TABLE = "studio_psd_jobs";
 export const PSD_TPL_R2_PREFIX = "studio/psd-templates/";
 export const PSD_TPL_DRIVE_FOLDER = "Photoshop Templates";
 
-export type TplSlot = { n: string; th: string; en: string };
+/** lit = ช่องในฉาก 3 มิติ: รูปที่โยนเข้ามาถูกปรับแสง/โทนให้เข้าฉากก่อนวาง (lib/photo-harmonize.ts) */
+export type TplSlot = { n: string; th: string; en: string; lit?: "set" | "air" };
 export type TplText = { id: string; label: string; label_en: string; text: string };
 /** แผ่นของอัลบั้ม (แบบแผ่น) — PSD ของตัวเอง ต่อกับแผ่นไหนก็ได้ */
 export type TplPage = {
@@ -34,7 +35,7 @@ export type PsdTemplate = {
   submitted_by_name: string | null; approved_by_name: string | null; approved_at: string | null;
   created_at: string; updated_at: string; deleted_at: string | null;
 };
-/** รูปในช่อง · อัลบั้ม: raw = รูปก่อนตัดพื้น (สลับกลับได้) · blur 0–100 · zoom 50–120 (%) */
+/** รูปในช่อง · raw = รูปก่อนตัดพื้น (สลับกลับได้) · อัลบั้ม: blur 0–100 · zoom 50–120 (%) */
 export type JobPhoto = { key: string; label: string; raw?: string; blur?: number; zoom?: number };
 /** แผ่นในงานอัลบั้ม เรียงซ้าย → ขวา · uid = รหัสของแผ่นในงานนี้ (แบบแผ่นเดียวกันใช้ซ้ำได้) */
 export type JobPage = { uid: string; page: string };
@@ -52,13 +53,18 @@ type Blend = GlobalCompositeOperation;
 export type PvText = {
   id: string; font: string; weight: number; italic: boolean; box: [number, number, number, number]; color: string; rot: number; align: "left" | "center"; lines: number;
   sample: string; anchor: "left" | "center" | "right"; outline?: boolean; stroke?: { w: number; color: string }; shadow?: boolean; fit?: boolean;
+  /** หัวเรื่องชิดซ้าย: กว้างได้ไม่เกินค่านี้ ไม่ขยาย (leftHead ใน throw.jsx) */
+  max?: number;
 };
 export type PvPart = { src: string; x: number; y: number; w: number; h: number; text?: PvText };
 export type PvLayer =
-  | ({ t: "art"; opacity: number; blend: Blend; main?: boolean; z?: "bg" | "people" | "text" } & PvPart)
-  | { t: "photo"; slot: string; quad: number[]; lut?: string; opacity: number; mask?: PvPart; cut?: number; z?: "bg" | "people" | "text" }
+  /** con = สีตัดกับสีฉาก {ตัดพื้น} · over = ตัดตามรูปในช่อง n (แสง/เงาที่ล็อกกับสินค้า) */
+  | ({ t: "art"; opacity: number; blend: Blend; main?: boolean; con?: boolean; over?: string; z?: "bg" | "people" | "text" } & PvPart)
+  | { t: "photo"; slot: string; quad: number[]; lut?: string; opacity: number; mask?: PvPart; cut?: number; shadow?: number; /** สีเงา */ tint?: string; lit?: "set" | "air"; z?: "bg" | "people" | "text" }
   | { t: "tint"; opacity: number; blend: Blend; mask: PvPart };
-export type PreviewDoc = { v: 1; w: number; h: number; samples: Record<string, string>; fontsCss: string | null; layers: PvLayer[] };
+export type PreviewDoc = { v: 1; w: number; h: number; samples: Record<string, string>; fontsCss: string | null; layers: PvLayer[]; scenes?: PvScene[] };
+/** สีฉากแนะนำของแบบ (ฉาก 3 มิติที่เปลี่ยนสีได้) · ไม่มี = แบบปกติ */
+export type PvScene = { color: string; th: string; en: string };
 
 const s = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\u0000/g, "").trim().slice(0, max) : "");
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -69,7 +75,7 @@ export const cleanCode = (v: unknown): string | null => { const c = s(v, 40).toL
 const sizeKey = (v: unknown) => { const k = s(v, 20).toLowerCase(); return /^[a-z0-9]{1,20}$/.test(k) ? k : null; };
 
 const cleanSlots = (raw: unknown): TplSlot[] => (Array.isArray(raw) ? raw : []).slice(0, 9).map((x) => x as Record<string, unknown>)
-  .filter((x) => /^[1-9]$/.test(String(x?.n))).map((x) => ({ n: String(x.n), th: s(x.th, 80) || `รูป ${x.n}`, en: s(x.en, 80) || `Photo ${x.n}` }));
+  .filter((x) => /^[1-9]$/.test(String(x?.n))).map((x) => ({ n: String(x.n), th: s(x.th, 80) || `รูป ${x.n}`, en: s(x.en, 80) || `Photo ${x.n}`, ...(x.lit === "set" || x.lit === "air" ? { lit: x.lit as "set" | "air" } : {}) }));
 function cleanTexts(raw: unknown): TplText[] {
   const seen = new Set<string>(), texts: TplText[] = [];
   for (const x of (Array.isArray(raw) ? raw : []).slice(0, 40) as Record<string, unknown>[]) {
@@ -154,7 +160,8 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
     const p = rawP[sl.n] as Record<string, unknown> | undefined, key = s(p?.key, 400);
     if (!key) return { ok: false, error: `ยังไม่ได้ใส่${sl.th}` };
     if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: `${sl.th} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง` };
-    photos[sl.n] = { key, label: s(p?.label, 120) };
+    const rk = s(p?.raw, 400);
+    photos[sl.n] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}) };
   }
   const rawW = (body.words ?? {}) as Record<string, unknown>, words: Record<string, string> = {};
   for (const tx of size.texts) { const v = rawW[tx.id]; if (typeof v === "string" && s(v, 300) && s(v, 300) !== tx.text) words[tx.id] = s(v, 300); }

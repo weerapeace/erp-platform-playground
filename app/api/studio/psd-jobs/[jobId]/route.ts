@@ -51,6 +51,8 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
       }),
     } : null,
     photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color ?? job.theme?.colors.main ?? null,
+    // ช่องในฉาก 3 มิติ: แผงปรับแสงรูปให้เข้าสีฉากนี้ก่อนวาง
+    lit: size.slots.some((x) => x.lit) ? { color: job.color ?? job.theme?.colors.main ?? size.color, slots: Object.fromEntries(size.slots.flatMap((x) => (x.lit ? [[x.n, x.lit]] : []))) } : null,
     theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) },
   };
   if (job.pages && (!spec.album || spec.album.pages.some((p) => !p))) return bad("แบบแผ่นของงานนี้ไม่มีในเทมเพลตแล้ว ทำงานใหม่จากเว็บ", 409);

@@ -9,7 +9,10 @@ var cp = require("child_process");
 var root = path.join(__dirname, "..");
 var FOLDER = "ISGStudio";
 var out = path.join(root, "dist", "ISG-Studio");
-var FILES = ["index.html", "CSXS/manifest.xml", "jsx/host.jsx", "css/panel.css", "js/csinterface.min.js", "js/erp.js", "js/panel.js"];
+var FILES = ["index.html", "CSXS/manifest.xml", "jsx/host.jsx", "css/panel.css", "js/csinterface.min.js", "js/erp.js", "js/scene-light.js", "js/panel.js"];
+
+/* ตัวปรับแสงเข้าฉากใช้โค้ดเดียวกับเว็บ (lib/photo-harmonize.ts) — ห้ามแก้ js/scene-light.js ด้วยมือ */
+require("esbuild").buildSync({ entryPoints: [path.join(root, "../../lib/photo-harmonize.ts")], bundle: true, format: "iife", globalName: "SceneLight", target: "chrome88", outfile: path.join(root, "js/scene-light.js"), banner: { js: "/* สร้างจาก lib/photo-harmonize.ts ด้วย tools/build.js — ห้ามแก้ด้วยมือ */" } });
 
 function copyTo(dest) {
   fs.rmSync(dest, { recursive: true, force: true });
@@ -21,7 +24,7 @@ function copyTo(dest) {
   });
 }
 
-["js/erp.js", "js/panel.js"].forEach(function (f) { cp.execFileSync(process.execPath, ["--check", path.join(root, f)]); });
+["js/erp.js", "js/scene-light.js", "js/panel.js"].forEach(function (f) { cp.execFileSync(process.execPath, ["--check", path.join(root, f)]); });
 
 var INSTALL = [
   "@echo off",

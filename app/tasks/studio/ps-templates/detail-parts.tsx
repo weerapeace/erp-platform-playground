@@ -9,7 +9,7 @@ import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { SearchableSelect } from "@/components/searchable-select";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { firstPages } from "@/lib/studio-album";
-import type { JobPage, JobPhoto, PsdJob, PsdTemplate } from "@/lib/studio-psd-templates";
+import type { JobPage, JobPhoto, PsdJob, PsdTemplate, PvScene } from "@/lib/studio-psd-templates";
 import { bkkToday, mergeTheme, sortFestivals, themeWhen, type AppliedTheme, type StudioTheme } from "@/lib/studio-themes";
 import { WhenBadge } from "../themes/when-badge";
 import type { TplCan } from "./use-ps-templates";
@@ -67,12 +67,17 @@ export function ThemePick({ th, draft, set }: { th: ReturnType<typeof useDraftTh
   );
 }
 
-export function ColorPick({ draft, set, theme, base }: { draft: Draft; set: (p: Partial<Draft>) => void; theme: AppliedTheme | null; base: string | null }) {
-  const t = useT();
+/** scenes = สีฉากแนะนำของแบบที่เปลี่ยนสีฉากได้ */
+export function ColorPick({ draft, set, theme, base, scenes = [] }: { draft: Draft; set: (p: Partial<Draft>) => void; theme: AppliedTheme | null; base: string | null; scenes?: PvScene[] }) {
+  const t = useT(), now = (draft.color ?? theme?.colors.main ?? base ?? "").toLowerCase();
   return (
         <section className="space-y-2">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("3. สีหลัก", "3. Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? theme?.colors.main ?? base ?? "#fff" }} />
+          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{scenes.length ? t("3. สีฉาก", "3. Scene colour") : t("3. สีหลัก", "3. Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? theme?.colors.main ?? base ?? "#fff" }} />
             {draft.color && <button type="button" className="text-[12px] text-slate-500 hover:text-violet-700" onClick={() => set({ color: null })}>{theme ? t("ใช้สีของธีม", "Use the theme colour") : t("ใช้สีของแบบ", "Use the original colour")}</button>}</div>
+          {scenes.length > 0 && <div className="flex flex-wrap gap-1.5">{scenes.map((c) => (
+            <button key={c.color} type="button" aria-pressed={now === c.color} onClick={() => set({ color: c.color === base && !theme ? null : c.color })} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] ${now === c.color ? "border-violet-500 bg-violet-50 text-violet-700" : "border-slate-300 bg-white text-slate-700 hover:border-violet-400"}`}><span className="h-4 w-4 rounded-full border border-slate-300" style={{ background: c.color }} />{t(c.th, c.en)}</button>
+          ))}</div>}
+          {scenes.length > 0 && <p className="text-[12px] text-slate-500">{t("เลือกสีที่ต่างจากสินค้า สินค้าจะเด่นขึ้น ตัวหนังสือสลับอ่อน/เข้มให้เอง", "Pick a colour that differs from the product so it stands out. The text turns light or dark by itself.")}</p>}
           <ColorFamilyPicker set="general" value={draft.color ? { color: draft.color, th: "", en: "" } : null} allowClear={false} onChange={(v) => set({ color: v ? v.color.toLowerCase() : null })} />
         </section>
   );

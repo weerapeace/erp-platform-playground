@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "6"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "7"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -112,6 +112,22 @@ async function albumJob(spec, dir) {
   }
   return out;
 }
+/** ช่องในฉาก 3 มิติ: ปรับแสงและสีของรูปให้เข้าฉากก่อนวาง (โค้ดเดียวกับภาพตัวอย่างบนเว็บ) · ทำไม่ได้ = ใช้รูปเดิม */
+async function lightPhoto(file, color, lit) {
+  var im = new Image(), b = new Blob([fs.readFileSync(file)]), u = URL.createObjectURL(b);
+  try {
+    await new Promise(function (ok, no) { im.onload = ok; im.onerror = function () { no(new Error("อ่านรูปไม่ได้")); }; im.src = u; });
+    var k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas"), g = c.getContext("2d");
+    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, c.width, c.height);
+    var d = g.getImageData(0, 0, c.width, c.height), r = SceneLight.matchCut({ data: d.data, w: c.width, h: c.height }, color, lit);
+    if (!r) return file;
+    d.data.set(r); g.putImageData(d, 0, 0);
+    var out = file.replace(/\.[^.\/]*$/, "") + "-lit.png";
+    fs.writeFileSync(out, Buffer.from(c.toDataURL("image/png").split(",")[1], "base64"));
+    return out.replace(/\\/g, "/");
+  } finally { URL.revokeObjectURL(u); }
+}
 async function buildTpl(id) {
   if (state.busy) return;
   state.busy = id; render();
@@ -127,6 +143,11 @@ async function buildTpl(id) {
     if (!album) say("โหลดรูป…");
     var files = {}, keys = album ? [] : Object.keys(spec.photos);
     for (var i = 0; i < keys.length; i++) files[keys[i]] = (await Erp.download(spec.photos[keys[i]], dir, "photo" + keys[i])).replace(/\\/g, "/");
+    var litBad = [];
+    if (!album && spec.lit) for (i = 0; i < keys.length; i++) if (spec.lit.slots[keys[i]]) {
+      say("ปรับแสงรูป " + keys[i] + " ให้เข้าฉาก…");
+      try { files[keys[i]] = await lightPhoto(files[keys[i]], spec.lit.color, spec.lit.slots[keys[i]]); } catch (e0) { litBad.push("รูป " + keys[i] + " ปรับแสงไม่ได้ ใช้รูปเดิม"); }
+    }
     say(album ? "ใส่รูปและต่อแผ่น " + album.pages.length + " แผ่น… ใช้เวลาหลายนาที (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)" : "ใส่รูปลงแบบ… (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)");
     var outDir = path.join(OUT_ROOT, safeName(job.project_name || "งานจากเทมเพลต"));
     fs.mkdirSync(outDir, { recursive: true });
@@ -136,7 +157,7 @@ async function buildTpl(id) {
     remember(id, { kind: "tpl", album: album ? { w: album.w, n: album.pages.length } : null, path: r.path || outPath, title: job.title + " · " + job.size_label, project: job.project_name });
     await uploadPsd(id, r.path || outPath, r.missing || []);
     claimed = false;
-    var notes = (r.missing && r.missing.length ? ["เครื่องนี้ไม่มีฟอนต์ " + r.missing.join(", ")] : []).concat(r.warnings || []);
+    var notes = (r.missing && r.missing.length ? ["เครื่องนี้ไม่มีฟอนต์ " + r.missing.join(", ")] : []).concat(r.warnings || [], litBad);
     say("ใส่รูปแล้ว เปิดค้างไว้ให้แก้ต่อ · เก็บใน Google Drive แล้ว" + (notes.length ? " · " + notes.join(" · ") : "") + " · ดูรูปก่อนส่งงานทุกครั้ง", notes.length ? "warn" : "ok");
   } catch (e) {
     if (e.notLinked) state.linked = false;

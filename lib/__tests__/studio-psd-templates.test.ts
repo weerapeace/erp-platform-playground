@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { canEditJob, cleanJobInput, cleanTplEdit, cleanTplSizes, coverRect, isTplKey, psdDownloadHref, type TplSize } from "../studio-psd-templates";
-import { DEFAULT_WORDS, WORD_GROUPS, applyWords, cleanWords, nextDouble, wordTitle, wordsFromConfig } from "../studio-tpl-words";
+import { DEFAULT_WORDS, WORD_GROUPS, WORD_LANGS, applyWords, cleanWords, nextDouble, reshapeWords, shapeLike, wordTitle, wordsFromConfig, wordsValue } from "../studio-tpl-words";
 import { applyLut } from "@/app/tasks/studio/ps-templates/preview-render";
 
 const size = {
@@ -51,6 +51,20 @@ describe("คลังคำ", () => {
     expect(wordTitle(w, 11)).toBe("11.11 mega SALE");
     expect(applyWords([{ id: "a", label: "ตัวอักษรสติกเกอร์ 1", label_en: "", text: "N" }, { id: "m", label: "เมนู 1", label_en: "", text: "HOME" }], w, 2)).toEqual({ a: "2" });
     expect([new Date(2027, 0, 1), new Date(2027, 0, 2), new Date(2027, 11, 13)].map(nextDouble)).toEqual([1, 2, 1]);
+  });
+  it("ตรุษจีน: ทุกคำมีครบ 3 ภาษา · อักษรจีนจัดบรรทัดตามแบบ", () => {
+    const cny = DEFAULT_WORDS.filter((w) => w.group === "cny");
+    for (const l of WORD_LANGS) expect(cny.filter((w) => w.lang === l.key).map((w) => w.zh)).toEqual(cny.filter((w) => w.lang === "th").map((w) => w.zh));
+    const tx = (id: string, label: string, text: string) => ({ id, label, label_en: "", text }), w = cny.find((x) => x.lang === "en" && x.zh === "羊年大吉")!;
+    expect(applyWords([tx("z", "อักษรจีน", "三\n羊\n开\n泰"), tx("t", "หัวเรื่องบน", "x"), tx("b", "หัวเรื่องล่าง", "x"), tx("p", "หัวเรื่องปก", "x"), tx("y", "ปีจีน", "丁")], w, 1)).toEqual({ z: "羊\n年\n大\n吉", t: "LUCKY", b: "GOAT YEAR", p: "LUCKY GOAT YEAR" });
+    expect([shapeLike("羊年\n大吉", "三羊开泰"), shapeLike("三羊开泰", "羊\n年\n大\n吉")]).toEqual(["三羊\n开泰", "羊年大吉"]);
+    expect(reshapeWords([tx("z", "อักษรจีน", "三羊开泰")], { z: "羊\n年\n大\n吉", o: "a" })).toEqual({ z: "羊年大吉", o: "a" });
+    expect(reshapeWords([tx("z", "อักษรจีน", "三羊开泰")], { z: "三\n羊\n开\n泰" })).toEqual({});
+  });
+  it("หมวดใหม่เติมให้ทีมที่แก้คลังคำไว้แล้ว · ลบทั้งหมวดแล้วไม่โผล่กลับ", () => {
+    const mine = DEFAULT_WORDS.filter((w) => w.group === "payday"), old = wordsFromConfig({ words: mine });
+    expect([old.filter((w) => w.group === "cny").length, old.filter((w) => w.group === "double").length]).toEqual([24, 0]);
+    expect(wordsFromConfig(wordsValue(mine))).toEqual(mine);
   });
   it("สำนวนที่ไม่มีหัวเรื่องบันทึกไม่ได้ · ค่าเสีย = ชุดตั้งต้น", () => { expect(cleanWords([{ mid: "x" }]).ok).toBe(false); expect(wordsFromConfig(null)).toBe(DEFAULT_WORDS); });
 });

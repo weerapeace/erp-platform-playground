@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "6"; }
+function isgVersion() { return "7"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -433,8 +433,8 @@ var TP=(function(){
  function col(h){var k=new SolidColor();k.rgb.hexValue=h.replace("#","");return k}
  function rgb(h){var k=col(h).rgb,d=new ActionDescriptor();d.putDouble(c("Rd  "),k.red);d.putDouble(c("Grn "),k.green);d.putDouble(c("Bl  "),k.blue);return d}
  function walk(o,f){for(var i=0;i<o.layers.length;i++){var l=o.layers[i];if(l.typename==="LayerSet")walk(l,f);else f(l)}}
- function scan(doc){var r={slots:{},texts:[],main:[],color:null,missing:[]};walk(doc,function(l){var m=/^\[รูป (\d)\]/.exec(l.name);if(m&&!r.slots[m[1]])r.slots[m[1]]=l;
-  if(l.kind===LayerKind.TEXT&&/^\[ข้อความ\]/.test(l.name))r.texts.push(l);if(l.name.indexOf("{สีหลัก}")>=0){r.main.push(l);if(!r.color&&l.kind===LayerKind.TEXT)try{r.color="#"+l.textItem.color.rgb.hexValue}catch(e){}}});
+ function scan(doc){var r={slots:{},texts:[],main:[],ink:[],color:null,missing:[]};walk(doc,function(l){var m=/^\[รูป (\d)\]/.exec(l.name);if(m&&!r.slots[m[1]])r.slots[m[1]]=l;
+  if(l.kind===LayerKind.TEXT&&/^\[ข้อความ\]/.test(l.name))r.texts.push(l);if(l.name.indexOf("{ตัดพื้น}")>=0)r.ink.push(l);if(l.name.indexOf("{สีหลัก}")>=0){r.main.push(l);if(!r.color&&l.kind===LayerKind.TEXT)try{r.color="#"+l.textItem.color.rgb.hexValue}catch(e){}}});
   function rank(l){if(/หัวเรื่อง/.test(l.name))return 0;if(/คำกลาง|สติกเกอร์/.test(l.name))return 1;return 2} var a=[[],[],[]];for(var i=0;i<r.texts.length;i++)a[rank(r.texts[i])].push(r.texts[i]);r.texts=a[0].concat(a[1],a[2]);return r}
  function fonts(r){var have={},i,o=[],seen={};for(i=0;i<app.fonts.length;i++)have[app.fonts[i].postScriptName]=1;for(i=0;i<r.texts.length;i++){var f="";try{f=r.texts[i].textItem.font}catch(e){}if(f&&!have[f]&&!seen[f]){seen[f]=1;o.push(f)}}return o}
  // รูป → เลเยอร์พิกเซลเต็มเอกสาร (ตัดขอบ) ในเอกสารแยก แล้วค่อยก๊อปเข้า
@@ -473,15 +473,21 @@ var TP=(function(){
    so.close(SaveOptions.SAVECHANGES)}catch(e){try{so.close(SaveOptions.DONOTSAVECHANGES)}catch(x){}throw e}
   app.activeDocument=doc;return want}
  // fx = { ps, track } ฟอนต์ของธีม (ไม่มี = ฟอนต์ของแบบ) · กติกาย่อ/ขยายต้องตรงกับ drawText ใน preview-render.ts
- function setText(l,str,fx){var t=l.textItem,v=str===undefined?t.contents:str.replace(/\r\n|\n/g,"\r"),same=t.contents===v;if(same&&!fx)return;var a=B(l);
-  if(fx){t.font=fx.ps;try{t.fauxItalic=false;t.fauxBold=false}catch(x){}if(fx.track){var tk=0;try{tk=t.tracking}catch(x){}t.tracking=tk+fx.track}}if(!same)t.contents=v;
+ // ตัวจีน/ไทยในฟอนต์ที่ไม่มีตัวนั้น → ใช้ฟอนต์สำรองตัวเดียวกับเว็บ (ไม่มีในเครื่อง = ปล่อยให้ Photoshop เลือกเอง)
+ function hasFont(p){for(var i=0;i<app.fonts.length;i++)if(app.fonts[i].postScriptName===p)return true;return false}
+ function safeFont(t,v){var f="",p=null;try{f=t.font}catch(e){}if(/[\u3400-\u9fff]/.test(v)&&!/SerifSC|SansSC|MaShan|CJK/i.test(f))p="NotoSerifSC-SemiBold";else if(/[\u0e01-\u0e5b]/.test(v)&&!/Thai|Kanit|Prompt|Charm|Itim|Sarabun|Mitr|Trirong|Sriracha|Mali|Chonburi|Pridi|Athiti|Taviraj|Maitree|Bai|K2D|Krub|Niramit|Srisakdi|Chakra|Anuphan|Leelawadee|Tahoma/i.test(f))p="Kanit-Medium";if(p&&hasFont(p))t.font=p}
+ // หัวเรื่องชิดซ้าย 2 บรรทัด: ยาวได้เท่าบรรทัดที่ยาวที่สุดของแบบ ไม่ขยาย และยึดขอบซ้าย (PvText.max ในเว็บ)
+ function leftHead(l){if(!/หัวเรื่อง/.test(l.name)||l.name.indexOf("{ตัดพื้น}")<0)return false;try{return l.textItem.justification!==Justification.CENTER}catch(e){return true}}
+ function setText(l,str,fx,max){var t=l.textItem,v=str===undefined?t.contents:str.replace(/\r\n|\n/g,"\r"),same=t.contents===v;if(same&&!fx)return;var a=B(l);
+  if(fx){t.font=fx.ps;try{t.fauxItalic=false;t.fauxBold=false}catch(x){}if(fx.track){var tk=0;try{tk=t.tracking}catch(x){}t.tracking=tk+fx.track}}if(!same){t.contents=v;safeFont(t,v)}
   var b=B(l),w=a[2]-a[0],nw=b[2]-b[0],h=a[3]-a[1],nh=b[3]-b[1];
-  if(/หัวเรื่อง|สติกเกอร์/.test(l.name)&&nw>0){var k=Math.min(w/nw,1.35);if(k<1||/หัวเรื่อง/.test(l.name))l.resize(k*100,k*100,AnchorPosition.MIDDLECENTER);b=B(l);l.translate((a[0]+a[2]-b[0]-b[2])/2,/บน/.test(l.name)?a[3]-b[3]:a[1]-b[1])}
+  if(max&&nw>0){var kk=Math.min(max/nw,1);if(kk<1)l.resize(kk*100,kk*100,AnchorPosition.MIDDLECENTER);b=B(l);l.translate(a[0]-b[0],/บน/.test(l.name)?a[3]-b[3]:a[1]-b[1])}
+  else if(/หัวเรื่อง|สติกเกอร์/.test(l.name)&&nw>0){var k=Math.min(w/nw,1.35);if(k<1||/หัวเรื่อง/.test(l.name))l.resize(k*100,k*100,AnchorPosition.MIDDLECENTER);b=B(l);l.translate((a[0]+a[2]-b[0]-b[2])/2,/บน/.test(l.name)?a[3]-b[3]:a[1]-b[1])}
   else if(fx&&same){var long0=/แนวตั้ง/.test(l.name)?h:w,long1=/แนวตั้ง/.test(l.name)?nh:nw;if(long1>long0*1.12){var q=long0*1.12/long1,an=AnchorPosition.MIDDLECENTER;if(!/แนวตั้ง/.test(l.name))try{if(t.justification===Justification.LEFT)an=AnchorPosition.MIDDLELEFT;else if(t.justification===Justification.RIGHT)an=AnchorPosition.MIDDLERIGHT}catch(x){}l.resize(q*100,q*100,an)}}}
  // ─── ธีมประจำ (lib/studio-themes.ts: fontRole · colorRole · toneCurves ต้องตรงกัน) ───
  var TONE="ธีม: โทนแสง",SATN="ธีม: ความสดสี",ORIG="รูปต้นฉบับ (ก่อนใส่โทนธีม)";
  function photoOf(so){for(var i=0;i<so.layers.length;i++)if(so.layers[i].name==="รูปที่โยนเข้ามา"||so.layers[i].name==="ภาพตัวอย่าง")return so.layers[i];return null}
- function fontRole(n,f){if(/เมนู|ตัวเส้น/.test(n))return null;return /คำกลาง|ลายมือ/.test(n)||/script|yellowtail|vibes|caveat|pacifico|allura|sacramento|brush|hand/i.test(f)?"script":"head"}
+ function fontRole(n,f){if(/เมนู|ตัวเส้น|จีน/.test(n))return null;return /คำกลาง|ลายมือ/.test(n)||/script|yellowtail|vibes|caveat|pacifico|allura|sacramento|brush|hand/i.test(f)?"script":"head"}
  function colorRole(n){if(/คำกลาง/.test(n))return "mid";if(n.indexOf("{สีหลัก}")<0)return null;return /^\[ข้อความ\]/.test(n)&&!/หัวเรื่อง/.test(n)?"second":"main"}
  function styleWeight(n){n=n.toLowerCase().replace(/[ -]/g,"");if(/thin|hairline/.test(n))return 100;if(/extralight|ultralight/.test(n))return 200;if(/light/.test(n))return 300;if(/medium/.test(n))return 500;if(/semibold|demibold/.test(n))return 600;if(/extrabold|ultrabold/.test(n))return 800;if(/bold/.test(n))return 700;if(/black|heavy/.test(n))return 900;return 400}
  function findFont(f){function z(x){return String(x).toLowerCase().replace(/[ _-]/g,"")}var want=z(f.family),best=null,bd=999;for(var i=0;i<app.fonts.length;i++){var x=app.fonts[i];if(z(x.family)!==want&&z(x.postScriptName)!==want)continue;if(/italic|oblique/i.test(x.style))continue;var d=Math.abs(styleWeight(x.style)-(f.weight||400));if(d<bd){bd=d;best=x.postScriptName}}return bd<=200?best:null}
@@ -491,6 +497,8 @@ var TP=(function(){
   for(k=0;k<3;k++){var a=new ActionDescriptor(),r=new ActionReference(),P=new ActionList();r.putEnumerated(c("Chnl"),c("Chnl"),c(ch[k][0]));a.putReference(c("Chnl"),r);for(i=0;i<ch[k][1].length;i++){var p=new ActionDescriptor(),v=ch[k][1][i];if(v[0]!==v[1])flat=false;p.putDouble(c("Hrzn"),v[0]);p.putDouble(c("Vrtc"),v[1]);P.putObject(c("Pnt "),p)}a.putList(c("Crv "),P);L.putObject(c("CrvA"),a)}
   if(!flat){d.putEnumerated(s("presetKind"),s("presetKindType"),s("presetKindCustom"));d.putList(c("Adjs"),L);adj(so,"Crvs",d,TONE)}
   if(th.sat){var n=th.sat<0?th.sat*1.8:(1-1/(1+th.sat/50*0.8))*100,h=new ActionDescriptor(),hl=new ActionList(),e=new ActionDescriptor();h.putBoolean(c("Clrz"),false);e.putInteger(c("H   "),0);e.putInteger(c("Strt"),Math.round(n));e.putInteger(c("Lght"),0);hl.putObject(c("Hst2"),e);h.putList(c("Adjs"),hl);adj(so,"HStr",h,SATN)}}
+ // ต้องตรงกับ sceneInk ใน lib/studio-themes.ts
+ function inkOf(h){var k=col(h).rgb;return 0.299*k.red+0.587*k.green+0.114*k.blue>140?"#8e1016":"#f7ddb0"}
  function setColor(doc,ls,h){for(var i=0;i<ls.length;i++){var l=ls[i];if(l.kind===LayerKind.TEXT){l.textItem.color=col(h);continue}doc.activeLayer=l;var r=new ActionReference(),d=new ActionDescriptor(),t=new ActionDescriptor();
    if(l.kind===LayerKind.SOLIDFILL){r.putEnumerated(s("contentLayer"),c("Ordn"),c("Trgt"));d.putReference(c("null"),r);t.putObject(c("Clr "),c("RGBC"),rgb(h));d.putObject(c("T   "),s("solidColorLayer"),t)}
    else{r.putProperty(c("Prpr"),c("Lefx"));r.putEnumerated(c("Lyr "),c("Ordn"),c("Trgt"));d.putReference(c("null"),r);t.putUnitDouble(c("Scl "),c("#Prc"),100);var f=new ActionDescriptor();f.putBoolean(c("enab"),true);f.putEnumerated(c("Md  "),c("BlnM"),c("Nrml"));f.putUnitDouble(c("Opct"),c("#Prc"),100);f.putObject(c("Clr "),c("RGBC"),rgb(h));t.putObject(c("SoFi"),c("SoFi"),f);d.putObject(c("T   "),c("Lefx"),t)}
@@ -500,16 +508,17 @@ var TP=(function(){
   var miss=fonts(r);if(miss.length){var m=w.add("statictext",undefined,"เครื่องนี้ไม่มีฟอนต์: "+miss.join(", ")+" (ตัวหนังสือจะหน้าตาเปลี่ยน)",{multiline:true});m.preferredSize=[520,36]}
   var p=w.add("panel",undefined,"1. เลือกรูป");p.alignChildren="left";for(k in r.slots)(function(n){var g=p.add("group"),b=g.add("button",undefined,"รูป "+n+"…"),t=g.add("statictext",undefined,"ยังไม่เลือก (ใช้รูปเดิม)");t.preferredSize.width=380;b.onClick=function(){var f=File.openDialog("เลือกรูป "+n,"รูป:*.jpg;*.jpeg;*.png;*.psd;*.tif;*.tiff;*.webp");if(f){files[n]=f;t.text=decodeURI(f.name)}}})(k);
   var q=w.add("panel",undefined,"2. แก้คำ (ไม่แก้ก็ได้)"),ed=[];q.alignChildren="left";var cols=q.add("group"),L=[cols.add("group"),cols.add("group")];cols.alignChildren=["left","top"];L[0].orientation=L[1].orientation="column";
-  for(var i=0;i<r.texts.length;i++){var g=L[i<Math.ceil(r.texts.length/2)?0:1].add("group"),n=r.texts[i].name.replace("[ข้อความ] ","").replace(" {สีหลัก}","");var s1=g.add("statictext",undefined,n);s1.preferredSize.width=150;var e=g.add("edittext",undefined,r.texts[i].textItem.contents.replace(/\r/g," / "));e.preferredSize.width=170;ed.push(e)}
+  for(var i=0;i<r.texts.length;i++){var g=L[i<Math.ceil(r.texts.length/2)?0:1].add("group"),n=r.texts[i].name.replace("[ข้อความ] ","").replace(/ \{(สีหลัก|ตัดพื้น)\}/g,"");var s1=g.add("statictext",undefined,n);s1.preferredSize.width=150;var e=g.add("edittext",undefined,r.texts[i].textItem.contents.replace(/\r/g," / "));e.preferredSize.width=170;ed.push(e)}
   var z=w.add("panel",undefined,"3. สีหลัก (รหัสสี)");z.orientation="row";var hx=z.add("edittext",undefined,r.color||"#4a12ff");hx.preferredSize.width=100;z.add("statictext",undefined,"เช่น #4a12ff ม่วง · #1e6fe0 ฟ้า · #c8102e แดง");
   var ck=w.add("checkbox",undefined,"บันทึก JPG ให้เลยหลังใส่รูป");ck.value=true;var a=w.add("group");a.alignment="right";a.add("button",undefined,"ยกเลิก",{name:"cancel"});a.add("button",undefined,"ใส่ลงแบบ",{name:"ok"});
   return {win:w,read:function(){var t=[];for(var i=0;i<ed.length;i++)t.push(ed[i].text.replace(/ ?\/ ?/g,"\r"));return {files:files,texts:t,color:hx.text,jpg:ck.value}}}}
  function apply(doc,r,v){var k,i,th=v.theme||null,fx={},no=[],l,role,isHex=/^#?[0-9a-f]{6}$/i;
   if(th)for(k in {head:1,script:1}){var ps=findFont(th[k]);if(ps)fx[k]={ps:ps,track:k==="head"?(th.spacing||0)*10:0};else no.push("เครื่องนี้ไม่มีฟอนต์ของธีม: "+th[k].family+" (ใช้ฟอนต์ของแบบแทน)")}
-  for(i=0;i<r.texts.length;i++){l=r.texts[i];var of="";try{of=l.textItem.font}catch(e){}role=th?fontRole(l.name,of):null;setText(l,v.texts?v.texts[i]:undefined,role?fx[role]:null)}
+  var mx=0;for(i=0;i<r.texts.length;i++)if(leftHead(r.texts[i])){var hb=B(r.texts[i]);mx=Math.max(mx,hb[2]-hb[0])}
+  for(i=0;i<r.texts.length;i++){l=r.texts[i];var of="";try{of=l.textItem.font}catch(e){}role=th?fontRole(l.name,of):null;setText(l,v.texts?v.texts[i]:undefined,role?fx[role]:null,mx&&leftHead(l)?mx:0)}
   if(th){var g={second:[],mid:[],main:[]},all=r.main.slice(0);for(i=0;i<r.texts.length;i++)if(colorRole(r.texts[i].name)==="mid")all.push(r.texts[i]);for(i=0;i<all.length;i++){role=colorRole(all[i].name);if(role)g[role].push(all[i])}
-   setColor(doc,g.main,isHex.test(v.color||"")?v.color:th.colors.main);setColor(doc,g.second,th.colors.second);setColor(doc,g.mid,th.colors.mid)}
-  else if(v.color&&isHex.test(v.color)&&(!r.color||v.color.replace("#","").toLowerCase()!==r.color.replace("#","").toLowerCase()))setColor(doc,r.main,v.color);
+   setColor(doc,g.main,isHex.test(v.color||"")?v.color:th.colors.main);setColor(doc,g.second,th.colors.second);setColor(doc,g.mid,th.colors.mid);if(r.ink.length)setColor(doc,r.ink,inkOf(isHex.test(v.color||"")?v.color:th.colors.main))}
+  else if(v.color&&isHex.test(v.color)&&(!r.color||v.color.replace("#","").toLowerCase()!==r.color.replace("#","").toLowerCase())){setColor(doc,r.main,v.color);if(r.ink.length)setColor(doc,r.ink,inkOf(v.color))}
   for(k in r.slots)if((v.files&&v.files[k])||th)fill(doc,r.slots[k],v.files?v.files[k]:null,th,v.cuts?v.cuts[k]:null);
   return no}
  // ใส่ตามชื่อเลเยอร์ (แผง ISG Studio / คิวจากเว็บ): words = { "<ชื่อเลเยอร์>": "คำ" }

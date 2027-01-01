@@ -120,11 +120,18 @@ export function appliedFrom(v: unknown): AppliedTheme | null {
 }
 
 // ─── ช่องไหนใช้ฟอนต์/สีไหน (ต้องตรงกับ TP.theme ใน throw.jsx) ───
-/** เมนูจิ๋วและตัวเส้นประดับคงฟอนต์ของแบบไว้ */
+/** เมนูจิ๋ว ตัวเส้นประดับ และอักษรจีน คงฟอนต์ของแบบไว้ */
 export const fontRole = (layer: string, font: string): "head" | "script" | null =>
-  /เมนู|ตัวเส้น/.test(layer) ? null : /คำกลาง|ลายมือ/.test(layer) || /script|yellowtail|vibes|caveat|pacifico|allura|sacramento|brush|hand/i.test(font) ? "script" : "head";
+  /เมนู|ตัวเส้น|จีน/.test(layer) ? null : /คำกลาง|ลายมือ/.test(layer) || /script|yellowtail|vibes|caveat|pacifico|allura|sacramento|brush|hand/i.test(font) ? "script" : "head";
 export const colorRole = (layer: string): keyof ThemeColors | null =>
   /คำกลาง/.test(layer) ? "mid" : !/\{สีหลัก\}/.test(layer) ? null : /^\[ข้อความ\]/.test(layer) && !/หัวเรื่อง/.test(layer) ? "second" : "main";
+
+/** ตัวหนังสือที่ชื่อมี {ตัดพื้น}: ฉากเข้ม = ทองอ่อน · ฉากสว่าง = แดงเข้ม (ต้องตรงกับ ink ใน throw.jsx) */
+export const INK_LIGHT = "#f7ddb0", INK_DARK = "#8e1016";
+export const sceneInk = (hex: string): string => {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 140 ? INK_DARK : INK_LIGHT;
+};
 
 // ─── โทนแสง ───
 const XS = [0, 32, 64, 96, 128, 160, 192, 224, 255];

@@ -3,8 +3,9 @@
  *   รูป = วางตามมุมช่องจริง + ตารางสี (LUT) จากชั้นปรับสีใน PSD · คำที่แก้ = วาดใหม่ด้วยฟอนต์เว็บในกรอบเดิม · สีหลัก = ย้อมชิ้นที่ชื่อมี {สีหลัก}
  *   ใกล้เคียง ไม่เหมือนเป๊ะ — ไฟล์จริงทำใน Photoshop
  */
+import { matchCut, type SceneLit } from "@/lib/photo-harmonize";
 import { uploadFontFamily } from "@/lib/gift-card-design";
-import { applyTone, colorRole, fontRole, googleCss, hasTone, type AppliedTheme, type ThemeFont } from "@/lib/studio-themes";
+import { applyTone, colorRole, fontRole, googleCss, hasTone, sceneInk, type AppliedTheme, type ThemeFont } from "@/lib/studio-themes";
 import { coverRect, type PreviewDoc, type PvPart, type PvText } from "@/lib/studio-psd-templates";
 
 const imgs = new Map<string, Promise<HTMLImageElement>>();
@@ -25,13 +26,13 @@ function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContex
   return [c, g];
 }
 let fontsLoaded = new Set<string>();
-async function loadFonts(css: string | null, texts: PvText[]) {
+async function loadFonts(css: string | null, texts: PvText[], wordOf: (t: PvText) => string = () => "") {
   if (!css?.startsWith("https://fonts.googleapis.com/")) return;
   if (!fontsLoaded.has(css)) {
     fontsLoaded = new Set(fontsLoaded).add(css);
     await new Promise<void>((ok) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = css; l.onload = () => ok(); l.onerror = () => ok(); document.head.appendChild(l); });
   }
-  await Promise.all(texts.map((t) => document.fonts.load(fontOf(t, 60), t.sample || "A").catch(() => null)));
+  await Promise.all(texts.map((t) => document.fonts.load(fontOf(t, 60), `${t.sample || "A"}${wordOf(t)}`).catch(() => null)));
 }
 /** ฟอนต์ของธีม: Google Fonts หรือฟอนต์จากคลังของทีม · คืนชื่อตระกูลที่ใช้วาด */
 async function loadThemeFont(f: ThemeFont): Promise<void> {
@@ -40,7 +41,7 @@ async function loadThemeFont(f: ThemeFont): Promise<void> {
   await loadFonts(googleCss([f]), [fake]);
 }
 const themed = (t: PvText, f: ThemeFont): PvText => ({ ...t, font: f.font_id ? uploadFontFamily(f.font_id) : f.family, weight: f.weight, italic: false });
-const fontOf = (t: PvText, size: number) => `${t.weight} ${size}px "${t.font}", "Kanit", serif`;
+const fontOf = (t: PvText, size: number) => `${t.weight} ${size}px "${t.font}", "Kanit", "Noto Serif SC", serif`;
 
 /** ตารางสี 16×16×16 (แผ่น 4×4) แบบไล่ระดับนุ่ม */
 export function applyLut(px: Uint8ClampedArray, lut: Uint8ClampedArray): void {
@@ -79,7 +80,8 @@ function drawText(g: CanvasRenderingContext2D, t: PvText, words: string, color: 
   const sy = t.lines === 1 && a.up + a.down > 0 ? Math.min(2.2, h / (a.up + a.down)) : size;
   const lead = t.lines > 1 ? (h / sy - a.up - a.down) / (t.lines - 1) : 110;
   let kx = size, ky = sy;
-  if (t.fit && b.wid > 0) { const k = Math.min(w / (b.wid * size), /หัวเรื่อง/.test(t.id) ? 1.35 : 1); kx *= k; ky *= k; }
+  if (t.max && b.wid > 0) { const k = Math.min(t.max / (b.wid * size), 1); kx *= k; ky *= k; }
+  else if (t.fit && b.wid > 0) { const k = Math.min(w / (b.wid * size), /หัวเรื่อง/.test(t.id) ? 1.35 : 1); kx *= k; ky *= k; }
   // ฟอนต์ของธีมกว้างกว่าเดิมมาก → ย่อไม่ให้ชนชิ้นข้าง ๆ (กติกาเดียวกับ setText ใน throw.jsx)
   else if (nt !== t && b.wid * size > w * 1.12 && words === t.sample) { const k = (w * 1.12) / (b.wid * size); kx *= k; ky *= k; }
   const W = b.wid * kx, H = (b.up + b.down + lead * (b.ls.length - 1)) * ky;
@@ -115,9 +117,20 @@ export function opaqueBox(im: HTMLImageElement): { x: number; y: number; w: numb
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   return x1 < 0 ? { x: 0, y: 0, w: iw, h: ih } : { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
 }
-function drawCut(g: CanvasRenderingContext2D, im: HTMLImageElement, W: number, H: number, zoom: number, blur: number) {
+/** รูปที่โยนเข้ามาในช่องของฉาก 3 มิติ → เข้าแสงและสีของฉาก (จำผลไว้ พิมพ์คำแล้วไม่ต้องคำนวณใหม่) */
+const litDone = new Map<string, ImageData>();
+function lightUp(c: HTMLCanvasElement, g: CanvasRenderingContext2D, src: string, color: string, lit: SceneLit) {
+  const key = [src, color, lit, c.width, c.height].join("|"), had = litDone.get(key);
+  if (had) { g.putImageData(had, 0, 0); return; }
+  const d = g.getImageData(0, 0, c.width, c.height), r = matchCut({ data: d.data, w: c.width, h: c.height }, color, lit);
+  if (!r) return;
+  d.data.set(r); g.putImageData(d, 0, 0);
+  if (litDone.size > 24) litDone.clear();
+  litDone.set(key, d);
+}
+function drawCut(g: CanvasRenderingContext2D, im: HTMLImageElement, W: number, H: number, zoom: number, blur: number, light?: (c: HTMLCanvasElement, k: CanvasRenderingContext2D) => void) {
   const o = opaqueBox(im), r = cutRect(o.w, o.h, W, H, zoom), a = Math.max(0, Math.min(100, blur)) / 100;
-  const [pc, pg] = canvas(W, H); pg.drawImage(im, o.x, o.y, o.w, o.h, r.x, r.y, r.w, r.h);
+  const [pc, pg] = canvas(W, H); pg.drawImage(im, o.x, o.y, o.w, o.h, r.x, r.y, r.w, r.h); light?.(pc, pg);
   if (a >= 0.02) {
     const dist = a * BLUR_W * W, n = Math.max(6, Math.min(28, Math.round(dist / 2))), [mc, mk] = canvas(W, H);
     mk.globalCompositeOperation = "lighter"; mk.globalAlpha = 1 / n;
@@ -125,6 +138,14 @@ function drawCut(g: CanvasRenderingContext2D, im: HTMLImageElement, W: number, H
     g.drawImage(mc, 0, 0); g.globalAlpha = 1 - 0.75 * a;
   }
   g.drawImage(pc, 0, 0); g.globalAlpha = 1;
+}
+
+/** วาดแบบเบลอ: ใช้ตัวกรองของเบราว์เซอร์ · Safari ไม่มี → ย่อแล้วขยาย */
+function softDraw(g: CanvasRenderingContext2D, c: HTMLCanvasElement, r: number) {
+  if (r < 0.5) { g.drawImage(c, 0, 0); return; }
+  if (typeof g.filter === "string") { g.filter = `blur(${r}px)`; g.drawImage(c, 0, 0); g.filter = "none"; return; }
+  const k = Math.max(0.04, 1 / (1 + r)), [sc, sg] = canvas(c.width * k, c.height * k);
+  sg.imageSmoothingQuality = "high"; sg.drawImage(c, 0, 0, sc.width, sc.height); g.imageSmoothingQuality = "high"; g.drawImage(sc, 0, 0, c.width, c.height);
 }
 
 export type CutInput = { blur?: number; zoom?: number };
@@ -143,10 +164,12 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   // สีของชิ้น: สีที่เลือกเอง > สีของธีม > สีของแบบ
   const main0 = v.color ?? th?.colors.main ?? null;
   const colorOf = (id: string | undefined, isMain?: boolean): string | null => { const r = id ? colorRole(id) : isMain ? "main" : null; return !r ? null : r === "main" ? main0 : th?.colors[r] ?? (isMain ? main0 : null); };
+  // {ตัดพื้น}: เปลี่ยนเฉพาะเมื่อฉากข้ามจากเข้มเป็นสว่าง (หรือกลับกัน)
+  const ink = main0 && (!v.defaultColor || sceneInk(main0) !== sceneInk(v.defaultColor)) ? sceneInk(main0) : null;
   const wordOf = (x: PvText) => v.words[x.id] ?? x.sample;
   // มีธีม = วาดตัวหนังสือที่เปลี่ยนฟอนต์/สีคำกลางใหม่ทั้งหมด
   const changed = (x?: PvText) => !!x && ((v.words[x.id] != null && v.words[x.id] !== x.sample) || (!!th && (!!fontRole(x.id, x.font) || colorRole(x.id) === "mid")));
-  if (texts.some(changed)) await loadFonts(doc.fontsCss, texts.filter(changed));
+  if (texts.some(changed)) await loadFonts(doc.fontsCss, texts.filter(changed), wordOf);
   if (th) await Promise.all([loadThemeFont(th.head), loadThemeFont(th.script)]);
   const bad: string[] = [];
   const parts = layers.flatMap((l) => (l.t === "art" ? [l.src] : [l.mask?.src, l.t === "photo" ? l.lut : undefined])).filter((x): x is string => !!x);
@@ -158,27 +181,34 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   if (!alive()) return bad;
   const [buf, g] = canvas(full, doc.h);
   if (!only) { g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h); }
-  const graded = new Map<string, HTMLCanvasElement>();
+  const graded = new Map<string, HTMLCanvasElement>(), placed = new Map<string, HTMLCanvasElement>();
   const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, wordOf(p.text as PvText), "#000", true, fontFor(p.text as PvText), trackFor(p.text as PvText)); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };
   for (const l of layers) {
     if (l.t === "art") {
       const [c, k] = sheet();
-      const own = colorOf(l.text?.id, l.main), color = own && own !== v.defaultColor ? own : null, tx = l.text as PvText;
+      const own = colorOf(l.text?.id, l.main), color = l.con ? ink : own && own !== v.defaultColor ? own : null, tx = l.text as PvText;
       if (changed(l.text)) drawText(k, tx, wordOf(tx), color || tx.color, false, fontFor(tx), trackFor(tx));
       else {
         k.drawImage(await loadImg(l.src), l.x, l.y, l.w, l.h);
         // ตัวอักษรที่มีขอบสติกเกอร์ ข้างในถูกรูปทับอยู่แล้ว ไม่ต้องย้อม (ไม่งั้นขอบขาวเปลี่ยนสี)
-        if (l.main && color && !l.text?.stroke) { k.globalCompositeOperation = "source-in"; k.fillStyle = color; k.fillRect(-pad, 0, full, doc.h); }
+        if ((l.main || l.con) && color && !l.text?.stroke) { k.globalCompositeOperation = "source-in"; k.fillStyle = color; k.fillRect(-pad, 0, full, doc.h); }
       }
+      if (l.over) { const m = placed.get(l.over); if (!m) continue; k.globalCompositeOperation = "destination-in"; k.drawImage(m, -pad, 0); }
       g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend; g.drawImage(c, 0, 0);
     } else if (l.t === "photo") {
-      const q = l.quad, w = Math.hypot(q[2] - q[0], q[3] - q[1]), h = Math.hypot(q[6] - q[0], q[7] - q[1]);
+      const q = l.quad, cw = Math.hypot(q[2] - q[0], q[3] - q[1]), ch = Math.hypot(q[6] - q[0], q[7] - q[1]);
+      // เงา = รูปเดียวกับช่องจริง ถูกกด/เอียง → ใช้สัดส่วนของช่องจริงตอนจัดรูป แล้วค่อยบิดตามมุม
+      const real = l.shadow != null ? layers.find((x) => x.t === "photo" && x.slot === l.slot && x.shadow == null) : null, rq = real && real.t === "photo" ? real.quad : null;
+      const w = rq ? Math.hypot(rq[2] - rq[0], rq[3] - rq[1]) : cw, h = rq ? Math.hypot(rq[6] - rq[0], rq[7] - rq[1]) : ch;
       const key = `${l.slot}|${l.lut ? l.lut.length + l.lut.slice(-80) : ""}`;
       let src = graded.get(key);
       if (!src) {
         const im = photo.get(l.slot) as HTMLImageElement, W = Math.min(1100, Math.round(w)), H = Math.round((W * h) / w);
         const [pc, pg] = canvas(W, H);
-        if (l.cut != null) { const c = v.cuts?.[l.slot]; drawCut(pg, im, W, H, c?.zoom ?? 100, c?.blur ?? l.cut); }
+        if (l.cut != null) {
+          // ภาพตัวอย่างของแบบเข้าแสงมาแล้ว · ปรับเฉพาะรูปที่โยนเข้ามา
+          const c = v.cuts?.[l.slot], lit = l.lit ?? (real?.t === "photo" ? real.lit : undefined), own = bad.includes(l.slot) ? null : v.photos[l.slot];
+          drawCut(pg, im, W, H, c?.zoom ?? 100, c?.blur ?? l.cut, lit && own ? (x, k) => lightUp(x, k, `${own}|${c?.zoom ?? 100}`, main0 || v.defaultColor || "#b3121b", lit) : undefined); }
         else { const r = coverRect(im.naturalWidth, im.naturalHeight, W, H); pg.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H); }
         // โทนของธีมอยู่ในช่องรูป ก่อนชั้นเกรดสีของแบบ (ลำดับเดียวกับใน PSD)
         if (th && hasTone(th.tone)) { const d = pg.getImageData(0, 0, W, H); applyTone(d.data, th.tone); pg.putImageData(d, 0, 0); }
@@ -192,7 +222,13 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
       k.setTransform((q[2] - q[0]) / src.width, (q[3] - q[1]) / src.width, (q[6] - q[0]) / src.height, (q[7] - q[1]) / src.height, q[0] + pad, q[1]);
       k.drawImage(src, 0, 0); k.setTransform(1, 0, 0, 1, 0, 0);
       if (l.mask) { const [mc, mk] = sheet(); await shape(mk, l.mask); k.globalCompositeOperation = "destination-in"; k.drawImage(mc, 0, 0); }
-      g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.drawImage(c, 0, 0);
+      if (l.shadow != null) {
+        k.globalCompositeOperation = "source-in"; k.fillStyle = l.tint ?? "#5a3a30"; k.fillRect(0, 0, c.width, c.height);
+        g.globalAlpha = l.opacity; g.globalCompositeOperation = "multiply"; softDraw(g, c, l.shadow);
+      } else {
+        placed.set(l.slot, c);
+        g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.drawImage(c, 0, 0);
+      }
     } else {
       const [c, k] = sheet();
       await shape(k, l.mask); k.globalCompositeOperation = "source-in"; k.fillStyle = main0 || v.defaultColor || "#1e6fe0"; k.fillRect(-pad, 0, full, doc.h);

@@ -22,33 +22,13 @@ import type { StudioTheme } from "@/lib/studio-themes";
 import { studioWrite } from "../use-studio";
 import { AlbumStrip } from "./album-strip";
 import { BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
+import { cutOut, hasAlpha } from "./cut-photo";
 import { loadDoc } from "./template-preview";
 import type { TplCan } from "./use-ps-templates";
 import { WordBank } from "./word-bank";
 
 const AlbumPost = dynamic(() => import("./album-post").then((m) => m.AlbumPost), { ssr: false });
 const TOOL = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
-
-/** รูปในคลัง → รูปพื้นใสไฟล์ใหม่ (ทำในเครื่องผู้ใช้ ฟรี) */
-async function cutOut(key: string, label: string, fail: string): Promise<string> {
-  const { removeBackground } = await import("@/lib/remove-bg");
-  const f = await removeBackground(r2ImageUrl(key, 2400) ?? "", { trim: true }), fd = new FormData();
-  fd.append("file", f); fd.append("title", `${label || "photo"} (cut-out)`); fd.append("tags", "Creative Studio");
-  const res = await apiFetch("/api/assets", { method: "POST", body: fd }), j = await res.json().catch(() => ({}));
-  if (!res.ok || j.error || !j.data?.r2_key) throw new Error(j.error || fail);
-  return j.data.r2_key as string;
-}
-/** PNG/WebP ที่พื้นใสอยู่แล้วไม่ต้องตัดซ้ำ */
-async function hasAlpha(f: File): Promise<boolean> {
-  if (!/png|webp/.test(f.type)) return false;
-  try {
-    const b = await createImageBitmap(f, { resizeWidth: 64, resizeHeight: 64 }), c = document.createElement("canvas"); c.width = c.height = 64;
-    const g = c.getContext("2d"); if (!g) return false;
-    g.drawImage(b, 0, 0); const d = g.getImageData(0, 0, 64, 64).data; let n = 0;
-    for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++;
-    return n > 120;
-  } catch { return false; }
-}
 
 export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
   tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];

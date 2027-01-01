@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_TONE, appliedFrom, applyTone, cleanTheme, colorRole, colorsFromPalette, fontRole, googleCss, mergeTheme, newTheme, sortFestivals, themeWhen, toneCurves, toneFromPixels, type StudioTheme, type ThemeInput } from "@/lib/studio-themes";
+import { INK_DARK, INK_LIGHT, sceneInk, NO_TONE, appliedFrom, applyTone, cleanTheme, colorRole, colorsFromPalette, fontRole, googleCss, mergeTheme, newTheme, sortFestivals, themeWhen, toneCurves, toneFromPixels, type StudioTheme, type ThemeInput } from "@/lib/studio-themes";
 
 const mk = (p: Partial<ThemeInput> & { id?: string }): StudioTheme => ({ ...newTheme("brand"), name: "x", id: "a", created_at: "", updated_at: "", deleted_at: null, ...p });
 
@@ -44,7 +44,8 @@ describe("รวมธีม", () => {
 
 describe("ช่องไหนใช้อะไร", () => {
   it("ฟอนต์และสีตามชื่อชั้น", () => {
-    expect([fontRole("[ข้อความ] หัวเรื่องบน {สีหลัก}", "Libre Caslon Display"), fontRole("[ข้อความ] คำกลาง", "Yellowtail"), fontRole("[ข้อความ] เมนู 1", "Josefin Sans")]).toEqual(["head", "script", null]);
+    expect([fontRole("[ข้อความ] หัวเรื่องบน {สีหลัก}", "Libre Caslon Display"), fontRole("[ข้อความ] คำกลาง", "Yellowtail"), fontRole("[ข้อความ] เมนู 1", "Josefin Sans"), fontRole("[ข้อความ] อักษรจีน {ตัดพื้น}", "Noto Serif SC")]).toEqual(["head", "script", null, null]);
+    expect(["#b3121b", "#1f6b55", "#7e0c12", "#ebd9be", "#efb4b4"].map(sceneInk)).toEqual([INK_LIGHT, INK_LIGHT, INK_LIGHT, INK_DARK, INK_DARK]);
     expect([colorRole("[ข้อความ] หัวเรื่องบน {สีหลัก}"), colorRole("[ข้อความ] วันที่ {สีหลัก}"), colorRole("[ข้อความ] คำกลาง"), colorRole("[ข้อความ] เมนู 1"), colorRole("แถบ {สีหลัก}")]).toEqual(["main", "second", "mid", null, "main"]);
   });
   it("ลิงก์ Google ไม่รวมฟอนต์ของทีม", () => { expect(googleCss([{ family: "Playfair Display", weight: 700, font_id: null }])).toContain("Playfair+Display:wght@700"); expect(googleCss([{ family: "x", weight: 400, font_id: "1" }])).toBeNull(); });
