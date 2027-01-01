@@ -1,7 +1,7 @@
 /**
  * 📂 ประวัติตัวแยกไฟล์ ERP — GET /api/file-sort/history   (สิทธิ์ tasks.view หรือ assets.view)
  *   อ่านจากประวัติกลาง (audit_logs action file_sort.upload / file_sort.undo) — ไม่มีตารางของตัวเอง
- *   หน้า Task Manager › ประวัติไฟล์:  ?q= รหัสรุ่น/ชื่องาน · profile=product|content|artwork · actor=<user id> · days=7|30|90 (ว่าง = ทั้งหมด)
+ *   หน้า Task Manager › ประวัติไฟล์:  ?q= รหัสรุ่น/ชื่องาน · profile=product|content|artwork|raw · actor=<user id> · days=7|30|90 (ว่าง = ทั้งหมด)
  *                                     · before=<ISO> (หน้าถัดไป) · limit (≤100) · include=actors (รายชื่อคนที่เคยใช้ ไว้ทำตัวกรอง)
  *   กล่องในหน้างาน:                   ?parent_ids=a,b (สินค้าที่ผูกกับงาน) · codes=PIX39 (รหัสรุ่น) · limit
  *   → { entries: [{ id, action, entity_type, entity_id, actor_name, metadata, created_at, view }], has_more, actors? }
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const term = cleanHistoryTerm(sp.get("q"));
     if (term) q = q.or(`metadata->>model.ilike.*${term}*,metadata->>name.ilike.*${term}*`);
     const profile = sp.get("profile");
-    if (profile === "product" || profile === "content" || profile === "artwork") q = q.eq("metadata->>profile", profile);
+    if (profile === "product" || profile === "content" || profile === "artwork" || profile === "raw") q = q.eq("metadata->>profile", profile);
     const actor = sp.get("actor");
     if (actor && UUID.test(actor)) q = q.eq("actor_user_id", actor);
     const days = Number(sp.get("days"));

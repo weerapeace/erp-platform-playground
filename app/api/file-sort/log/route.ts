@@ -1,7 +1,7 @@
 /**
  * 🗂️ บันทึกประวัติการใช้ตัวแยกไฟล์ ERP 1 งาน — POST /api/file-sort/log   (สิทธิ์ assets.upload)
  *
- * body { name, profile?: "artwork"|"product"|"content", variant?: "new"|"color"|"edit" (product), brand_id?, artwork_type?, asset_id?, batch_id?, album_id? (content),
+ * body { name, profile?: "artwork"|"product"|"content"|"raw" (ย้าย raw วิดีโอ · v1.27+), variant?: "new"|"color"|"edit" (product), brand_id?, artwork_type?, asset_id?, batch_id?, album_id? (content),
  *        nas_folder?, nas_custom? (เลือกที่เก็บ Z: เอง), drive_link?,
  *        mode: "move"|"copy" (artwork) | "replace"|"append" (product) · content ไม่แตะต้นฉบับเสมอ,
  *        counts?: { nas?, drive?, erp?, album?, moved?, removed?, skipped?, already?, failed? }, moves?: [{ what, from, to, how, files }] (ย้าย Rawfiles/Images · เก็บเข้า Collection),
@@ -41,7 +41,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const c = (b.counts && typeof b.counts === "object" ? b.counts : {}) as Record<string, unknown>;
   const errors = (Array.isArray(b.errors) ? b.errors : []).map((e) => str(e, 300)).filter(Boolean).slice(0, 30);
 
-  const profile = b.profile === "product" || b.profile === "content" ? b.profile : "artwork";
+  const profile = b.profile === "product" || b.profile === "content" || b.profile === "raw" ? b.profile : "artwork";
   const variant = profile === "product" ? (b.variant === "color" || b.variant === "edit" ? b.variant : "new") : null;
   const ident = { name, model: str(b.model, 120) ?? name, run_id: str(b.run_id, 64), parent_ids: uuids(b.parent_ids), profile, variant };
 
@@ -64,7 +64,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       brand_id: str(b.brand_id, 64),
       artwork_type: str(b.artwork_type, 100),
       // artwork: move/copy (ต้นฉบับ) · product: replace/append (รูปเดิมของสินค้า) · content: copy — สองอย่างหลังไม่แตะต้นฉบับเสมอ
-      mode: profile === "product" ? (b.mode === "append" ? "append" : "replace") : profile === "content" ? "copy" : b.mode === "move" ? "move" : "copy",
+      mode: profile === "product" ? (b.mode === "append" ? "append" : "replace") : profile === "content" ? "copy" : profile === "raw" ? "move" : b.mode === "move" ? "move" : "copy",
       batch_id: str(b.batch_id, 64),
       album_id: str(b.album_id, 64),
       nas_folder: str(b.nas_folder, 400),
@@ -72,7 +72,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       drive_link: str(b.drive_link, 400),
       source_folder: str(b.source_folder, 400),
       status: b.status === "done" || b.status === "partial" || b.status === "failed" ? b.status : null,
-      counts: { nas: num(c.nas), drive: num(c.drive), erp: num(c.erp), album: num(c.album), png: num(c.png), moved: num(c.moved), removed: num(c.removed), skipped: num(c.skipped), already: num(c.already), failed: num(c.failed) },
+      counts: { nas: num(c.nas), drive: num(c.drive), erp: num(c.erp), album: num(c.album), png: num(c.png), moved: num(c.moved), removed: num(c.removed), skipped: num(c.skipped), already: num(c.already), failed: num(c.failed), bytes: num(c.bytes) },
       // ย้ายโฟลเดอร์ (งานสินค้า) — what: raw/images = Rawfiles/Images · collection = ทั้งโฟลเดอร์เข้า Collection
       //   how: rename = ย้ายบน Z: · merge = รวมเข้ารุ่นที่มีใน Collection แล้ว (ไม่ทับ) · copy = ก๊อปจากเครื่อง · copy+trash = ก๊อปแล้วต้นฉบับลงถังขยะ
       moves: moveList(b.moves),

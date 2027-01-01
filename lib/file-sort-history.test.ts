@@ -16,6 +16,11 @@ const undo = (id: string, run: string, at: string, by = "ผู้ใช้ B") 
 });
 
 describe("ประวัติตัวแยกไฟล์ (Task Manager › ประวัติไฟล์)", () => {
+  it("ย้าย raw วิดีโอ: บอกชนิดงาน · จากไหนไปไหน", () => {
+    const v = describeAudit(up("r1", "R7", "2027-01-01T03:00:00Z", { profile: "raw", variant: null, counts: { moved: 24 }, moves: [{ what: "raw", from: "Z:\\V\\CVB09\\[03] Rawfile", to: "Z:\\R\\CVB09_rawfiles", how: "rename", files: 24 }] }));
+    expect(v.page).toBe("ย้าย raw วิดีโอ");
+    expect(v.changes[0].new).toBe("Z:\\R\\CVB09_rawfiles");
+  });
   it("ย้ายกลับที่เจอครั้งที่ลงไฟล์ของมัน → แนบเข้าแถวนั้น (เวลา · ใคร) แล้วซ่อนแถวย้ายกลับ · ไม่แก้ของเดิม", () => {
     const rows = [undo("u2", "R1", "2026-11-09T03:20:00Z"), undo("u1", "R1", "2026-11-09T03:10:00Z", "ผู้ใช้ C"), up("a1", "R1", "2026-11-09T03:00:00Z"), up("a2", "R2", "2026-11-08T09:00:00Z")];
     const out = mergeFileSortUndo(rows);

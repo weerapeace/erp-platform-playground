@@ -162,6 +162,7 @@ export function FileHistoryView() {
           <option value="product">{t("งานสินค้า", "Products")}</option>
           <option value="content">Content</option>
           <option value="artwork">{t("โลโก้ / Artwork", "Logo / Artwork")}</option>
+          <option value="raw">{t("ย้าย raw วิดีโอ", "Move video raw")}</option>
         </select>
         <select value={actor} onChange={(e) => setActor(e.target.value)} className={selCls} aria-label={t("คนทำ", "Person")}>
           <option value="">{t("ทุกคน", "Everyone")}</option>
