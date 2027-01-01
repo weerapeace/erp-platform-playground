@@ -10,8 +10,9 @@
  * ผู้ใช้: lib/parent-links-server (อ่านข้อมูลตามทะเบียน) → GET /api/parent-skus/[id]/links → components/parent-linked-records
  * ฝั่ง server เท่านั้น (มีฟังก์ชันแปลงแถว) — หน้าเว็บได้แค่ผลลัพธ์จาก API
  */
+import { CAMPAIGN_STATUS, countTargets, ON_SHOP, type CampaignStatus, type TargetStatus } from "@/lib/promo-cover";
 
-export type LinkGroup = "creative" | "design" | "production" | "sales" | "web" | "marketing" | "purchase";
+export type LinkGroup = "creative" | "design" | "production" | "sales" | "web" | "marketing" | "purchase" | "stock";
 
 export const LINK_GROUPS: { key: LinkGroup; label: string; icon: string }[] = [
   { key: "creative", label: "งานครีเอทีฟ / คอนเทนต์", icon: "🎬" },
@@ -21,6 +22,7 @@ export const LINK_GROUPS: { key: LinkGroup; label: string; icon: string }[] = [
   { key: "web", label: "เว็บร้าน", icon: "🛍" },
   { key: "marketing", label: "การตลาด", icon: "📣" },
   { key: "purchase", label: "จัดซื้อ", icon: "🛒" },
+  { key: "stock", label: "สต๊อก", icon: "📦" },
 ];
 
 /** วิธีหาแถวที่ผูกกับรุ่นนี้ (ใช้หลายวิธีได้ ระบบรวม + ตัดซ้ำด้วย id) */
@@ -37,6 +39,8 @@ export type LinkMatch =
 export type LinkOpen = { kind: "listing" | "mo"; id: string };
 export type LinkItem = {
   id: string; title: string; sub?: string | null; date?: string | null; status?: string | null;
+  /** ข้อความอังกฤษของช่องที่ระบบแต่งเอง (ไม่ใส่ = ใช้ข้อความเดิม) */
+  title_en?: string | null; sub_en?: string | null; status_en?: string | null;
   /** รูป: key ใน R2 หรือ url ตรง (http) */
   image?: { key?: string | null; url?: string | null } | null;
   href?: string | null; external?: boolean;
@@ -70,9 +74,34 @@ export type ParentLinkSource = {
 const s = (v: unknown) => (v == null ? "" : String(v).trim());
 const join = (...xs: unknown[]) => xs.map(s).filter(Boolean).join(" · ");
 const day = (...xs: unknown[]) => { for (const x of xs) if (s(x)) return s(x).slice(0, 10); return null; };
+/** วันที่ตามเวลาไทย — เวลาในฐานข้อมูลเป็น UTC (โปรเริ่มเที่ยงคืนไทย = วันก่อนหน้าใน UTC) */
+const thaiDay = (v: unknown) => { const t = Date.parse(s(v)); return Number.isFinite(t) ? new Date(t + 7 * 3600_000).toISOString().slice(0, 10) : null; };
 const firstOf = (v: unknown) => (Array.isArray(v) && v.length ? s(v[0]) || null : null);
 const isHttp = (v: unknown) => /^https?:\/\//i.test(s(v));
+/** แถวจากตารางที่ embed มา (PostgREST ส่งเป็น object หรือ array 1 ตัว) */
+const one = (v: unknown): Row => ((Array.isArray(v) ? v[0] : v) ?? {}) as Row;
+const CAMPAIGN_EN: Record<CampaignStatus, string> = { draft: "Draft", scheduled: "Scheduled", live: "Live", ended: "Ended", cancelled: "Cancelled" };
 const money = (v: unknown) => (v == null || v === "" ? null : `฿${(Number(v) || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 })}`);
+
+/** ลิงก์ไปหน้าสินค้าบนร้าน เปิดตรงแบรนด์ × ร้าน */
+const shopPage = (view: "cats" | "trash", brand: unknown, platform: unknown) => {
+  const q = new URLSearchParams({ view });
+  if (s(brand)) q.set("brand", s(brand));
+  if (s(platform)) q.set("platform", s(platform));
+  return `/master/platform-catalog?${q}`;
+};
+
+/** รวมผลส่งปกโปรทุกร้านของสินค้านี้เป็นบรรทัดเดียว — ไม่นับร้านที่ข้าม · ย้อนปกเดิมแล้ว = เคยส่งแล้ว */
+export function coverSummary(targets: readonly { status: TargetStatus }[]): { th: string; en: string } | null {
+  const n = countTargets(targets), total = n.total - n.skipped;
+  if (!total) return null;
+  const on = targets.filter((x) => ON_SHOP.has(x.status)).length, bad = n.failed + n.revert_failed;
+  const parts: [string, string][] = [[`ส่งแล้ว ${on + n.reverted} จาก ${total} ร้าน`, `Sent to ${on + n.reverted} of ${total} shops`]];
+  if (n.conflict) parts.push([`มีคนเปลี่ยนปกเอง ${n.conflict}`, `${n.conflict} changed by hand`]);
+  if (bad) parts.push([`ไม่ผ่าน ${bad}`, `${bad} failed`]);
+  if (n.reverted) parts.push([`ย้อนปกเดิมแล้ว ${n.reverted}`, `${n.reverted} restored`]);
+  return { th: parts.map((p) => p[0]).join(" · "), en: parts.map((p) => p[1]).join(" · ") };
+}
 
 export const PARENT_LINK_SOURCES: ParentLinkSource[] = [
   // ── งานครีเอทีฟ / คอนเทนต์ (มีรูป) ──
@@ -234,6 +263,43 @@ export const PARENT_LINK_SOURCES: ParentLinkSource[] = [
       sub: join(r.sku_code, `${Number(r.qty) || 0} × ฿${(Number(r.price) || 0).toLocaleString("th-TH")}`) }),
   },
 
+  {
+    key: "platform_shop_category_items", group: "sales", label: "หมวดในร้าน", icon: "📁",
+    table: "platform_shop_category_items",
+    select: "id:category_id, in_plan, on_shop, updated_at, category:platform_shop_categories!inner(name, brand_id, deleted_at, platform:erp_platforms(code, name_th, name_en))",
+    match: [{ by: "parent_id", column: "parent_sku_id" }], mustBeNull: "category.deleted_at",
+    toItem: (r) => {
+      const c = one(r.category), p = one(c.platform);
+      const [th, en] = r.on_shop && r.in_plan ? ["อยู่ในแผนและบนร้านแล้ว", "Planned and on the shop"] : r.on_shop ? ["อยู่บนร้าน (ไม่อยู่ในแผน)", "On the shop (not planned)"] : ["อยู่ในแผน ยังไม่ขึ้นร้าน", "Planned, not on the shop yet"];
+      return { id: s(r.id), title: [s(p.name_th), s(c.name)].filter(Boolean).join(" › ") || "(ไม่มีชื่อ)", title_en: [s(p.name_en) || s(p.name_th), s(c.name)].filter(Boolean).join(" › ") || "(no name)",
+        status: th, status_en: en, date: day(r.updated_at), href: shopPage("cats", c.brand_id, p.code) };
+    },
+  },
+  {
+    key: "platform_listing_skips", group: "sales", label: "ตั้งใจไม่ลงร้านนี้", icon: "🚫",
+    table: "platform_listing_skips", select: "id, reason, created_at, platform:erp_platforms(name_th, name_en)",
+    match: [{ by: "parent_id", column: "parent_sku_id" }], mustBeNull: "deleted_at",
+    toItem: (r) => {
+      const p = one(r.platform);
+      return { id: s(r.id), title: `ไม่ลง ${s(p.name_th) || "ร้านนี้"}`, title_en: `Not listed on ${s(p.name_en) || s(p.name_th) || "this shop"}`, sub: s(r.reason) || null, date: day(r.created_at) };
+    },
+  },
+  {
+    key: "dealer_catalog", group: "sales", label: "สินค้าของตัวแทน", icon: "🤝",
+    table: "dealer_catalog", select: "id, is_active, updated_at",
+    match: [{ by: "parent_id", column: "parent_sku_id" }],
+    toItem: (r) => ({ id: s(r.id), title: "หน้าสั่งของตัวแทน", title_en: "Dealer order page",
+      status: r.is_active === false ? "ปิดอยู่" : "เปิดขายอยู่", status_en: r.is_active === false ? "Off" : "On sale", date: day(r.updated_at), href: "/sales/dealers" }),
+  },
+  {
+    key: "platform_listing_trash", group: "sales", label: "ถังขยะสินค้าที่ลบจากร้าน", icon: "🗑",
+    table: "platform_listing_trash", select: "id, platform_code, brand_id, external_product_id, title, deleted_at, recoverable",
+    match: [{ by: "parent_id", column: "matched_parent_sku_id" }], mustBeNull: "restored_at",
+    order: { column: "deleted_at", ascending: false },
+    toItem: (r) => ({ id: s(r.id), title: s(r.title) || "(ไม่มีชื่อ)", sub: join(r.platform_code, s(r.external_product_id) ? `#${s(r.external_product_id)}` : ""),
+      status: r.recoverable ? "กู้คืนได้" : "กู้คืนไม่ได้", status_en: r.recoverable ? "Recoverable" : "Not recoverable", date: day(r.deleted_at), href: shopPage("trash", r.brand_id, r.platform_code) }),
+  },
+
   // ── เอกสารขาย (ผูกผ่านบรรทัดที่มี SKU ลูก) ──
   {
     key: "quotations", group: "sales", label: "ใบเสนอราคา", icon: "📄",
@@ -311,6 +377,32 @@ export const PARENT_LINK_SOURCES: ParentLinkSource[] = [
       href: s(r.job_id) ? `/marketing/skus?job=${encodeURIComponent(s(r.job_id))}` : "/marketing/skus" }),
   },
 
+  {
+    key: "promo_cover_items", group: "marketing", label: "ชุดปกโปร", icon: "🖼",
+    table: "promo_cover_items",
+    select: "id, promo_key, created_at, campaign:promo_cover_campaigns!inner(id, name, status, starts_at, ends_at, deleted_at), targets:promo_cover_targets(status)",
+    match: [{ by: "parent_id", column: "parent_sku_id" }], mustBeNull: "campaign.deleted_at",
+    order: { column: "created_at", ascending: false },
+    listHref: () => "/master/promo-covers",
+    toItem: (r) => {
+      const c = one(r.campaign), st = s(c.status) as CampaignStatus;
+      const sum = coverSummary((Array.isArray(r.targets) ? r.targets : []) as { status: TargetStatus }[]);
+      return { id: s(r.id), title: s(c.name) || "ชุดปกโปร", title_en: s(c.name) || "Promo cover set", sub: sum?.th ?? null, sub_en: sum?.en ?? null,
+        status: CAMPAIGN_STATUS[st]?.label ?? (st || null), status_en: CAMPAIGN_EN[st] ?? null, date: thaiDay(c.starts_at) ?? day(r.created_at),
+        image: { key: s(r.promo_key) || null }, href: `/master/promo-covers?id=${encodeURIComponent(s(c.id))}` };
+    },
+  },
+
+  // ── สต๊อก ──
+  {
+    key: "erp_stock_count_new_items", group: "stock", label: "สินค้าใหม่ที่เจอตอนนับสต๊อก", icon: "📋",
+    table: "erp_stock_count_new_items", select: "id, temp_code, name, images, status, created_at",
+    match: [{ by: "parent_id", column: "parent_sku_id" }, { by: "sku_ids", column: "linked_sku_id" }], mustBeNull: "deleted_at",
+    order: { column: "created_at", ascending: false },
+    toItem: (r) => ({ id: s(r.id), title: join(r.temp_code, r.name) || "(ไม่มีรหัส)", status: s(r.status) === "linked" ? "ผูก SKU แล้ว" : "รอผูก SKU", status_en: s(r.status) === "linked" ? "Linked to a SKU" : "Waiting for a SKU",
+      date: day(r.created_at), image: { key: s(one(r.images).key) || null }, href: "/inventory/count/new-items" }),
+  },
+
   // ── จัดซื้อ ──
   {
     key: "purchase_orders", group: "purchase", label: "ใบสั่งซื้อ (PO)", icon: "🛒",
@@ -346,6 +438,9 @@ export const PARENT_LINK_SOURCES: ParentLinkSource[] = [
 export const PARENT_LINK_IGNORED: Record<string, string> = {
   platform_email_sku_rules: "กฎจับคู่อีเมลออเดอร์ (ตั้งค่าระบบ ไม่ใช่เอกสาร)",
   platform_publish_jobs: "คิวส่งขึ้นร้านของระบบ (ดูผลในแท็บแพลตฟอร์ม)",
+  platform_create_readiness: "ผลตรวจพร้อมลงร้านที่ระบบคำนวณเองทุกคืน (ดูในแท็บแพลตฟอร์ม · เจ้าของเลือกไม่โชว์ 2027-01-01)",
+  platform_listing_drift: "ผลเทียบร้านกับระบบที่คำนวณเอง (ดูในแท็บแพลตฟอร์ม · เจ้าของเลือกไม่โชว์ 2027-01-01)",
+  promo_cover_targets: "ผลส่งปกโปรรายร้าน รวมเป็นบรรทัดเดียวในแหล่ง promo_cover_items แล้ว",
   marketing_sku_badge_map: "ป้ายบนการ์ดการตลาด (ตั้งค่า ไม่ใช่เอกสาร)",
 };
 

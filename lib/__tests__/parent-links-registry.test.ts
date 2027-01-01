@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { LINK_GROUPS, PARENT_LINK_IGNORED, PARENT_LINK_SOURCES, registeredLinkTables } from "@/lib/parent-links-registry";
+import { LINK_GROUPS, PARENT_LINK_IGNORED, PARENT_LINK_SOURCES, coverSummary, registeredLinkTables } from "@/lib/parent-links-registry";
 
 /** ตารางใน migration ที่มีคอลัมน์ผูกกับรุ่นสินค้า (parent_sku_id / matched_parent_sku_id / parent_sku_code(s)) */
 function tablesWithParentLink(): Map<string, Set<string>> {
@@ -41,7 +41,7 @@ describe("parent-links-registry (ทะเบียนรายการที�
     for (const s of PARENT_LINK_SOURCES) {
       expect(groups.has(s.group), s.key).toBe(true);
       expect(s.match.length, s.key).toBeGreaterThan(0);
-      expect(/(^|,\s*)id(,|$)/.test(s.select), `${s.key} ต้อง select id`).toBe(true);
+      expect(/(^|,\s*)id(:[a-z_]+)?(,|$)/.test(s.select), `${s.key} ต้อง select id`).toBe(true);
     }
   });
 
@@ -51,6 +51,18 @@ describe("parent-links-registry (ทะเบียนรายการที�
       expect(why.trim().length, t).toBeGreaterThan(5);
       expect(covered.has(t), t).toBe(false);
     }
+  });
+
+  it("ชุดปกโปร: รวมผลทุกร้านเป็นบรรทัดเดียว มีรูปและลิงก์ชุดโปร", () => {
+    const st = (...x: string[]) => x.map((status) => ({ status })) as Parameters<typeof coverSummary>[0];
+    expect(coverSummary(st())).toBeNull();
+    expect(coverSummary(st("skipped"))).toBeNull();
+    expect(coverSummary(st("applied", "review", "pending", "skipped"))?.th).toBe("ส่งแล้ว 2 จาก 3 ร้าน");
+    expect(coverSummary(st("reverted", "conflict", "revert_failed"))).toEqual({
+      th: "ส่งแล้ว 2 จาก 3 ร้าน · มีคนเปลี่ยนปกเอง 1 · ไม่ผ่าน 1 · ย้อนปกเดิมแล้ว 1", en: "Sent to 2 of 3 shops · 1 changed by hand · 1 failed · 1 restored" });
+    const src = PARENT_LINK_SOURCES.find((s) => s.key === "promo_cover_items")!;
+    expect(src.toItem({ id: "i1", promo_key: "p.jpg", campaign: { id: "c1", name: "1.1", status: "live", starts_at: "2026-12-31T17:00:00+00:00" }, targets: st("applied") }))
+      .toMatchObject({ title: "1.1", status: "กำลังใช้", status_en: "Live", date: "2027-01-01", image: { key: "p.jpg" }, href: "/master/promo-covers?id=c1" });
   });
 
   it("แปลงแถว: ลิงก์ใบงาน/ป๊อปใบสั่งผลิต/รูป R2", () => {

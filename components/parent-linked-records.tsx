@@ -33,7 +33,7 @@ type Labeled = { key: string; label: string; label_en?: string | null };
 const LABEL_EN: Record<string, string> = {
   // หมวด
   creative: "Creative / content", design: "Design / pattern", production: "Production", sales: "Sales / platforms",
-  web: "Web store", marketing: "Marketing", purchase: "Purchasing",
+  web: "Web store", marketing: "Marketing", purchase: "Purchasing", stock: "Stock",
   // แหล่ง
   creative_tasks: "Tasks / shoots / posts", creative_content: "Content", content_albums: "Content albums",
   assets: "Files in image library", sample_albums: "SAMPLE albums", creative_projects: "Creative projects",
@@ -45,6 +45,8 @@ const LABEL_EN: Record<string, string> = {
   store_listings: "Listed on web store", store_print_designs: "Customer print designs", store_restock_requests: "Customers awaiting restock alert",
   store_wishlists: "Customer wishlists", marketing_skus: "In marketing product list", marketing_work_job_items: "Promotion / pricing jobs",
   purchase_orders: "Purchase orders (PO)", purchase_requests: "Purchase requests (this product / for producing it)", taobao_products: "Taobao products",
+  platform_shop_category_items: "Shop categories", platform_listing_skips: "Deliberately not listed", dealer_catalog: "Dealer catalogue",
+  platform_listing_trash: "Deleted shop listings", promo_cover_items: "Promo covers", erp_stock_count_new_items: "New items found in stock counts",
 };
 const HINT_EN: Record<string, string> = {
   bom_headers: "See all versions in the “Production” tab", parent_sku_issues: "Add/edit in the “Production” tab",
@@ -176,10 +178,10 @@ export function ParentLinkedRecords({ parentId }: { parentId: string }) {
                           <LinkWrap key={it.id} it={it} onOpen={onOpen} className={`flex items-center gap-2 px-2.5 py-1.5 text-[12.5px] w-full ${clickable(it) ? "hover:bg-violet-50/50" : ""}`}>
                             {(it.image?.key || it.image?.url) && <HoverImage url={imgOf(it)} size={24} alt="" />}
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-slate-700">{it.title}</span>
-                              {it.sub && <span className="block truncate text-[11px] text-slate-400">{it.sub}</span>}
+                              <span className="block truncate text-slate-700">{t(it.title, it.title_en || it.title)}</span>
+                              {it.sub && <span className="block truncate text-[11px] text-slate-400">{t(it.sub, it.sub_en || it.sub)}</span>}
                             </span>
-                            {it.status && <span className="shrink-0 text-[10.5px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">{it.status === "cancelled" ? t("ยกเลิก", "Cancelled") : it.status}</span>}
+                            {it.status && <span className="shrink-0 text-[10.5px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">{it.status === "cancelled" ? t("ยกเลิก", "Cancelled") : t(it.status, it.status_en || it.status)}</span>}
                             {it.date && <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">{thDate(it.date)}</span>}
                             {clickable(it) && <span className="shrink-0 text-slate-300">{it.external ? "↗" : "›"}</span>}
                           </LinkWrap>

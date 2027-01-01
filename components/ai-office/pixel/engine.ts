@@ -1,21 +1,27 @@
 /**
  * ตัววาดฉากออฟฟิศพิกเซล (canvas 2D) ของ "ออฟฟิศทีม AI" — ไม่ใช้ React · ไม่โหลดไฟล์รูป (วาดจากแผนผังตัวอักษร)
- * ฉากจริง 200×150 พิกเซล แล้วขยายด้วย CSS `image-rendering: pixelated` → เบามาก คมทุกจอ
+ * ฉากจริง 200×150 พิกเซล (ห้องที่โต๊ะเกิน 5 แถวจะสูงขึ้นเอง) แล้วขยายด้วย CSS `image-rendering: pixelated` → เบามาก คมทุกจอ
  *
- * ห้อง: ห้องทำงาน (โต๊ะ 20 ตัว) · มุมพัก · เคาน์เตอร์ · ห้องซ่อม — ตัวละครเดินผ่านทางเดิน+ประตูไปห้องตามท่าทาง (Pose)
+ * ห้อง: ห้องทำงานของแผนก (โต๊ะตามจำนวนคน — makeLayout) · มุมพัก · เคาน์เตอร์ · ห้องซ่อม — ตัวละครเดินผ่านทางเดิน+ประตูไปห้องตามท่าทาง (Pose)
  * ท่าทาง/ค่าตกแต่งมาจาก lib/ai-office-scene.ts · ใช้ที่ components/ai-office/pixel/index.tsx
  */
-import { SCENE_DESKS, type CharacterLook, type Pose, type SceneTheme } from "@/lib/ai-office-scene";
+import { DESK_COLS, type CharacterLook, type Pose, type SceneTheme } from "@/lib/ai-office-scene";
 
 export const SW = 200;
-export const SH = 150;
+const BASE_H = 150;
 
 // ───────────── ผังห้อง ─────────────
-export const DESK_POS: [number, number][] = [];
-for (const y of [30, 54, 78, 102, 126]) for (const x of [4, 31, 58, 85]) DESK_POS.push([x, y]);
-if (DESK_POS.length !== SCENE_DESKS) console.warn("[ai-office] จำนวนโต๊ะในฉากไม่ตรงกับ SCENE_DESKS");
+export type Layout = { h: number; desks: [number, number][] };
+/** ผังโต๊ะของห้อง: ≤ 5 แถวกระจายเต็มห้อง · มากกว่านั้นห้องสูงขึ้นแถวละ 24 พิกเซล */
+export function makeLayout(count: number): Layout {
+  const rows = Math.max(1, Math.ceil(count / DESK_COLS)), step = rows <= 5 ? 120 / rows : 24;
+  return {
+    h: BASE_H + Math.max(0, rows - 5) * 24,
+    desks: Array.from({ length: count }, (_, i) => [4 + (i % DESK_COLS) * 27, Math.round(18 + (Math.floor(i / DESK_COLS) + 0.5) * step)]),
+  };
+}
 
-export const seatOf = (d: number): [number, number] => { const [x, y] = DESK_POS[d] ?? DESK_POS[0]; return [x + 3, y - 10]; };
+export const seatOf = (L: Layout, d: number): [number, number] => { const [x, y] = L.desks[d] ?? L.desks[0]; return [x + 3, y - 10]; };
 
 type Room = "hall" | "lounge" | "counter" | "repair";
 type SideRoom = Exclude<Room, "hall">;
@@ -77,7 +83,7 @@ export function stepActor(a: Actor, dt: number, speed = 30): boolean {
 
 /** กรอบให้คลิก/ชี้ (พิกเซลฉาก) */
 export const actorBox = (a: Actor) => ({ x0: a.x, y0: a.y - 2, x1: a.x + 10, y1: a.y + 12 });
-export const deskBox = (d: number) => { const [x, y] = DESK_POS[d]; return { x0: x, y0: y - 12, x1: x + 24, y1: y + 9 }; };
+export const deskBox = (L: Layout, d: number) => { const [x, y] = L.desks[d]; return { x0: x, y0: y - 12, x1: x + 24, y1: y + 9 }; };
 
 const HEAD: Record<CharacterLook["species"], string[]> = {
   cat: [".F......F.", ".fF....Ff.", ".ffffffff.", ".ffeffeff.", ".fffnnfff.", "..ffffff.."],
@@ -144,9 +150,9 @@ function sprite(g: Ctx, map: string[], pal: Record<string, string>, x: number, y
 }
 
 // ───────────── พื้นหลัง (วาดครั้งเดียวต่อธีม แล้วเก็บไว้) ─────────────
-const bgCache = new Map<SceneTheme, HTMLCanvasElement>();
-function background(theme: SceneTheme): HTMLCanvasElement {
-  const hit = bgCache.get(theme);
+const bgCache = new Map<string, HTMLCanvasElement>();
+function background(theme: SceneTheme, SH: number): HTMLCanvasElement {
+  const hit = bgCache.get(`${theme}:${SH}`);
   if (hit) return hit;
   const c = document.createElement("canvas");
   c.width = SW; c.height = SH;
@@ -196,13 +202,13 @@ function background(theme: SceneTheme): HTMLCanvasElement {
 
   // ห้องซ่อม
   r(123, 98, 77, 1, P.line); r(123, 99, 77, 9, P.wRepair); r(123, 108, 77, 2, P.base);
-  r(123, 110, 77, 40, P.rFloor);
-  for (let x = 123; x < SW; x += 6) r(x, 110, 1, 40, P.rGrid);
+  r(123, 110, 77, SH - 110, P.rFloor);
+  for (let x = 123; x < SW; x += 6) r(x, 110, 1, SH - 110, P.rGrid);
   for (let y = 110; y < SH; y += 6) r(123, y, 77, 1, P.rGrid);
   for (const x of [128, 141, 154, 167, 180]) { r(x, 100, 10, 17, P.rack); for (let k = 0; k < 6; k++) r(x + 1, 102 + k * 2, 8, 1, P.rackRow); }
   r(186, 140, 10, 6, "#D85A30"); r(188, 138, 6, 2, "#993C1D"); r(124, 146, 76, 1, "#EFB627");
 
-  bgCache.set(theme, c);
+  bgCache.set(`${theme}:${SH}`, c);
   return c;
 }
 
@@ -250,8 +256,8 @@ function bubble(g: Ctx, a: Actor, t: number, rm: boolean) {
   if (a.pose === "lounge") { rect(g, bx + 2, by + 2, 3, 3, "#F4ECDC"); rect(g, bx + 2, by + 2, 3, 1, "#8B5E3C"); px(5, 3, "#B4B2A9"); }
 }
 
-function drawDesk(g: Ctx, P: Pal, d: number, owner: Actor | undefined, t: number, rm: boolean) {
-  const [x, y] = DESK_POS[d];
+function drawDesk(g: Ctx, P: Pal, L: Layout, d: number, owner: Actor | undefined, t: number, rm: boolean) {
+  const [x, y] = L.desks[d];
   const seated = owner && !owner.walking && owner.desk === d && (owner.pose === "work" || owner.pose === "sleep" || owner.pose === "away");
   rect(g, x, y, 24, 3, P.deskTop); rect(g, x, y, 24, 1, P.deskEdge); rect(g, x, y + 3, 24, 5, P.deskFront);
   rect(g, x + 1, y + 8, 2, 1, P.deskLeg); rect(g, x + 21, y + 8, 2, 1, P.deskLeg);
@@ -271,10 +277,10 @@ function drawDesk(g: Ctx, P: Pal, d: number, owner: Actor | undefined, t: number
   rect(g, x + 3, y + 1, 5, 1, "#F4ECDC");
 }
 
-export function drawFrame(ctx: Ctx, actors: Actor[], deskOwner: string[], o: FrameOpts) {
+export function drawFrame(ctx: Ctx, L: Layout, actors: Actor[], deskOwner: string[], o: FrameOpts) {
   const P = PAL[o.theme];
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(background(o.theme), 0, 0);
+  ctx.drawImage(background(o.theme, L.h), 0, 0);
   const byId = new Map(actors.map((a) => [a.id, a]));
 
   // ไฟตู้เซิร์ฟเวอร์ — มีคนในห้องซ่อม = ไฟแดงกะพริบ
@@ -289,7 +295,7 @@ export function drawFrame(ctx: Ctx, actors: Actor[], deskOwner: string[], o: Fra
   if (actors.some((a) => a.pose === "counter") && (o.rm || Math.floor(o.t * 1.5) % 2)) rect(ctx, 170, 49, 4, 4, "#EFB627");
 
   const items: { z: number; f: () => void }[] = [];
-  DESK_POS.forEach((_, d) => items.push({ z: DESK_POS[d][1] + 9, f: () => drawDesk(ctx, P, d, byId.get(deskOwner[d] ?? ""), o.t, o.rm) }));
+  L.desks.forEach(([, y], d) => items.push({ z: y + 9, f: () => drawDesk(ctx, P, L, d, byId.get(deskOwner[d] ?? ""), o.t, o.rm) }));
   items.push({ z: 33, f: () => { rect(ctx, 138, 26, 36, 4, P.sofa); rect(ctx, 138, 30, 36, 2, P.sofaDark); } });
   items.push({ z: 42, f: () => { rect(ctx, 146, 38, 20, 3, P.table); rect(ctx, 146, 41, 20, 1, P.sofaDark); rect(ctx, 151, 36, 2, 2, "#F4ECDC"); } });
   items.push({ z: 91, f: () => { rect(ctx, 134, 84, 56, 2, P.cTop); rect(ctx, 134, 86, 56, 5, P.cFront); rect(ctx, 160, 82, 3, 2, "#EFB627"); rect(ctx, 161, 81, 1, 1, "#EFB627"); rect(ctx, 176, 83, 6, 1, "#F4ECDC"); } });
@@ -298,7 +304,7 @@ export function drawFrame(ctx: Ctx, actors: Actor[], deskOwner: string[], o: Fra
 
   // ตกแต่ง: กรอบโต๊ะที่ชี้ / กำลังย้าย
   const outline = (d: number, c: string) => {
-    const b = deskBox(d);
+    const b = deskBox(L, d);
     rect(ctx, b.x0, b.y0, b.x1 - b.x0, 1, c); rect(ctx, b.x0, b.y1, b.x1 - b.x0, 1, c);
     rect(ctx, b.x0, b.y0, 1, b.y1 - b.y0, c); rect(ctx, b.x1 - 1, b.y0, 1, b.y1 - b.y0 + 1, c);
   };
