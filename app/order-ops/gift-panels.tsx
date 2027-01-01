@@ -8,7 +8,7 @@
 // API /api/order-gift-cards · กติกา lib/gift-card-design · ตัวออกแบบ components/card-designer · คู่มือ docs/order-gift-cards.md
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -23,6 +23,8 @@ import { PlatformBadge } from "@/components/platform-icon";
 import { Popover } from "@/components/popover";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { ERPModal } from "@/components/modal";
+import { BottomSheet } from "@/components/modal/bottom-sheet";
+import { ScrollTabRow } from "@/components/scroll-tabs";
 import { CopyButton } from "@/components/copy-button";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
@@ -40,6 +42,9 @@ import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
 import { EngraveLookHover } from "@/components/engrave-look";
 import { useOpsOptions } from "./shared";
+import { JobSeen, PhoneJobSheet, runAfterClose, useJobProducts, type JobAction, type JobProduct, type PhoneJob } from "./phone-job";
+import { ImageThumbnail } from "@/components/image-manager/thumbnail";
+import { r2ImageUrl } from "@/lib/r2-image";
 
 type CardMini = { id: string; message: string | null; printed_at: string | null; hand_written_at: string | null; updated_at: string };
 type InsMini = { id: string; status: string; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font?: string | null; commands: string[]; command_details?: Record<string, CommandDetail> | null; via_chat?: boolean; chat_note?: string | null; note?: string | null; sku?: string | null; done_at?: string | null; piece_no?: number | null };
@@ -108,6 +113,15 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
 }) {
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
+  // มือถือ (แบบ A · เจ้าของเลือก 2027-01-01): ชนิดงาน/วันที่/กลุ่มอื่น อยู่ในแผ่น "กรอง" · ขั้นงาน = แถวปุ่มเดียว
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [showTools, setShowTools] = useState(false);
+  /** กด "คำสั่งอื่น" ในแผ่นกรอง = กางรายคำสั่งให้เลือกต่อ (ยังไม่กรอง) */
+  const [cmdPeek, setCmdPeek] = useState(false);
+  const closeFilter = () => { setFilterOpen(false); setCmdPeek(false); };
+  /** ปิดแผ่นก่อนแล้วค่อยเปลี่ยนตัวกรอง — ตัวกรองอยู่ในลิงก์ ส่วนแผ่นถอยประวัติ 1 ก้าวตอนปิด (useBackClose) ทำพร้อมกัน = ตัวกรองหาย */
+  const applyFilter = (fn: () => void) => runAfterClose(closeFilter, fn);
   // ช่วงวันที่ข้างช่องค้นหา (เจ้าของเลือก 2026-12-17 ข้อ 2-4) — แทนตัวเลือก "90 วันล่าสุด" เดิม
   //   ไม่เลือกช่วง = 90 วันล่าสุดเหมือนเดิม (รวมงานค้างเก่า) · เลือกช่วง = โหลดย้อนให้ครอบ แล้วคัดในเครื่อง
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
@@ -140,7 +154,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
     { key: "cmd", label: t("คำสั่งอื่น", "Other commands"), value: kindNum("cmd"), tone: "neutral", icon: <Icon value="a:list-check" intro />, keep: true },
   ];
   // ชิปใต้การ์ด "คำสั่งอื่น" — ซ่อนคำสั่งที่ไม่มีงานในขั้นที่เลือก (ข้อ 2) ยกเว้นตัวที่เลือกอยู่ · กองของเก่า (ไม่มีคำสั่ง "อื่นๆ") โชว์เมื่อมีงาน
-  const cmdOpen = kind === "cmd" || kind.startsWith("cmd:");
+  const cmdOpen = cmdPeek || kind === "cmd" || kind.startsWith("cmd:");
   const cmdChips: StatFilterCard[] = cmdOpen ? [
     { key: "cmd", label: t("ทั้งหมด", "All"), value: kindNum("cmd"), tone: "neutral", keep: true },
     ...[...spec.other, ...(spec.otherBucket === OTHER_BUCKET ? [{ label: OTHER_BUCKET } as KindCommandOption] : [])]
@@ -165,28 +179,59 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
         onChange={(r) => setRange(r.from || r.to ? { from: r.from || r.to, to: r.to || r.from } : null)} />
     </div>
   );
+    const all: StatFilterCard[] = [
+      { key: "open", label: t("ค้างทั้งหมด", "All open"), value: num("open"), tone: "neutral", icon: <Icon value="i:inbox" />, hint: t("ขั้น 1-4 · เลยกำหนดขึ้นก่อน", "Steps 1-4 · overdue first"), keep: true },
+      ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${t(INS_STAGE_INFO[st].label, INS_STAGE_INFO[st].label_en)}`, value: num(`stage_${st}`), tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
+      { key: "engrave_missing", label: t("สลัก แต่ไม่มีชื่อ", "Engrave, no name"), value: num("engrave_missing"), tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: t("ต้องทักลูกค้า", "Message the customer"), keep: true },
+      // ชื่อมีตัวที่เครื่องสลักทำไม่ได้ — ระบบไม่ตัดเอง ต้องถามลูกค้าก่อน (แบบ B ข้อเสนอ 5 · 2026-12-20)
+      { key: "engrave_ask", label: t("ชื่อสลักรอลูกค้าตอบ", "Engraving name: ask customer"), value: num("engrave_ask"), tone: "danger", icon: <Icon value="i:message-circle" />, hint: t("มีตัวที่เครื่องสลักทำไม่ได้", "Has characters the machine can't engrave"), keep: true },
+      { key: "due_soon", label: t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue"), value: num("due_soon"), tone: "danger", icon: <Icon value="i:clock" />, hint: t("งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", "Not done, ships by tomorrow"), keep: true },
+      // สวิตช์ตัดที่แพ็กเปิด (ค่าเริ่ม · 2026-12-16) = กลุ่มไล่ดูย้อนหลัง ไม่ใช่คำเตือน
+      counts.cut_packed === 0
+        ? { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว งานยังไม่เสร็จ", "Packed/shipped, work not done"), value: num("packed_undone"), tone: "danger", icon: <Icon value="i:package" />, hint: t("กันลืมสลัก/การ์ด", "So engraving/cards aren't missed"), keep: true }
+        : { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว ยังไม่ปิดงาน", "Packed/shipped, not closed"), value: num("packed_undone"), tone: "neutral", icon: <Icon value="i:package" />, hint: t("ไม่นับในงานค้าง · ไล่ดูย้อนหลัง", "Not counted as open · for review"), keep: true },
+      { key: "done_today", label: t("เสร็จวันนี้", "Done today"), value: num("done_today"), tone: "success", icon: <Icon value="i:check" />, keep: true },
+      { key: "all", label: t("ทั้งหมด", "All"), value: num("all"), tone: "neutral", keep: true },
+      { key: "hidden", label: t("ไม่ใช่งานพิเศษ", "Not special"), value: num("hidden"), tone: "neutral", icon: <Icon value="i:eye-off" />, hint: t("ซ่อนไว้ · กดดูคืนได้", "Hidden · tap to view"), keep: true },
+    ];
+    const main = all.filter((c) => MAIN_STATS.includes(c.key as GiftInboxTab));
+    const rest = all.filter((c) => !MAIN_STATS.includes(c.key as GiftInboxTab)).map((c) => ({ ...c, keep: c.key === tab }));
+    const restShown = rest.filter((c) => c.keep || (c.value ?? 0) > 0);
+  // ── มือถือ: แถวขั้นงาน (เลื่อนข้าง ไม่โชว์แถบเลื่อน · ของกลาง ScrollTabRow) + ตัวกรองที่เปิดอยู่ ──
+  const dueSoon = all.find((c) => c.key === "due_soon");
+  const chipCards = [...main, ...(tab === "due_soon" || (dueSoon?.value ?? 0) > 0 ? [dueSoon] : []), ...rest.filter((c) => c.key === tab && c.key !== "due_soon")].filter((c): c is StatFilterCard => !!c);
+  const kindLabel = [...kindCards, ...cmdChips].find((c) => c.key === kind)?.label;
+  const filterCount = (kind ? 1 : 0) + (range ? 1 : 0);
+  const offChip = "inline-flex h-8 items-center gap-1 rounded-full bg-sky-50 px-3 text-[12px] font-medium text-sky-700";
+  const phoneChips = (
+    <div className="space-y-2">
+      <ScrollTabRow activeKey={tab} className="gap-1.5" ariaLabel={t("ขั้นงาน", "Steps")}>
+        {chipCards.map((c) => (
+          <button key={c.key} type="button" data-tab-key={c.key} aria-pressed={tab === c.key} onClick={() => onTab(c.key as GiftInboxTab)}
+            className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[13px] ${tab === c.key ? "border-sky-600 bg-sky-600 font-medium text-white" : c.key === "due_soon" ? "border-rose-200 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"}`}>
+            {c.label} <b className="font-semibold tabular-nums">{c.value ?? "…"}</b>
+          </button>
+        ))}
+      </ScrollTabRow>
+      {filterCount > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {kind && <button type="button" onClick={() => onKind("")} className={offChip} aria-label={t("เลิกกรองชนิดงาน", "Clear job type filter")}>{kindLabel ?? kind} <Icon value="i:x" size={12} /></button>}
+          {range && <button type="button" onClick={() => setRange(null)} className={offChip} aria-label={t("ล้างวันที่", "Clear dates")}>{rangeLabel} <Icon value="i:x" size={12} /></button>}
+        </div>
+      )}
+    </div>
+  );
+  const phoneFilterBtn = (
+    <button type="button" onClick={() => setFilterOpen(true)} aria-haspopup="dialog"
+      className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm ${filterCount ? "border-sky-300 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-700"}`}>
+      <Icon value="i:filter" /> {t("กรอง", "Filter")}{filterCount ? ` ${filterCount}` : ""}
+    </button>
+  );
   return (
     <>
+      {!isPhone && <>
       {/* ตัวเลขแบบ B (เจ้าของเลือก 2026-11-27): 3 การ์ดงานที่ต้องทำ + "ดูทั้งหมด" ขยายตัวที่เหลือเป็นแถวเตี้ย · ตัวที่เป็น 0 ไม่โชว์ (ยกเว้นตัวที่เลือกอยู่) */}
       {(() => {
-        const all: StatFilterCard[] = [
-          { key: "open", label: t("ค้างทั้งหมด", "All open"), value: num("open"), tone: "neutral", icon: <Icon value="i:inbox" />, hint: t("ขั้น 1-4 · เลยกำหนดขึ้นก่อน", "Steps 1-4 · overdue first"), keep: true },
-          ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${t(INS_STAGE_INFO[st].label, INS_STAGE_INFO[st].label_en)}`, value: num(`stage_${st}`), tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
-          { key: "engrave_missing", label: t("สลัก แต่ไม่มีชื่อ", "Engrave, no name"), value: num("engrave_missing"), tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: t("ต้องทักลูกค้า", "Message the customer"), keep: true },
-          // ชื่อมีตัวที่เครื่องสลักทำไม่ได้ — ระบบไม่ตัดเอง ต้องถามลูกค้าก่อน (แบบ B ข้อเสนอ 5 · 2026-12-20)
-          { key: "engrave_ask", label: t("ชื่อสลักรอลูกค้าตอบ", "Engraving name: ask customer"), value: num("engrave_ask"), tone: "danger", icon: <Icon value="i:message-circle" />, hint: t("มีตัวที่เครื่องสลักทำไม่ได้", "Has characters the machine can't engrave"), keep: true },
-          { key: "due_soon", label: t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue"), value: num("due_soon"), tone: "danger", icon: <Icon value="i:clock" />, hint: t("งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", "Not done, ships by tomorrow"), keep: true },
-          // สวิตช์ตัดที่แพ็กเปิด (ค่าเริ่ม · 2026-12-16) = กลุ่มไล่ดูย้อนหลัง ไม่ใช่คำเตือน
-          counts.cut_packed === 0
-            ? { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว งานยังไม่เสร็จ", "Packed/shipped, work not done"), value: num("packed_undone"), tone: "danger", icon: <Icon value="i:package" />, hint: t("กันลืมสลัก/การ์ด", "So engraving/cards aren't missed"), keep: true }
-            : { key: "packed_undone", label: t("แพ็ก/ส่งแล้ว ยังไม่ปิดงาน", "Packed/shipped, not closed"), value: num("packed_undone"), tone: "neutral", icon: <Icon value="i:package" />, hint: t("ไม่นับในงานค้าง · ไล่ดูย้อนหลัง", "Not counted as open · for review"), keep: true },
-          { key: "done_today", label: t("เสร็จวันนี้", "Done today"), value: num("done_today"), tone: "success", icon: <Icon value="i:check" />, keep: true },
-          { key: "all", label: t("ทั้งหมด", "All"), value: num("all"), tone: "neutral", keep: true },
-          { key: "hidden", label: t("ไม่ใช่งานพิเศษ", "Not special"), value: num("hidden"), tone: "neutral", icon: <Icon value="i:eye-off" />, hint: t("ซ่อนไว้ · กดดูคืนได้", "Hidden · tap to view"), keep: true },
-        ];
-        const main = all.filter((c) => MAIN_STATS.includes(c.key as GiftInboxTab));
-        const rest = all.filter((c) => !MAIN_STATS.includes(c.key as GiftInboxTab)).map((c) => ({ ...c, keep: c.key === tab }));
-        const restShown = rest.filter((c) => c.keep || (c.value ?? 0) > 0);
         const open = statsOpen || rest.some((c) => c.key === tab);
         return (
           // การ์ดสรุปค้างติดบนตอนเลื่อนตาราง (สเปก 1.3) · ใกล้/เลยกำหนด = ป้ายแดงแยก ไม่ใช่ขั้น (1.2)
@@ -228,7 +273,32 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
           ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> {t("กลับรายการงานพิเศษ", "Back to special jobs")}</button>
           : <button type="button" onClick={() => onTab("hidden")} title={t("ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้", "Orders marked “not special” — check for mistakes; you can mark them special again")} className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> {t("ที่กดไม่ใช่งานพิเศษ", "Marked not special")}{num("hidden") != null ? ` (${num("hidden")})` : ""}</button>}
       </div>
-      <NotesList spec={spec} pullSignal={pullSignal} tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
+      </>}
+      {isPhone && (
+        <BottomSheet open={filterOpen} onClose={closeFilter} title={t("กรองงาน", "Filter jobs")} backKey="ins-filter"
+          footer={<button type="button" onClick={closeFilter} className="h-11 w-full rounded-lg bg-sky-600 text-sm font-medium text-white">{t("ดูรายการ", "Show jobs")}</button>}>
+          <div className="space-y-4">
+            <section>
+              <h3 className="mb-1.5 text-[13px] font-medium text-slate-700">{t("ชนิดงาน", "Job type")}</h3>
+              <StatFilterCards iconTiles showZero value={cmdOpen ? "cmd" : kind} onChange={(k) => (k === "cmd" && (kindNum("cmd") ?? 0) > 0 ? setCmdPeek(true) : applyFilter(() => onKind(k as GiftInboxKind)))} cards={kindCards} />
+              {cmdOpen && cmdChips.length > 1 && <StatFilterCards compact className="mt-2" value={kind} onChange={(k) => applyFilter(() => onKind(k as GiftInboxKind))} cards={cmdChips} />}
+            </section>
+            <section>
+              <h3 className="mb-1.5 text-[13px] font-medium text-slate-700">{t("ช่วงวันที่", "Date range")}</h3>
+              {dateAddon}
+            </section>
+            <section>
+              <h3 className="mb-1.5 text-[13px] font-medium text-slate-700">{t("กลุ่มอื่น", "Other groups")}</h3>
+              <StatFilterCards compact showZero value={tab} onChange={(k) => applyFilter(() => onTab(k as GiftInboxTab))} cards={rest.map((c) => ({ ...c, keep: true }))} />
+            </section>
+            <label className="flex min-h-[44px] items-center gap-2.5 border-t border-slate-100 pt-2 text-sm text-slate-700">
+              <input type="checkbox" checked={showTools} onChange={(e) => setShowTools(e.target.checked)} className="h-5 w-5" />
+              {t("แสดงเครื่องมือตาราง (ตาราง/การ์ด · จัดกลุ่ม · Export)", "Show table tools (table/cards · group · export)")}
+            </label>
+          </div>
+        </BottomSheet>
+      )}
+      <NotesList phone={isPhone ? { chips: phoneChips, filterBtn: phoneFilterBtn, showTools } : null} spec={spec} pullSignal={pullSignal} tab={tab} kind={kind} days={days} range={range} dateField={dateField} searchAddon={dateAddon} onLocalCounts={setLocal} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
     </>
   );
 }
@@ -572,7 +642,9 @@ function GroupPill({ group }: { group: NoteRowGroup }) {
   return <span className={`mt-0.5 inline-block whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ${g.cls}`} title={t("อยู่ในกลุ่มนี้", "In this group")}>{t(g.th, g.en)}</span>;
 }
 
-function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts, pullSignal = 0, spec }: {
+function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCounts, openIns, onCounts, pullSignal = 0, spec, phone }: {
+  /** มือถือ: แถวขั้นงาน + ปุ่มกรอง วางรวมกับช่องค้นหาเป็นแถบเดียว · null = จอคอม */
+  phone: { chips: ReactNode; filterBtn: ReactNode; showTools: boolean } | null;
   pullSignal?: number;
   /** ชุดคำสั่งที่ตั้งเอง (การ์ดชนิดงานตามคำสั่ง) */
   spec: KindSpec;
@@ -590,6 +662,12 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
   const canManage = usePermission("order_ops.manage");
   const t = useT();
   const canDeleteIns = usePermission("order_ops.delete");
+  /** มือถือ: ปุ่ม "ย้อนกลับ" อยู่นานกว่าจอคอม (10 วิ) — ต้องละนิ้วขึ้นไปกดบนจอ */
+  const undoOpts = phone ? { ms: 10_000 } : undefined;
+  /** มือถือ: งานที่เปิดแผ่นรายละเอียดอยู่ + สินค้า/รูปของการ์ดที่วาดอยู่ */
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const closeSheet = () => setSheetId(null);
+  const { products, see } = useJobProducts();
   // ความเร็ว (2026-12-15): โหลดทุกแถวของช่วงวันครั้งเดียว (full=1) แล้วคัดตามการ์ด/แท็บในเครื่อง — กดสลับขึ้นทันที
   //   โหลดใหม่เฉพาะเปลี่ยนช่วงวัน หรือหลังบันทึก · ระหว่างโหลดใหม่ตารางเดิมยังโชว์อยู่ (ไม่ล้างจอ)
   const [allRows, setAllRows] = useState<NoteRow[] | null>(null);
@@ -713,13 +791,19 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
       toast.undo(value ? t(`ซ่อน ${ids.length} ออเดอร์แล้ว (ไม่ใช่งานพิเศษ)`, `Hid ${ids.length} orders (not special)`) : t(`กลับเป็นงานพิเศษ ${ids.length} ออเดอร์`, `${ids.length} orders marked special again`), async () => {
         await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "not_special", order_ids: ids, value: !value }) });
         void load();
-      });
+      }, undoOpts);
     } catch (e) { toast.error((e as Error).message); }
   };
   const setKind = async (r: NoteRow, next: { card: boolean; engrave: boolean } | null) => {
     try {
       await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify(next ? { action: "kind", order_id: r.id, ...next } : { action: "kind", order_id: r.id, reset: true }) });
-      toast.success(next ? t("เปลี่ยนชนิดงานแล้ว", "Job type changed") : t("กลับไปใช้ที่ระบบเดาแล้ว", "Back to the system's guess"));
+      const msg = next ? t("เปลี่ยนชนิดงานแล้ว", "Job type changed") : t("กลับไปใช้ที่ระบบเดาแล้ว", "Back to the system's guess");
+      // มือถือ: นิ้วพลาดง่าย → ย้อนกลับได้ (ข้อ 4 · 2027-01-01)
+      if (phone) toast.undo(msg, async () => {
+        await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify(r.overridden ? { action: "kind", order_id: r.id, card: r.kind.card, engrave: r.kind.engrave } : { action: "kind", order_id: r.id, reset: true }) });
+        void load();
+      }, undoOpts);
+      else toast.success(msg);
       void load();
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -760,7 +844,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
           if (back.length) await gcJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "instructions", ids: back, patch: { status: st } }) });
         }
         void load();
-      });
+      }, undoOpts);
     } catch (e) { toast.error((e as Error).message); }
   };
   const bulkDelete = async (selRows: NoteRow[]) => {
@@ -770,16 +854,28 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
     try {
       await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids }) });
       setResetKey((k) => k + 1); void load();
-      toast.undo(t(`ย้ายคำสั่ง ${ids.length} รายการลงถังขยะแล้ว`, `Moved ${ids.length} instructions to trash`), async () => { await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids, restore: true }) }); void load(); });
+      toast.undo(t(`ย้ายคำสั่ง ${ids.length} รายการลงถังขยะแล้ว`, `Moved ${ids.length} instructions to trash`), async () => { await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids, restore: true }) }); void load(); }, undoOpts);
     } catch (e) { toast.error((e as Error).message); }
   };
   const writeHref = (r: NoteRow) => (r.cards[0] ? `/order-ops/gift-cards/edit?id=${r.cards[0].id}` : `/order-ops/gift-cards/edit?order=${r.id}`);
   const isOrderRow = (r: NoteRow) => !r.id.startsWith("ins:") && !r.id.startsWith("card:");
 
-  const kindMenu = (r: NoteRow) => (
-    <Popover align="right" panelClassName="w-72 p-2 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} title={t("เมนู", "Menu")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:dots-vertical" /></button>}>
+  /** มือถือ: คำสั่งที่จอคอมเป็นไอคอนท้ายแถว ย้ายมาอยู่ในเมนู ⋮ (ปุ่มใหญ่บนการ์ดเหลือปุ่มเดียว) */
+  const phoneActions = (r: NoteRow): JobAction[] => [
+    ...(canEdit && r.work === "none" && !r.not_special && r.engrave.needs_name ? [{ key: "create", icon: "i:plus", label: t("สร้างคำสั่ง", "Create instruction"), on: () => openRow(r) }] : []),
+    ...(r.engrave.needs_name ? [{ key: "chat", icon: "i:message-circle", label: t("ทักแชทลูกค้า", "Message customer"), on: () => setChatFor(r) }] : []),
+    ...(r.kind.card && canEdit && isOrderRow(r) ? [{ key: "card", icon: "i:pencil", label: r.cards.length ? t("เปิดการ์ด", "Open card") : t("เขียนการ์ด", "Write card"), on: () => router.push(writeHref(r)) }] : []),
+    ...(canEdit && isOrderRow(r) && !r.not_special && r.work === "none" ? [{ key: "hide", icon: "i:eye-off", label: t("ไม่ใช่งานพิเศษ", "Not special"), on: () => void setNotSpecial([r], true) }] : []),
+    ...(canDeleteIns && r.instructions.length > 0 ? [{ key: "delete", icon: "i:trash", label: t("ลบคำสั่ง", "Delete instructions"), on: () => void bulkDelete([r]), danger: true }] : []),
+  ];
+  const phoneMenuItems = (r: NoteRow, close: () => void) => phoneActions(r).map((a) => (
+    <button key={a.key} type="button" onClick={() => { close(); a.on?.(); }} className={`flex min-h-[40px] w-full items-center gap-2 rounded px-1 text-left hover:bg-slate-50 ${a.danger ? "text-rose-700" : "text-slate-700"}`}><Icon value={a.icon} /> {a.label}</button>
+  ));
+  const kindMenu = (r: NoteRow, big = false) => (
+    <Popover align="right" panelClassName="w-72 p-2 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} title={t("เมนู", "Menu")} aria-label={t("เมนู", "Menu")} className={`inline-flex items-center justify-center border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 ${big ? "h-11 w-11 rounded-lg" : "h-7 w-7 rounded-md"}`}><Icon value="i:dots-vertical" /></button>}>
       {(close) => (
         <div className="space-y-1">
+          {big && phoneMenuItems(r, close)}
           {isOrderRow(r) && <a href={`/master/platform-orders/${encodeURIComponent(r.id)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded px-1 py-1 text-slate-700 hover:bg-slate-50"><Icon value="i:external-link" /> {t("ดูออเดอร์ (แท็บใหม่)", "View order (new tab)")}</a>}
           {r.instructions.length > 1 && r.instructions.slice(1).map((i, n) => <button key={i.id} type="button" onClick={() => { setOpenFor(r.id); void openExisting(i.id); close(); }} className="block w-full rounded px-1 py-1 text-left text-slate-700 hover:bg-slate-50">{t("เปิดคำสั่งที่", "Open instruction")} {n + 2}{i.sku ? ` (${i.sku})` : ""}</button>)}
           {isOrderRow(r) && <>
@@ -830,6 +926,118 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
     print: (k) => (k === "engrave" ? printEngrave([r]) : printCards([r])),
     done: canEdit && r.instructions.length ? () => void bulkStatus([r], "done") : undefined,
   });
+  /** ปุ่มใหญ่ปุ่มเดียวบนการ์ดมือถือ = งานถัดไปของขั้นนั้น */
+  const phonePrimary = (r: NoteRow): { label: string; icon: string; on: () => void; ask?: boolean } | null => {
+    if (r.not_special) return canEdit && isOrderRow(r) ? { label: t("กลับเป็นงานพิเศษ", "Mark as special again"), icon: "i:arrow-back-up", on: () => void setNotSpecial([r], false) } : null;
+    if (r.engrave.needs_name && (r.stage === "waiting" || r.stage === "incomplete")) return { label: t("ถามชื่อลูกค้า", "Ask customer for the name"), icon: "i:message-circle", on: () => setChatFor(r), ask: true };
+    const act = nextAct(r);
+    if (r.stage === "waiting" && act.create) return { label: t("สร้างคำสั่ง", "Create instruction"), icon: "i:plus", on: act.create };
+    if (r.stage === "incomplete" && canEdit) return { label: t("กรอกช่องที่ขาด", "Fill missing fields"), icon: "i:pencil", on: () => openRow(r, undefined, r.missing?.[0]) };
+    if (r.stage === "print" && act.print) {
+      const k = r.print.engrave_total > r.print.engrave_printed ? "engrave" : "card";
+      return { label: k === "engrave" ? t("พิมพ์ใบสลัก", "Print engrave sheet") : t("พิมพ์การ์ด", "Print card"), icon: "i:printer", on: () => act.print?.(k) };
+    }
+    // ส่ง/แพ็กไปแล้วแต่คำสั่งยังไม่ปิด (stage = null) ก็ต้องกดปิดงานได้จากการ์ด
+    if ((r.stage === "wait" || (!r.stage && r.work === "todo")) && act.done) return { label: t("ทำเสร็จแล้ว", "Mark done"), icon: "i:check", on: act.done };
+    return null;
+  };
+  const missText = (r: NoteRow) => (r.stage === "incomplete" ? r.missing ?? [] : []).map((m) => (m === ENGRAVE_ASK_MISSING ? t(m, "Engraving name: ask customer") : m === "ชื่อที่จะสลัก" ? t(m, "name to engrave") : m)).join(" · ");
+  /** รูปบนการ์ด = ชิ้นที่ต้องสลักก่อน (งานของเรา) ไม่มีค่อยใช้ชิ้นแรกที่มีรูป */
+  const coverOf = (r: NoteRow): { p: JobProduct | undefined; more: number } => {
+    const list = products[r.id] ?? [];
+    const eng = new Set(r.engrave.items.map((i) => i.sku_code));
+    const p = list.find((x) => x.image_key && eng.has(x.sku_code)) ?? list.find((x) => x.image_key) ?? list[0];
+    return { p, more: Math.max(0, list.length - 1) };
+  };
+  const phoneCard = (r: GridRow) => {
+    const p = phonePrimary(r);
+    const miss = missText(r);
+    const cover = coverOf(r);
+    return (
+      <div className="p-3">
+        <JobSeen id={r.id} sku={r.instructions[0]?.sku ?? null} see={see} />
+        <div className="flex gap-3">
+          {/* แตะรูป = เปิดรายละเอียดเหมือนแตะการ์ด (ขยายรูปได้ในแผ่นรายละเอียด) */}
+          <div className="pointer-events-none relative h-16 w-16 shrink-0">
+            <ImageThumbnail url={r2ImageUrl(cover.p?.image_key)} size={64} alt={cover.p?.sku_code ?? ""} />
+            {cover.more > 0 && <span className="absolute -bottom-1 -right-1 rounded-full bg-slate-700 px-1.5 text-[11px] font-medium text-white">+{cover.more}</span>}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start gap-2">
+              <PlatformBadge code={r.platform_code} name={r.platform} size="xs" />
+              {r.brand_name && <span className="min-w-0 truncate text-[12px] text-slate-500">{r.brand_name}</span>}
+              <span className="ml-auto shrink-0"><PackShipPill r={r} /></span>
+            </div>
+            <div className="mt-1 break-all font-mono text-[14px] font-medium text-slate-900">{r.order_no ?? "—"}</div>
+            {/* รหัสของชิ้นสลักอยู่ข้างป้ายงานแล้ว → ไม่โชว์ซ้ำ */}
+            {cover.p && <div className="truncate text-[12px] text-slate-500">{[r.engrave.items.some((i) => i.sku_code === cover.p?.sku_code) ? null : cover.p.sku_code, cover.p.color, cover.p.name].filter(Boolean).join(" · ")}</div>}
+          </div>
+        </div>
+        {r._group && <GroupPill group={r._group} />}
+        <div className="mt-2 space-y-1.5">
+          <WorkCell r={r} compact />
+          <div className={r.engrave.note_check || r.engrave.needs_name ? "" : "line-clamp-3"}><NoteCell r={r} /></div>
+          {miss && <p className="text-[12px] text-amber-800">{t("ขาด: ", "Missing: ")}{miss}</p>}
+          <div className="flex flex-wrap items-center gap-1.5 empty:hidden"><EngraveCountPill r={r} onOpen={canEdit ? () => openEngraveGap(r) : undefined} />{r.stage !== "waiting" && <PrintIcons r={r} />}</div>
+        </div>
+        <div className="mt-3 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          {p
+            ? <button type="button" onClick={p.on} className={`inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg text-sm font-medium ${p.ask ? "border border-rose-300 bg-white text-rose-700 active:bg-rose-50" : "bg-sky-600 text-white active:bg-sky-700"}`}><Icon value={p.icon} /> {p.label}</button>
+            : <span className={`flex-1 text-[13px] ${r.work === "done" ? "text-emerald-700" : "text-slate-400"}`}>{r.work === "done" ? t("งานพิเศษเสร็จแล้ว", "Special work done") : t("ไม่มีงานต้องทำต่อ", "Nothing to do next")}</span>}
+          {kindMenu(r, true)}
+        </div>
+      </div>
+    );
+  };
+  /** แผ่นรายละเอียดงาน (แตะการ์ด · ข้อ 2) */
+  const phoneJob = (): PhoneJob | null => {
+    const r = sheetId ? (allRows ?? []).find((x) => x.id === sheetId) ?? null : null;
+    if (!r) return null;
+    const close = closeSheet;
+    const miss = missText(r);
+    const has = r.instructions.length > 0;
+    const creates = r.stage === "waiting" && !r.engrave.needs_name;
+    return {
+        title: <span className="font-mono">{r.order_no ?? "—"}</span>,
+        subtitle: [r.brand_name ?? r.platform, r.customer_name, fmt(r.ordered_at)].filter(Boolean).join(" · "),
+        status: (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {r.stage && <span className={`text-sm font-medium ${STAGE_TEXT[r.stage]}`}>{t(INS_STAGE_INFO[r.stage].label, INS_STAGE_INFO[r.stage].label_en)}</span>}
+              <PackShipPill r={r} /><EngraveCountPill r={r} />{r.stage !== "waiting" && <PrintIcons r={r} />}
+            </div>
+            <WorkCell r={r} compact />
+            {r.ship_by_at && <p className={`text-[13px] ${overdue(r) ? "text-rose-700" : "text-slate-600"}`}>{t("ต้องส่งภายใน", "Ship by")} {fmt(r.ship_by_at)}</p>}
+            {miss && <p className="text-[13px] text-amber-800">{t("ขาด: ", "Missing: ")}{miss}</p>}
+          </div>),
+        message: (
+          <div className="flex flex-col items-start gap-2">
+            <NoteCell r={r} />
+            {/* ไม่บอกชื่อสลัก = ช่องด้านบนโชว์คำเตือนแทนข้อความ → แผ่นนี้ต้องเห็นข้อความเต็มด้วย */}
+            {r.engrave.needs_name && r.note && <p className="whitespace-pre-line break-words text-[13px] text-amber-900">{r.note}</p>}
+            {r.note && <CopyButton value={r.note} label={t("คัดลอกข้อความ", "Copy message")} />}
+          </div>),
+        products: products[r.id], expectProducts: isOrderRow(r) || !!products[r.id],
+        instructions: has ? (
+          <ul className="space-y-2">{r.instructions.map((i, n) => (
+            <li key={i.id}>
+              <button type="button" onClick={() => runAfterClose(close, () => { setOpenFor(r.id); setFocusField(null); void openExisting(i.id); })} className="flex w-full items-center gap-2 rounded-lg border border-slate-200 p-2.5 text-left text-[13px] active:bg-slate-50">
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  {i.sku && <span className="block font-mono text-[12px] text-slate-500">{i.sku}</span>}
+                  {i.engrave && <span className="block break-words text-slate-900">{t("สลัก", "Engrave")}: <b className="font-medium">{(i.engrave_text ?? "").trim() || t("ยังไม่มีชื่อ", "no name yet")}</b></span>}
+                  {i.commands.map((c) => <span key={c} className="block break-words text-slate-700">{commandSummary(c, i.command_details?.[c])}</span>)}
+                  {i.note && <span className="block whitespace-pre-line break-words text-slate-500">{i.note}</span>}
+                  {!i.sku && !i.engrave && !i.commands.length && !i.note && <span className="block text-slate-500">{t("คำสั่งที่", "Instruction")} {n + 1}</span>}
+                </span>
+                <span className={`shrink-0 text-[12px] ${i.status === "done" ? "text-emerald-700" : "text-amber-800"}`}>{i.status === "done" ? t("เสร็จ", "Done") : t("ยังไม่เสร็จ", "Not done")}</span>
+                <Icon value="i:chevron-right" className="shrink-0 text-slate-400" />
+              </button>
+            </li>))}</ul>) : null,
+        actions: [...phoneActions(r), ...(isOrderRow(r) ? [{ key: "order", icon: "i:external-link", label: t("ดูออเดอร์ (แท็บใหม่)", "View order (new tab)"), href: `/master/platform-orders/${encodeURIComponent(r.id)}`, newTab: true }] : [])],
+        primary: phonePrimary(r),
+        edit: has ? { label: canEdit ? t("แก้ไข", "Edit") : t("ดูคำสั่ง", "View"), on: () => openRow(r) } : creates || !canEdit || r.not_special || r.engrave.needs_name ? null : { label: t("สร้างคำสั่ง", "Create instruction"), on: () => openRow(r) },
+    };
+  };
   const live = useRef({ actions, openRow, openEngraveGap, canEdit, nextAct });
   live.current = { actions, openRow, openEngraveGap, canEdit, nextAct };
   const gridRows = useMemo<GridRow[] | null>(() => {
@@ -897,7 +1105,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
   useEffect(() => { void loadDataTable(); }, []);
 
   if (err) return <ErrorState title={err} onRetry={load} />;
-  if (!rows || !gridRows) return <LoadingState />;
+  if (!rows || !gridRows) return phone ? <div className="space-y-3">{phone.chips}<LoadingState /></div> : <LoadingState />;
   return (
     <>
       {(kind === "engrave" || tab === "engrave_missing") && suggest.length > 0 && (
@@ -926,6 +1134,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         </div>
       )}
       {/* ติ๊กหลายแถว = แถบคำสั่งลอยติดขอบล่างจอ (ตารางกลาง bulkBarPosition="bottom" → ของกลาง BulkActionBar) */}
+      <div style={phone ? { "--dt-sticky-top": "3rem" } as CSSProperties : undefined}>
       <DataTable<GridRow>
         tableId="order-ops-instructions"
         data={gridRows}
@@ -933,7 +1142,24 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         searchableKeys={GRID_SEARCH_KEYS}
         searchPlaceholder={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / product code")}
         // ตารางกลางซ่อนช่องค้นหาในตัวเมื่อหน้าคุมค่าค้นเอง (search=) → วางช่องค้นหาเองไว้หน้าช่องวันที่ (แก้ช่องค้นหาหาย 2026-12-17)
-        searchAddon={<>
+        // มือถือ: ค้นหา + กรอง + ขั้นงาน = แถบเดียวค้างใต้หัวแอป · เลื่อนทั้งหน้า (ไม่มีแถบเลื่อนซ้อนในกล่อง)
+        compactToolbar={!!phone && !phone.showTools}
+        hideCardCheckbox={!!phone}
+        stickyMode={phone ? "page" : "box"}
+        searchAddon={phone ? (
+          <div className="w-full min-w-0 space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><Icon value="i:search" /></span>
+                <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / SKU")}
+                  placeholder={t("ค้นออเดอร์ / ชื่อ / สลัก", "Order / name / engraving")}
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-2 text-base focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              {phone.filterBtn}
+            </div>
+            {phone.chips}
+          </div>
+        ) : <>
           <div className="relative min-w-[200px] max-w-xs flex-1">
             <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"><Icon value="i:search" /></span>
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label={t("ค้นหา", "Search")}
@@ -948,7 +1174,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         bulkBarPosition="bottom"
         bulkUnit={t("ออเดอร์", "orders")}
         selectionResetKey={resetKey}
-        onRowClick={(r) => openRow(r)}
+        onRowClick={(r) => (phone && !r.id.startsWith("card:") ? setSheetId(r.id) : openRow(r))}
         // แถวที่เปิดลิ้นชักอยู่ = ฟ้า + ขีดซ้าย · เลยกำหนดส่ง = พื้นแดงอ่อน (ข้อเสนอ 5)
         rowStyle={(r) => (r.id === openFor && (insFor || insRow)) ? { backgroundColor: "#eff6ff", boxShadow: "inset 3px 0 0 0 #3b82f6" } : fresh.has(r.id) ? { backgroundColor: "#fef9c3", boxShadow: "inset 3px 0 0 0 #eab308" } : overdue(r) ? { backgroundColor: "#fff1f2" } : undefined}
         onVisibleRowsChange={onVisible}
@@ -957,7 +1183,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         exportEntityType="order_instructions"
         exportExtraColumns={[{ key: "customer_name", header: t("ชื่อลูกค้า", "Customer") }, { key: "print_txt", header: t("พิมพ์", "Print") }]}
         // มือถือ = 1 การ์ดต่อออเดอร์ (ข้อเสนอ 3 · การ์ดแบบกำหนดเองของตารางกลาง)
-        renderCard={(r) => (
+        renderCard={phone ? phoneCard : (r) => (
           <div className={`space-y-1.5 p-3 ${!overdue(r) && r.engrave.needs_name ? "bg-rose-50/40" : ""}`}>
             <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="min-w-0 truncate font-mono text-[12px] text-slate-700">{r.order_no}</span>{r._group && <GroupPill group={r._group} />}<span className="flex-1" /><PackShipPill r={r} /></div>
             <WorkCell r={r} compact />
@@ -968,7 +1194,10 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
         )}
         emptyMessage={q ? (searchAll ? t(`ไม่เจอ "${search.trim()}" ในทุกกลุ่ม (ช่วงวันที่ที่เลือก)`, `"${search.trim()}" not found in any group (selected dates)`) : t(`ไม่เจอ "${search.trim()}" ในกลุ่มที่เลือก`, `"${search.trim()}" not found in the selected group`)) : tab === "open" ?t("ไม่มีงานค้าง", "No open jobs") : (INS_STAGES as string[]).includes(tab) ? t(`ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"`, `No jobs in step "${INS_STAGE_INFO[tab as InsStage].label_en}"`) : tab === "no_ins" ? t("ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง", "No orders without an instruction") : tab === "ins_todo" ? t("ไม่มีคำสั่งที่ยังไม่ทำ", "No instructions left to do") : tab === "engrave_missing" ? t("ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ", "No engraving orders missing a name") : tab === "engrave_ask" ? t("ไม่มีชื่อสลักที่รอลูกค้าตอบ", "No engraving names waiting for the customer") : tab === "print_todo" ? t("พิมพ์ครบทุกออเดอร์แล้ว", "Everything is printed") : tab === "done_today" ? t("วันนี้ยังไม่มีคำสั่งที่เสร็จ", "No instructions done today yet") : tab === "due_soon" ? t("ไม่มีงานที่ใกล้กำหนดส่ง", "Nothing due soon") : tab === "packed_undone" ? t("ไม่มีออเดอร์ที่แพ็ก/ส่งแล้วแต่งานยังไม่เสร็จ", "No packed/shipped orders with unfinished work") : tab === "hidden" ? t("ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ", "No orders marked not special yet") : t("ไม่มีรายการในช่วงนี้", "Nothing in this period")}
       />
+      {phone && gridRows.length > 0 && <p className="mt-2 text-center text-[12px] text-slate-400">{t("กดค้างที่งานเพื่อเลือกหลายใบ", "Press and hold a job to select several")}</p>}
+      </div>
 
+      <PhoneJobSheet job={phone ? phoneJob() : null} onClose={closeSheet} />
       {(insFor || insRow) && (
         // กดแถว = ลิ้นชัก (สเปก 7.3 · เจ้าของเลือก 2026-12-05) · key = ใบ → เปลี่ยนใบแล้วฟอร์มเริ่มใหม่
         <InstructionForm key={insRow?.id ?? `new:${openFor ?? ""}:${insFor?.sku ?? ""}`} mode="drawer"

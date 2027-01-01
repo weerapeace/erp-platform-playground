@@ -10,7 +10,8 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { PlaygroundShell } from "@/components/playground-shell";
+import { PlaygroundShell, usePhoneBottomBarOverride } from "@/components/playground-shell";
+import { Popover } from "@/components/popover";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
@@ -65,6 +66,21 @@ export default function InstructionsPage() {
 type Section = "inbox" | "settings";
 const SECTIONS: Section[] = ["inbox", "settings"];
 const KINDS: GiftInboxKind[] = ["", "card", "engrave", "chat", "other"];
+
+/** แถบล่างมือถือของหน้านี้ (แทนเมนูล่างของแอป · ปุ่ม "เมนู" เปิดเมนูแอป) — ออกจากหน้า/ไปแท็บตั้งค่า = เมนูแอปกลับมาเอง */
+function PhoneActionBar({ onCapture, onNew }: { onCapture: () => void; onNew: () => void }) {
+  const t = useT();
+  const { openAppMenu } = usePhoneBottomBarOverride();
+  const cls = "inline-flex h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium";
+  return (
+    <nav aria-label={t("คำสั่งของหน้านี้", "Page actions")} className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t border-slate-200 bg-white px-3 pt-2 md:hidden"
+      style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}>
+      {openAppMenu && <button type="button" onClick={openAppMenu} className={`${cls} border border-slate-200 bg-white text-slate-700`}><Icon value="i:menu-2" /> {t("เมนู", "Menu")}</button>}
+      <button type="button" onClick={onCapture} className={`${cls} min-w-0 flex-1 border border-sky-300 bg-white text-sky-700`}><Icon value="i:camera" /> {t("รูปแชท", "Chat photo")}</button>
+      <button type="button" onClick={onNew} className={`${cls} min-w-0 flex-1 bg-sky-600 text-white`}><Icon value="i:plus" /> {t("คำสั่ง", "New")}</button>
+    </nav>
+  );
+}
 
 function Body() {
   const t = useT();
@@ -134,9 +150,32 @@ function Body() {
     ...(canManage ? [{ key: "settings" as Section, label: t("ตั้งค่า", "Settings"), icon: "i:settings" }] : []),
   ];
 
+  /** เมนู ⋮ บนหัวมือถือ — ปุ่มที่ใช้ไม่บ่อย */
+  const moreItems: { key: string; icon: string; label: string; on: () => void }[] = [
+    { key: "preview", icon: "i:wand", label: t("ทำตัวอย่างให้ลูกค้า", "Make a customer preview"), on: () => router.push("/order-ops/customer-preview") },
+    { key: "design", icon: "i:palette", label: `${t("ออกแบบการ์ด", "Design cards")}${gift.design_open ? ` (${gift.design_open})` : ""}`, on: () => setDesign(true) },
+    ...(canDeleteIns ? [{ key: "trash", icon: "i:trash", label: t("ถังขยะคำสั่ง", "Instruction trash"), on: () => setTrashOpen(true) }] : []),
+    ...(canManage ? [{ key: "settings", icon: "i:settings", label: t("ตั้งค่า", "Settings"), on: () => go("settings") }] : []),
+  ];
+  const iconBtn = "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-50";
+
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+      {/* มือถือ (แบบ A · 2027-01-01): หัวแถวเดียว — ปุ่มใช้ไม่บ่อยอยู่ใน ⋯ · ปุ่มสร้างงานอยู่แถบล่าง */}
+      <div className="mb-2 flex items-center gap-2 md:hidden">
+        {section === "settings" && <button type="button" onClick={() => go("inbox")} aria-label={t("กลับรายการงานพิเศษ", "Back to special jobs")} className={iconBtn}><Icon value="i:arrow-left" /></button>}
+        <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-slate-900">{section === "settings" ? t("ตั้งค่า", "Settings") : t("คำสั่งพิเศษ & การ์ด", "Special orders & cards")}</h1>
+        {section === "inbox" && <>
+          {(canEditIns || canPullPO) && <button type="button" onClick={() => pull.run?.()} disabled={!pull.run || pull.running} aria-label={pull.running ? t("กำลังดึงออเดอร์", "Pulling orders") : t("ดึงออเดอร์ตอนนี้", "Pull orders now")} className={iconBtn}><Icon value="i:refresh" className={pull.running ? "animate-spin motion-reduce:animate-none" : ""} /></button>}
+          <Popover align="right" panelClassName="w-64 p-1.5 text-sm" trigger={(toggle) => <button type="button" onClick={toggle} aria-haspopup="menu" aria-label={t("เพิ่มเติม", "More")} className={iconBtn}><Icon value="i:dots-vertical" /></button>}>
+            {(close) => <>
+              {moreItems.map((m) => <button key={m.key} type="button" onClick={() => { close(); m.on(); }} className="flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-slate-700 active:bg-slate-100"><Icon value={m.icon} /> {m.label}</button>)}
+              {pull.lastPulled && <div className="border-t border-slate-100 px-2.5 pb-1 pt-2">{pull.lastPulled}</div>}
+            </>}
+          </Popover>
+        </>}
+      </div>
+      <div className="mb-2 hidden flex-wrap items-end justify-between gap-2 md:flex">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-slate-900">{t("คำสั่งพิเศษ & การ์ด", "Special orders & cards")}</h1>
           {/* คำอธิบาย: จอคอมโชว์เต็ม (ตัดบรรทัดเอง) · มือถือย่อ 2 บรรทัด + "อ่านเพิ่ม" (ของกลาง ExpandableText · สเปก 7.2 เจ้าของเลือก 2026-12-05) */}
@@ -168,7 +207,7 @@ function Body() {
         <ChatCaptureReview key={capture} captureId={capture === "new" ? null : capture} options={hubOptions} onOptionsChanged={reloadOptions} canEdit={canEditIns} canDelete={canDeleteIns}
           onClose={closeCapture} onDone={() => { closeCapture(); refresh(); }} />
       )}
-      <ScrollTabs activeKey={section} className="mb-3 border-b border-slate-200">
+      <div className="hidden md:block"><ScrollTabs activeKey={section} className="mb-3 border-b border-slate-200">
         {tabs.map((t) => (
           <button key={t.key} type="button" data-tab-key={t.key} onClick={() => go(t.key)}
             className={`-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm ${section === t.key ? "border-sky-600 font-medium text-sky-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}>
@@ -176,9 +215,10 @@ function Body() {
             {!!t.badge && <span className={`rounded-full px-1.5 text-[11px] ${t.danger ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700"}`}>{t.badge}</span>}
           </button>
         ))}
-      </ScrollTabs>
+      </ScrollTabs></div>
       {section === "inbox" && pull.progress}
-      {section === "inbox" && <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} />}
+      {/* เหลือแค่แจ้งล้างข้อมูลทดลอง (ปิดโหมดทดลองแล้ว) = มือถือย้ายไปท้ายรายการ ไม่ดันงานลง */}
+      {section === "inbox" && <div className={summary.trial_mode ? "" : "max-md:hidden"}><TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} /></div>}
       {section === "inbox" ? (
         <GiftInbox key={bump} commandOptions={hubOptions} pullSignal={pullSignal} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
           onTab={(t) => go("inbox", { tab: t === "open" ? "" : t, kind: inboxKind })}
@@ -188,6 +228,8 @@ function Body() {
           <InstructionSettings options={hubOptions} onOptionsChanged={reloadOptions} onChanged={refresh}
             openCommands={() => setOptOpen(true)} openEngrave={() => setEngraveOpen(true)} openInsTrash={() => setTrashOpen(true)} />
         ) : <AccessDenied message={t("ตั้งค่าต้องมีสิทธิ์ order_ops.manage", "Settings need the order_ops.manage permission")} />}
+      {section === "inbox" && summary.trial_mode === 0 && <div className="mt-4 md:hidden"><TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} /></div>}
+      {section === "inbox" && canEditIns && <PhoneActionBar onCapture={() => setCapture("new")} onNew={() => setChatNew(true)} />}
       {designOpen && section === "inbox" && <CardDesignModal open onClose={() => setDesign(false)} onOpenCount={(n) => setGift((x) => ({ ...x, design_open: n }))} />}
       <InstructionTrash open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={refresh} />
       <OptionsManager open={optOpen} onClose={() => setOptOpen(false)} kind="instruction_command" options={hubOptions} onChanged={reloadOptions} />

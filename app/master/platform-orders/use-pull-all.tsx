@@ -26,7 +26,7 @@ const PULL_CSS = `
 `;
 const DOT: Record<string, string> = { success: "bg-emerald-500", warning: "bg-amber-500", danger: "bg-rose-500", muted: "bg-slate-300" };
 
-export function usePullAll({ canManage, onDone, label }: { canManage: boolean; onDone: (sum: { created: number; updated: number }) => void; label?: { th: string; en: string } }): { pullButton: ReactNode; progress: ReactNode; statusDot: ReactNode; lastPulled: ReactNode } {
+export function usePullAll({ canManage, onDone, label }: { canManage: boolean; onDone: (sum: { created: number; updated: number }) => void; label?: { th: string; en: string } }): { pullButton: ReactNode; progress: ReactNode; statusDot: ReactNode; lastPulled: ReactNode; /** สั่งดึงเอง (ปุ่มไอคอนบนมือถือ) — null = ไม่มีสิทธิ์ */ run: (() => void) | null; running: boolean } {
   const toast = useToast();
   const t = useT();
   const [shops, setShops] = useState<LiteShop[] | null>(null);
@@ -84,5 +84,5 @@ export function usePullAll({ canManage, onDone, label }: { canManage: boolean; o
       {lastIso ? t(`ดึงล่าสุด ${new Date(lastIso).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} · ระบบดึงเองทุก 15 นาที`, `Last pulled ${new Date(lastIso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} · auto every 15 min`) : t("ระบบดึงเองทุก 15 นาที", "Auto pull every 15 min")}
     </span>
   ) : null;
-  return { pullButton, progress, statusDot, lastPulled };
+  return { pullButton, progress, statusDot, lastPulled, run: canManage && shops ? () => void pullAll() : null, running };
 }

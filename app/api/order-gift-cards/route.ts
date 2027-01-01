@@ -207,6 +207,41 @@ export async function GET(request: Request): Promise<NextResponse> {
     return NextResponse.json({ card, order, note, draft, siblings, templates, history, kind: note ? classifyNote(note) : null });
   }
 
+  // 📱 สินค้า + รูปของงานที่เห็นบนจอมือถือ (เจ้าของเลือก 2027-01-01 ข้อ 3) — โหลดแยกจากรายการหลัก จอคอมไม่เรียก
+  //   orders = ออเดอร์ (ห้ามใช้ชื่อ ids — ชนกับ ?ids= ของการ์ด) · skus = รหัสในคำสั่งที่ไม่ผูกออเดอร์ · รูป = ปกของ SKU ไม่มีค่อยใช้ปกของรุ่น · อ่านอย่างเดียว
+  if (view === "products") {
+    const ids = [...new Set((sp.get("orders") ?? "").split(",").filter((x) => uuidRe.test(x)))].slice(0, 60);
+    const codes = [...new Set((sp.get("skus") ?? "").split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 60);
+    const { data: its } = ids.length ? await admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", ids).limit(1000) : { data: [] };
+    const items = (its ?? []) as Row[];
+    const SKU_COLS = "id, code, color_th, color, cover_image_r2_key, parent_sku_id";
+    const skuIds = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
+    // ยังไม่จับคู่ → เดารุ่นจากรหัสร้าน (ตัวเดียวกับรายการหลัก/สถานีแพ็ก)
+    const guesses = [...new Set(items.filter((i) => !i.matched_sku_id && !i.matched_parent_sku_id && i.sku_code).flatMap((i) => shopCodeGuesses(String(i.sku_code))))];
+    const [byId, byCode, guessed] = await Promise.all([
+      skuIds.length ? admin.from("skus_v2").select(SKU_COLS).in("id", skuIds) : Promise.resolve({ data: [] }),
+      codes.length || guesses.length ? admin.from("skus_v2").select(SKU_COLS).in("code", [...new Set([...codes, ...guesses])]) : Promise.resolve({ data: [] }),
+      guesses.length ? admin.from("parent_skus_v2").select("id, code").in("code", guesses) : Promise.resolve({ data: [] }),
+    ]);
+    const skuById = new Map(((byId.data ?? []) as Row[]).map((s) => [String(s.id), s]));
+    const skuByCode = new Map(((byCode.data ?? []) as Row[]).map((s) => [String(s.code), s]));
+    const guessId = new Map(((guessed.data ?? []) as Row[]).map((p) => [String(p.code), String(p.id)]));
+    const skuOfItem = (i: Row) => skuById.get(String(i.matched_sku_id)) ?? (i.sku_code && !i.matched_parent_sku_id ? shopCodeGuesses(String(i.sku_code)).map((g) => skuByCode.get(g)).find(Boolean) : undefined);
+    const parentOfItem = (i: Row) => str(i.matched_parent_sku_id) ?? str(skuOfItem(i)?.parent_sku_id)
+      ?? (i.sku_code ? shopCodeGuesses(String(i.sku_code)).map((g) => guessId.get(g)).find(Boolean) ?? null : null);
+    const parentIds = [...new Set([...items.map(parentOfItem), ...[...skuByCode.values()].map((s) => str(s.parent_sku_id))].filter((x): x is string => !!x))];
+    const { data: ps } = parentIds.length ? await admin.from("parent_skus_v2").select("id, cover_image_r2_key").in("id", parentIds) : { data: [] };
+    const parentCover = new Map(((ps ?? []) as Row[]).map((p) => [String(p.id), str(p.cover_image_r2_key)]));
+    const orders: Record<string, Row[]> = Object.fromEntries(ids.map((x) => [x, []]));
+    for (const i of items) {
+      const sku = skuOfItem(i);
+      const pid = parentOfItem(i);
+      orders[String(i.order_id)]?.push({ sku_code: str(i.sku_code) ?? str(sku?.code), name: str(i.name), color: str(sku?.color_th) ?? str(sku?.color), qty: Number(i.qty) || 1, image_key: str(sku?.cover_image_r2_key) ?? (pid ? parentCover.get(pid) ?? null : null) });
+    }
+    const skus = Object.fromEntries([...skuByCode].map(([c, s]) => [c, { sku_code: c, name: null, color: str(s.color_th) ?? str(s.color), qty: 1, image_key: str(s.cover_image_r2_key) ?? parentCover.get(String(s.parent_sku_id)) ?? null }]));
+    return NextResponse.json({ orders, skus });
+  }
+
   // 🔎 ค้นไม่เจอในรายการ → บอกเหตุผล (เจ้าของเลือก 2026-12-17 ข้อ 2): มีเลขออเดอร์นี้ในศูนย์ออเดอร์ไหม · สั่งเมื่อไหร่ (เกินช่วงวันหรือเปล่า)
   //   อ่านอย่างเดียว · ไม่เจอ = found:false
   if (view === "lookup") {

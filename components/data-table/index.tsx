@@ -413,6 +413,13 @@ export interface DataTableProps<T extends Record<string, unknown>> {
    * ปุ่ม/ลิงก์ในการ์ดต้อง stopPropagation เอง (ไม่งั้นกดแล้วเปิดแถวด้วย)
    */
   renderCard?: (row: T, ctx: { selected: boolean }) => React.ReactNode;
+  /**
+   * มือถือ: แถบเครื่องมือเหลือแค่ช่องค้นหา + searchAddon (ซ่อน Filter/ตรึง/Columns/Export …) — หน้าต้องมีทางเปิดกลับเอง
+   * (ส่ง false เมื่อผู้ใช้ขอดูเครื่องมือครบ) · ไม่ใส่ = เหมือนเดิม
+   */
+  compactToolbar?: boolean;
+  /** โหมดการ์ดบนจอสัมผัส: ซ่อนช่องติ๊กจนกว่าจะกดค้างเลือกใบแรก (select-mode กลาง) · เมาส์ = ยังเห็นช่องติ๊กเสมอ */
+  hideCardCheckbox?: boolean;
   /** view เริ่มต้น */
   defaultViewMode?: "table" | "cards";
   /** F30: รายการ field ทั้งหมดที่เลือกกรองได้ (สำหรับปุ่ม "เลือก field กรอง") */
@@ -581,6 +588,8 @@ export function DataTable<T extends Record<string, unknown>>({
   enableCards,
   cardConfig,
   renderCard,
+  compactToolbar = false,
+  hideCardCheckbox = false,
   defaultViewMode = "table",
   filterFieldOptions,
   onSetFilterable,
@@ -654,6 +663,25 @@ export function DataTable<T extends Record<string, unknown>>({
   const [viewMode, setViewMode] = useState<"table" | "cards">(() =>
     (showCardToggle && typeof window !== "undefined" && window.innerWidth < 768) ? "cards" : defaultViewMode
   );
+  // หมุนจอ/ย่อหน้าต่างข้าม 768px = สลับการ์ด↔ตารางเอง (เดิมตัดสินครั้งเดียวตอนเปิดหน้า) · กลับจอกว้าง = โหมดเดิมที่ใช้อยู่ก่อนย่อ
+  const viewModeRef = useRef(viewMode); viewModeRef.current = viewMode;
+  const defaultViewModeRef = useRef(defaultViewMode); defaultViewModeRef.current = defaultViewMode;
+  const wideModeRef = useRef<"table" | "cards" | null>(null);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(max-width: 767px)");
+    if (!mq) return;
+    let raf = 0;
+    const onChange = () => {
+      cancelAnimationFrame(raf);
+      // รอ 1 เฟรม: หน้าที่ส่ง defaultViewMode ตามขนาดจอจะได้ค่าใหม่ก่อน
+      raf = requestAnimationFrame(() => {
+        if (mq.matches) { wideModeRef.current = viewModeRef.current; setViewMode("cards"); }
+        else setViewMode(wideModeRef.current ?? defaultViewModeRef.current);
+      });
+    };
+    mq.addEventListener("change", onChange);
+    return () => { cancelAnimationFrame(raf); mq.removeEventListener("change", onChange); };
+  }, []);
 
   // ---- Admin default layout (Tier 3I) ----
   // โหลด default คอลัมน์/ค่าตั้งจาก server (admin View default)
@@ -1509,6 +1537,7 @@ export function DataTable<T extends Record<string, unknown>>({
   const guardBig = (label: string, run: () => void) => { if (selectedCount > BIG_SELECTION) setBigAsk({ label, run }); else run(); };
   // ติ๊กอยู่แล้ว (เดิม) หรืออยู่ในโหมดเลือก = กดแถว = ติ๊ก (ไม่เปิดรายละเอียด)
   const selMode = showSelectCol && sm.mode;
+  const cardTick = showSelectCol && (selMode || !hideCardCheckbox || typeof window === "undefined" || !(window.matchMedia?.("(pointer: coarse)").matches || navigator.maxTouchPoints > 0));
   const rowSelectClick = showSelectCol && (selMode || selectedCount > 0);
   const orderBuf: string[] = [];   // ลำดับแถวที่วาดรอบนี้ (เติมตอนวาดแถว) → Shift+กด / Ctrl+A ใช้
   renderOrderRef.current = orderBuf;
@@ -1861,7 +1890,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
       {/* Toolbar — ติดหนึบขอบบน (sticky) ให้ปุ่ม Filter/Columns/Export เห็นตลอด
           top = ความสูงของหัวหน้า (ส่งผ่าน --dt-sticky-top) เพื่อเรียงใต้แถบหัวหน้า ไม่ทับกัน */}
-      <div ref={dtToolbarRef} className={`${heightAll ? "relative" : "sticky"} z-30 flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-200 flex-wrap`}
+      <div ref={dtToolbarRef} className={`${heightAll ? "relative" : "sticky"} z-30 flex items-center gap-3 ${compactToolbar ? "px-3 py-2" : "px-4 py-3"} bg-white border-b border-slate-200 flex-wrap`}
         style={{ top: "var(--dt-sticky-top, 0px)" }}>
         {!searchControlled && <div className="relative flex-1 min-w-[200px] max-w-xs">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"><IconSearch /></span>
@@ -1873,6 +1902,7 @@ export function DataTable<T extends Record<string, unknown>>({
           )}
         </div>}
         {searchAddon}
+        {!compactToolbar && <>
         <div className="flex-1" />
 
         {/* Filter — F30: โผล่แม้ยังไม่มี field กรอง ถ้ามีปุ่มเลือก field (onSetFilterable) */}
@@ -2251,6 +2281,7 @@ export function DataTable<T extends Record<string, unknown>>({
             </>
           )}
         </div>}
+        </>}
       </div>
 
       {/* Filter Panel */}
@@ -2422,13 +2453,13 @@ export function DataTable<T extends Record<string, unknown>>({
                     {...(showSelectCol ? sm.pressProps(row.id) : {})}
                     style={own}
                     className={`relative overflow-hidden rounded-xl border transition-colors ${sel ? "border-blue-400 bg-blue-50 ring-1 ring-blue-300" : own ? "border-slate-200" : "border-slate-200 bg-white"} ${isRowClickable || rowSelectClick ? "cursor-pointer hover:border-blue-300" : ""} ${selMode ? "select-none" : ""}`}>
-                    {showSelectCol && (
+                    {cardTick && (
                       <label onClick={e => { e.stopPropagation(); e.preventDefault(); smPick(row.id, e); }} onMouseDown={e => { if (e.shiftKey) e.preventDefault(); }}
                         className="absolute left-0 top-0 z-[1] flex h-10 w-9 cursor-pointer items-center justify-center">
                         <input type="checkbox" className="rounded border-slate-300 text-blue-600" checked={sel} readOnly aria-label="เลือก" />
                       </label>
                     )}
-                    <div className={showSelectCol ? "pl-7" : ""}>{renderCard(row.original, { selected: sel })}</div>
+                    <div className={cardTick ? "pl-7" : ""}>{renderCard(row.original, { selected: sel })}</div>
                   </div>
                 );
               })}
