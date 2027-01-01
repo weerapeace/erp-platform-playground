@@ -7,7 +7,7 @@
 import sharp from "sharp";
 import { aiChat, type UseCtx } from "@/lib/paid-services-server";
 import { r2GetObject } from "@/lib/r2";
-import { PHOTO_READ_KEY, PHOTO_SLOT_LABEL, normalizePhotoRead, photoReadSystem, type PhotoReadResult, type PhotoSlot } from "@/lib/product-photo-read";
+import { PHOTO_SLOT_LABEL, normalizePhotoRead, photoReadSystem, type PhotoReadResult, type PhotoSlot } from "@/lib/product-photo-read";
 
 export const PHOTO_READ_MAX_IMAGES = 6;
 /** รุ่นเริ่มต้น (อ่านรูป · ผู้ดูแลเปลี่ยนได้ที่ศูนย์ AI) */
@@ -33,6 +33,6 @@ export async function readProductPhotos(
     parts.push({ type: "text", text: `[${PHOTO_SLOT_LABEL[im.slot]?.th.replace("รูป", "") ?? "สินค้า"}]` });
     parts.push({ type: "image_url", image_url: { url: await r2Jpeg(im.key), detail: im.slot === "size" ? "high" : "auto" } });
   }
-  const raw = await aiChat(PHOTO_READ_KEY, photoReadSystem(opts.colors ?? [], { type: opts.type, name: opts.name }), parts, 700, DEFAULT_MODEL, ctx);
+  const raw = await aiChat("ai.product_photo_read", photoReadSystem(opts.colors ?? [], { type: opts.type, name: opts.name }), parts, 700, DEFAULT_MODEL, ctx);
   return normalizePhotoRead(raw, opts.colors ?? []);
 }

@@ -217,7 +217,7 @@ export const PAID_SERVICES: PaidService[] = [
   { key: "ai.product_photo_read", modelTier: "read", th: "AI อ่านรูปสินค้าเติมข้อมูล (สี · วัสดุ · จุดเด่น · ขนาด · น้ำหนัก)", en: "Read product photos to fill fields", group: "สินค้า / เว็บร้าน",
     usedAt: "หน้านับสต๊อก → สินค้าใหม่ / หน้ารอรูปสินค้าใหม่ → ปุ่ม \"AI อ่านรูป\" (รูปสินค้า + รายละเอียด + ขนาด ≤6 รูป = 1 ครั้ง) · ค่าที่ได้เป็นสีฟ้า \"AI เดา\" ให้คนยืนยันก่อนบันทึก", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม AI อ่านรูป ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · กรอกช่องเองได้ตามปกติ",
-    costHint: "ประมาณ 0.3–0.8 บาท/ครั้ง (3 รูป · gpt-4.1-mini)", files: ["app/api/ai/product-photo-read/route.ts", "lib/product-photo-read-server.ts"], costProfile: { in: 3500, out: 300 } },
+    costHint: "ประมาณ 0.3–0.8 บาท/ครั้ง (3 รูป · gpt-4.1-mini)", files: ["lib/product-photo-read-server.ts"], costProfile: { in: 3500, out: 300 } },
   { key: "ai.count_voice_fill", th: "AI แยกคำพูดลงช่อง ฟอร์มสินค้าใหม่ (หน้านับสต๊อก)", en: "Voice-to-fields for new product (stock count)", group: "สินค้า / เว็บร้าน",
     usedAt: "หน้านับสต๊อก → สินค้าใหม่ → ปุ่มไมค์ (กดค้างพูด) → แยกลงช่อง ประเภท/ขนาด/วงใน/สี/ราคา ให้ตรวจก่อนบันทึก", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่มไมค์ยังใช้ได้ — ใช้ตัวแยกคำแบบฟรีในเครื่อง (จับคำว่า ขนาด/วงใน/สี/ราคา) แม่นน้อยกว่า",
