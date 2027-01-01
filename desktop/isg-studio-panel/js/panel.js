@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "5"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "6"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -82,7 +82,7 @@ function renderTpl() {
   state.tpl.forEach(function (j) {
     var b = j.status === "building";
     html += '<div class="row"><div class="grow"><div class="t">' + esc(j.title) + "</div>" +
-      '<div class="s">' + esc(j.template_name + " · " + j.size_label + (j.project_name ? " · " + j.project_name : "")) + "</div>" +
+      '<div class="s">' + esc(j.template_name + " · " + j.size_label + (j.pages ? " · อัลบั้ม " + j.pages.length + " แผ่น" : "") + (j.project_name ? " · " + j.project_name : "")) + "</div>" +
       '<div class="s">' + (b ? "กำลังทำ" + (j.machine ? " (" + esc(j.machine) + ")" : "") : "ส่งโดย " + esc(j.requested_by_name || "")) + "</div></div>" +
       '<button class="go" data-tpl="' + j.id + '"' + (state.busy ? " disabled" : "") + ">" + (b ? "ทำใหม่" : "ใส่รูปให้") + "</button></div>";
   });
@@ -98,6 +98,20 @@ async function templateFile(t) {
   await Erp.downloadFile(t.url, f, t.bytes, function (n, all) { say("โหลดเทมเพลตจาก Google Drive… " + (all ? Math.round((n / all) * 100) + "%" : "")); });
   return f;
 }
+/** อัลบั้ม: โหลด PSD ของแต่ละแบบแผ่น + รูปทุกช่อง → ข้อมูลให้ isgAlbum */
+async function albumJob(spec, dir) {
+  var out = { w: spec.album.w, h: spec.album.h, color: spec.color, theme: spec.theme || null, pages: [] }, total = 0, n = 0;
+  spec.album.pages.forEach(function (p) { total += Object.keys(p.photos).length; });
+  for (var i = 0; i < spec.album.pages.length; i++) {
+    var p = spec.album.pages[i], photos = {}, keys = Object.keys(p.photos), tpl = await templateFile(p);
+    for (var k = 0; k < keys.length; k++) {
+      say("โหลดรูป " + (++n) + "/" + total + "…");
+      photos[keys[k]] = (await Erp.download(p.photos[keys[k]], dir, "p" + (i + 1) + "-photo" + keys[k])).replace(/\\/g, "/");
+    }
+    out.pages.push({ tpl: tpl.replace(/\\/g, "/"), words: p.words, photos: photos, cuts: p.cuts });
+  }
+  return out;
+}
 async function buildTpl(id) {
   if (state.busy) return;
   state.busy = id; render();
@@ -108,17 +122,18 @@ async function buildTpl(id) {
     claimed = true;
     var res = await Erp.api("GET", api), spec = res.spec, job = res.data;
     await loadHost();
-    var tpl = await templateFile(spec.template);
-    say("โหลดรูป…");
-    var files = {}, dir = path.join(os.tmpdir(), "isg-studio", id), keys = Object.keys(spec.photos);
+    var dir = path.join(os.tmpdir(), "isg-studio", id), album = spec.album ? await albumJob(spec, dir) : null;
+    var tpl = album ? "" : await templateFile(spec.template);
+    if (!album) say("โหลดรูป…");
+    var files = {}, keys = album ? [] : Object.keys(spec.photos);
     for (var i = 0; i < keys.length; i++) files[keys[i]] = (await Erp.download(spec.photos[keys[i]], dir, "photo" + keys[i])).replace(/\\/g, "/");
-    say("ใส่รูปลงแบบ… (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)");
+    say(album ? "ใส่รูปและต่อแผ่น " + album.pages.length + " แผ่น… ใช้เวลาหลายนาที (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)" : "ใส่รูปลงแบบ… (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)");
     var outDir = path.join(OUT_ROOT, safeName(job.project_name || "งานจากเทมเพลต"));
     fs.mkdirSync(outDir, { recursive: true });
     var outPath = freePath(outDir, safeName(spec.name), ".psd");
-    var r = await host("isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color, theme: spec.theme || null }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
+    var r = await host(album ? "isgAlbum(" + J(album) + "," + J(outPath.replace(/\\/g, "/")) + ")" : "isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color, theme: spec.theme || null }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
     if (!r || !r.ok) throw new Error((r && r.error) || "Photoshop ไม่ตอบ");
-    remember(id, { kind: "tpl", path: r.path || outPath, title: job.title + " · " + job.size_label, project: job.project_name });
+    remember(id, { kind: "tpl", album: album ? { w: album.w, n: album.pages.length } : null, path: r.path || outPath, title: job.title + " · " + job.size_label, project: job.project_name });
     await uploadPsd(id, r.path || outPath, r.missing || []);
     claimed = false;
     var notes = (r.missing && r.missing.length ? ["เครื่องนี้ไม่มีฟอนต์ " + r.missing.join(", ")] : []).concat(r.warnings || []);
@@ -287,6 +302,21 @@ async function saveBack(id) {
   finally { state.busy = null; render(); }
 }
 
+/** อัลบั้ม: ตัดผืนยาวเป็น PNG ทีละแผ่น → ส่งทุกแผ่นให้ตรวจเรียงซ้าย → ขวา */
+async function sendPages(id, r, base) {
+  var p = await host("isgExportPages(" + J(r.path.replace(/\\/g, "/")) + "," + J(base.replace(/\\/g, "/")) + "," + r.album.w + ")"), ids = [];
+  if (!p.ok) throw new Error(p.error || "บันทึก PNG ไม่สำเร็จ");
+  for (var i = 0; i < p.files.length; i++) {
+    say("ส่ง PNG แผ่น " + (i + 1) + "/" + p.files.length + "…");
+    var a = await Erp.postFile("/api/assets", p.files[i], { title: (r.title || "Album") + " แผ่น " + (i + 1), tags: "Studio final", source: "studio" });
+    if (!a.data || !a.data.id) throw new Error("คลังรูปไม่ส่งรหัสกลับมา");
+    ids.push(a.data.id);
+  }
+  await Erp.api("PATCH", jobApi(id), { action: "png", png_asset_ids: ids });
+  remember(id, { pngAt: new Date().toISOString() });
+  say("ส่ง PNG ครบ " + ids.length + " แผ่นแล้ว — ดูได้ในแท็บ \"งานที่ส่งไป\" บนเว็บ", "ok");
+}
+
 async function sendPng(id) {
   var r = readLocal()[id];
   if (!r || !r.path) return;
@@ -297,6 +327,7 @@ async function sendPng(id) {
     var out = path.join(os.tmpdir(), "isg-studio", id + "-final.png");
     fs.mkdirSync(path.dirname(out), { recursive: true });
     say("บันทึก PNG…");
+    if (r.album) { await sendPages(id, r, out.replace(/-final\.png$/, "-page")); return; }
     var p = await host("isgExportPng(" + J(r.path.replace(/\\/g, "/")) + "," + J(out.replace(/\\/g, "/")) + ")");
     if (!p.ok) throw new Error(p.error || "บันทึก PNG ไม่สำเร็จ");
     say("ส่ง PNG เข้าคลังรูป…");

@@ -15,7 +15,7 @@ import { isSafeR2Key } from "@/lib/r2";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, type PsAction, type PsJobStatus } from "@/lib/creative-studio-ps";
-import { PSD_JOBS_TABLE, canEditJob, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
+import { ALBUM_MAX, PSD_JOBS_TABLE, albumPage, canEditJob, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
 import { toneCurves } from "@/lib/studio-themes";
 import { resolveJobTheme } from "@/lib/studio-themes-server";
 import { loadPsdJobs, loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
@@ -41,9 +41,19 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   if (!tpl || !size) return bad("ไม่พบเทมเพลตของงานนี้", 404);
   const spec = {
     v: 1, name: `${job.title} ${size.label.replace(/:/g, "x")}`, template: { code: tpl.code, version: tpl.version_no, size: size.key, file_id: size.psd_file_id, bytes: size.psd_bytes, url: psdDownloadHref(size.psd_file_id, tpl.code) },
+    album: job.pages && size.pages ? {
+      w: size.w, h: size.h,
+      pages: job.pages.map(({ uid, page }) => {
+        const type = size.pages?.find((p) => p.key === page);
+        if (!type) return null;
+        const d = albumPage(uid, type, job);
+        return { uid, file_id: type.psd_file_id, bytes: type.psd_bytes, url: psdDownloadHref(type.psd_file_id, `${tpl.code} ${type.key}`), words: d.words, photos: Object.fromEntries(Object.entries(d.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), cuts: Object.fromEntries(Object.entries(d.photos).map(([n, p]) => [n, { blur: p.blur ?? null, zoom: p.zoom ?? 100 }])) };
+      }),
+    } : null,
     photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color ?? job.theme?.colors.main ?? null,
     theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) },
   };
+  if (job.pages && (!spec.album || spec.album.pages.some((p) => !p))) return bad("แบบแผ่นของงานนี้ไม่มีในเทมเพลตแล้ว ทำงานใหม่จากเว็บ", 409);
   return NextResponse.json({ data: job, spec, error: null });
 }
 
@@ -80,11 +90,14 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
       Object.assign(patch, { psd_file_id: body.psd_file_id, psd_link: `https://drive.google.com/file/d/${body.psd_file_id}/view`, psd_bytes: meta.size ?? null, fonts_missing: cleanFontList(body.fonts_missing ?? before.fonts_missing), error: null });
     } else if (action === "fail") Object.assign(patch, { error: String(body.error ?? "").trim().slice(0, 300) || "ใส่รูปลงเทมเพลตไม่สำเร็จ", ...(body.fonts_missing ? { fonts_missing: cleanFontList(body.fonts_missing) } : {}) });
     else if (action === "png") {
-      if (!isUuid(body.png_asset_id)) return bad("ไม่พบรูป PNG ที่อัปขึ้นคลัง");
-      const { data: a } = await admin.from("assets").select("id, r2_key").eq("id", body.png_asset_id).maybeSingle();
-      const asset = a as { id: string; r2_key: string | null } | null;
-      if (!asset?.r2_key) return bad("ไม่พบรูป PNG ในคลัง", 404);
-      Object.assign(patch, { png_asset_id: asset.id, png_url: asset.r2_key, png_at: now });
+      // อัลบั้มส่งมาทีละหลายแผ่น (png_asset_ids เรียงซ้าย → ขวา) · แผ่นเดียวส่ง png_asset_id
+      const list: unknown[] = Array.isArray(body.png_asset_ids) ? body.png_asset_ids : [body.png_asset_id];
+      if (!list.length || list.length > ALBUM_MAX || !list.every(isUuid)) return bad("ไม่พบรูป PNG ที่อัปขึ้นคลัง");
+      const { data: a } = await admin.from("assets").select("id, r2_key").in("id", list as string[]);
+      const found = new Map(((a ?? []) as { id: string; r2_key: string | null }[]).map((x) => [x.id, x.r2_key]));
+      const pngs = (list as string[]).map((x) => ({ id: x, key: found.get(x) ?? null }));
+      if (pngs.some((x) => !x.key)) return bad("ไม่พบรูป PNG ในคลัง", 404);
+      Object.assign(patch, { png_asset_id: pngs[0].id, png_url: pngs[0].key, png_at: now, page_pngs: before.pages ? pngs : null });
     } else if (action === "requeue") Object.assign(patch, { claimed_by: null, claimed_at: null, machine: null, error: null });
   }
   // กันสองเครื่องรับงานเดียวกันพร้อมกัน: เขียนเฉพาะตอนสถานะยังเท่าเดิม

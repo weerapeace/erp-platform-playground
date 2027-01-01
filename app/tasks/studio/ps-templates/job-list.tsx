@@ -52,10 +52,14 @@ export function TplJobList({ canEdit, canManage, onUse }: { canEdit: boolean; ca
                   <img src={r2ImageUrl(j.png_url ?? first?.key, 160) ?? ""} alt="" className="h-16 w-12 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
                   <div className="min-w-0 flex-1 basis-56">
                     <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-slate-800">{j.title}</span><ToneChip tone={st.tone}>{t(st.th, STATUS_EN[j.status])}</ToneChip></div>
-                    <div className="text-[12px] text-slate-500">{t(j.template_name, j.template_name_en || j.template_name)} · {j.size_label}{j.project_name ? ` · ${j.project_name}` : ""}</div>
+                    <div className="text-[12px] text-slate-500">{t(j.template_name, j.template_name_en || j.template_name)} · {j.size_label}{j.pages ? t(` · ${j.pages.length} แผ่น`, ` · ${j.pages.length} pages`) : ""}{j.project_name ? ` · ${j.project_name}` : ""}</div>
                     <div className="text-[12px] text-slate-500">{t("ส่ง", "Sent")} {when(j.created_at)}{j.requested_by_name ? ` · ${j.requested_by_name}` : ""}{j.machine && j.status !== "queued" ? ` · ${j.machine}` : ""}</div>
                     {j.error && <div className="text-[12px] text-rose-600">{j.error}</div>}
                     {j.fonts_missing.length > 0 && <div className="text-[12px] text-amber-700">{t("เครื่องนั้นไม่มีฟอนต์", "Fonts missing on that computer")}: {j.fonts_missing.join(", ")}</div>}
+                    {j.page_pngs.length > 1 && <div className="mt-1 flex gap-1 overflow-x-auto">{j.page_pngs.map((k, i) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <a key={k} href={r2ImageUrl(k) ?? ""} target="_blank" rel="noreferrer" title={t(`แผ่น ${i + 1}`, `Page ${i + 1}`)} className="shrink-0"><img src={r2ImageUrl(k, 160) ?? ""} alt={t(`แผ่น ${i + 1}`, `Page ${i + 1}`)} className="h-16 rounded border border-slate-200" /></a>
+                    ))}</div>}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
                     {j.psd_link && <a className={BTN} href={j.psd_link} target="_blank" rel="noreferrer"><Icon name="open" /> {t("เปิดใน Drive", "Open in Drive")}</a>}

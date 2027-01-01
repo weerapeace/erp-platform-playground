@@ -39,16 +39,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!ed.ok) return bad(ed.error);
   const z = cleanTplSizes(body.sizes);
   if (!z.ok) return bad(z.error);
-  for (const s of z.sizes) {
-    const meta = await driveFileMeta(s.psd_file_id).catch(() => null);
-    if (!meta) return bad(`ไม่พบไฟล์ PSD ขนาด ${s.label} ใน Google Drive`, 404);
-    s.psd_bytes = meta.size ?? s.psd_bytes;
+  // อัลบั้ม = PSD ต่อแผ่น + ไฟล์ตัวอย่างทั้งชุด · ตรวจทุกไฟล์
+  const files = z.sizes.flatMap((s) => [{ at: s as { psd_file_id: string; psd_bytes: number | null }, label: s.label }, ...(s.pages ?? []).map((p) => ({ at: p as { psd_file_id: string; psd_bytes: number | null }, label: `${s.label} ${p.label}` }))]);
+  const metas = await Promise.all(files.map((f) => driveFileMeta(f.at.psd_file_id).catch(() => null)));
+  for (let i = 0; i < files.length; i++) {
+    const meta = metas[i];
+    if (!meta) return bad(`ไม่พบไฟล์ PSD ${files[i].label} ใน Google Drive`, 404);
+    files[i].at.psd_bytes = meta.size ?? files[i].at.psd_bytes;
   }
   const admin = supabaseAdmin();
   const { data: last } = await admin.from(PSD_TEMPLATES_TABLE).select("version_no").eq("code", code).order("version_no", { ascending: false }).limit(1).maybeSingle();
   const version = (Number((last as { version_no?: number } | null)?.version_no) || 0) + 1;
   const source = ["claude", "codex", "staff"].includes(String(body.source)) ? String(body.source) : "claude";
-  const { data: ins, error } = await admin.from(PSD_TEMPLATES_TABLE).insert({ code, version_no: version, ...ed.patch, sizes: z.sizes, status: "draft", source, submitted_by: await requestUserId(request) }).select("id").single();
+  const { data: ins, error } = await admin.from(PSD_TEMPLATES_TABLE).insert({ code, version_no: version, ...ed.patch, kind: z.sizes[0].pages ? "album" : "single", sizes: z.sizes, status: "draft", source, submitted_by: await requestUserId(request) }).select("id").single();
   if (error || !ins) return bad(friendlyDbError(error?.message ?? ""));
   const id = (ins as { id: string }).id;
   await writeAuditFor(request, admin, { action: "create", entityType: PSD_TEMPLATES_TABLE, entityId: id, metadata: { code, version_no: version, name: ed.patch.name, source, sizes: z.sizes.map((s) => s.key) } });

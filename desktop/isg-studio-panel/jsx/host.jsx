@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "5"; }
+function isgVersion() { return "6"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -445,21 +445,31 @@ var TP=(function(){
    var w=px(t.width),h=px(t.height),k=Math.max(W/w,H/h);t.resizeImage(new UnitValue(Math.max(W,Math.round(w*k)),"px"),new UnitValue(Math.max(H,Math.round(h*k)),"px"),72,ResampleMethod.BICUBIC);t.resizeCanvas(new UnitValue(W,"px"),new UnitValue(H,"px"),AnchorPosition.MIDDLECENTER);
    l=t.activeLayer.duplicate(doc,ElementPlacement.PLACEATBEGINNING)}finally{if(t)t.close(SaveOptions.DONOTSAVECHANGES);if(mine)src.close(SaveOptions.DONOTSAVECHANGES)}
   app.activeDocument=doc;l=doc.layers[0];l.name="รูปที่โยนเข้ามา";var b=B(l);if(b[0]!==0||b[1]!==0)l.translate(-b[0],-b[1]);return l}
+ // ─── ช่องไดคัต (ชื่อเลเยอร์มี "(ไดคัต เบลอ n)"): รูปพื้นใส วางเต็มความสูง ชิดล่าง + เบลอเคลื่อนไหวแนวนอน · ตัวเลขต้องตรงกับ drawCut ใน album-render.ts ───
+ var MOT="เบลอเคลื่อนไหว",CUTW=0.66,CUTH=0.8,BLURW=0.13;
+ function cutOf(n){var m=/\(ไดคัต เบลอ (\d+)\)/.exec(n);return m?Number(m[1]):null}
+ function putCut(doc,file,zoom){var W=px(doc.width),H=px(doc.height),n=app.documents.length,src=app.open(new File(file)),mine=app.documents.length>n,t=null,l;
+  try{app.activeDocument=src;t=src.duplicate("slot-cut",true);if(t.mode!==DocumentMode.RGB)t.changeMode(ChangeMode.RGB);if(t.bitsPerChannel!==BitsPerChannelType.EIGHT)t.bitsPerChannel=BitsPerChannelType.EIGHT;
+   if(t.activeLayer.isBackgroundLayer)t.activeLayer.isBackgroundLayer=false;try{t.convertProfile("sRGB IEC61966-2.1",Intent.RELATIVECOLORIMETRIC,true,true)}catch(x){}try{t.trim(TrimType.TRANSPARENT)}catch(x){}
+   var w=px(t.width),h=px(t.height),k=Math.min(W*CUTW/w,H*CUTH/h)*(zoom||100)/100;t.resizeImage(new UnitValue(Math.max(1,Math.round(w*k)),"px"),new UnitValue(Math.max(1,Math.round(h*k)),"px"),72,ResampleMethod.BICUBIC);
+   l=t.activeLayer.duplicate(doc,ElementPlacement.PLACEATBEGINNING)}finally{if(t)t.close(SaveOptions.DONOTSAVECHANGES);if(mine)src.close(SaveOptions.DONOTSAVECHANGES)}
+  app.activeDocument=doc;l=doc.layers[0];l.name="รูปที่โยนเข้ามา";var b=B(l);l.translate((W-b[0]-b[2])/2,H-b[3]);return l}
+ function motion(so,a){var l=photoOf(so);if(!l)return;l.opacity=100;a=Math.max(0,Math.min(100,a))/100;if(a<0.02)return;var m=l.duplicate();m.name=MOT;m.move(l,ElementPlacement.PLACEAFTER);so.activeLayer=m;m.applyMotionBlur(0,Math.max(1,Math.min(999,Math.round(a*BLURW*px(so.width)))));l.opacity=Math.round(100-75*a)}
  // ตรวจรูปเสียเป็นแผ่น (Photoshop 2027): เทียบสัดส่วนสีของช่องรูปข้างใน กับภาพที่ไฟล์หลักเก็บไว้ · 0 = เหมือน · เกิน BADPIC = เสีย
  var BADPIC=0.05;
  function bins(d){var o=[],i,j,n=0;for(i=0;i<3;i++){var g=d.channels[i].histogram,q=[],m=0;for(j=0;j<16;j++)q.push(0);for(j=0;j<256;j++){q[j>>4]+=g[j];m+=g[j]}for(j=0;j<16;j++)q[j]/=Math.max(1,m);o.push(q)}return o}
  function small(d){var k=480/px(d.width);d.resizeImage(new UnitValue(480,"px"),new UnitValue(Math.max(1,Math.round(px(d.height)*k)),"px"),72,ResampleMethod.NEARESTNEIGHBOR)}
- function binsOfSlot(so){var d=so.duplicate("slot-chk",true);try{small(d);return bins(d)}finally{d.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=so}}
- function binsOfLayer(doc,layer){var d=app.documents.add(doc.width,doc.height,72,"slot-chk",NewDocumentMode.RGB,DocumentFill.TRANSPARENT);try{app.activeDocument=doc;var l=layer.duplicate(d,ElementPlacement.PLACEATBEGINNING);app.activeDocument=d;if(l.grouped)l.grouped=false;l.visible=true;l.opacity=100;l.rasterize(RasterizeType.ENTIRELAYER);d.revealAll();small(d);
-   var e=new ActionDescriptor(),r=new ActionReference(),q=new ActionReference();r.putProperty(c("Chnl"),c("fsel"));e.putReference(c("null"),r);q.putEnumerated(c("Chnl"),c("Chnl"),c("Trsp"));e.putReference(c("T   "),q);d.activeLayer=d.layers[0];executeAction(c("setd"),e,DialogModes.NO);return bins(d)}finally{d.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}}
+ function selAlpha(d){var e=new ActionDescriptor(),r=new ActionReference(),q=new ActionReference();r.putProperty(c("Chnl"),c("fsel"));e.putReference(c("null"),r);q.putEnumerated(c("Chnl"),c("Chnl"),c("Trsp"));e.putReference(c("T   "),q);d.activeLayer=d.layers[0];executeAction(c("setd"),e,DialogModes.NO)}
+ function binsOfSlot(so){var d=so.duplicate("slot-chk",true);try{small(d);if(!d.activeLayer.isBackgroundLayer)selAlpha(d);return bins(d)}finally{d.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=so}}
+ function binsOfLayer(doc,layer){var d=app.documents.add(doc.width,doc.height,72,"slot-chk",NewDocumentMode.RGB,DocumentFill.TRANSPARENT);try{app.activeDocument=doc;var l=layer.duplicate(d,ElementPlacement.PLACEATBEGINNING);app.activeDocument=d;if(l.grouped)l.grouped=false;l.visible=true;l.opacity=100;l.rasterize(RasterizeType.ENTIRELAYER);d.revealAll();small(d);selAlpha(d);return bins(d)}finally{d.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}}
  function diff(a,b){var w=0;for(var i=0;i<3;i++){var x=0;for(var j=0;j<16;j++)x+=Math.abs(a[i][j]-b[i][j]);w=Math.max(w,x/2)}return w}
  // ใส่รูปลง Smart Object — ทุกจุดที่ใช้รูปเดียวกันเปลี่ยนพร้อมกัน ตำแหน่ง/เกรดสี/เอฟเฟกต์อยู่ครบ
- function fill(doc,layer,file,th){for(var go=0;go<3;go++){var want=fillOnce(doc,layer,go?null:file,th),bad=diff(want,binsOfLayer(doc,layer));if(bad<=BADPIC)return bad}throw new Error("Photoshop แสดงรูปในช่องเพี้ยน ลองปิดเปิด Photoshop แล้วทำใหม่: "+layer.name)}
- function fillOnce(doc,layer,file,th){var want;app.activeDocument=doc;doc.activeLayer=layer;var n=app.documents.length;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument;
+ function fill(doc,layer,file,th,cut){for(var go=0;go<3;go++){var want=fillOnce(doc,layer,go?null:file,th,cut),bad=diff(want,binsOfLayer(doc,layer));if(bad<=BADPIC)return bad}throw new Error("Photoshop แสดงรูปในช่องเพี้ยน ลองปิดเปิด Photoshop แล้วทำใหม่: "+layer.name)}
+ function fillOnce(doc,layer,file,th,cut){var want,dflt=cutOf(layer.name),isCut=dflt!==null;cut=cut||{};app.activeDocument=doc;doc.activeLayer=layer;var n=app.documents.length;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument;
   if(app.documents.length===n||so===doc)throw new Error("เปิดช่องรูปไม่ได้: "+layer.name);
-  try{for(var i=so.layers.length-1;i>=0;i--){var nm=so.layers[i].name;if((file&&nm==="รูปที่โยนเข้ามา")||nm===TONE||nm===SATN||(file&&nm===ORIG))so.layers[i].remove()}
+  try{var hold=null;if(file&&isCut){hold=so.artLayers.add();hold.name="_ที่วาง"}for(var i=so.layers.length-1;i>=0;i--){var nm=so.layers[i].name;if((file&&nm==="รูปที่โยนเข้ามา")||nm===MOT||nm===TONE||nm===SATN||(file&&nm===ORIG))so.layers[i].remove()}
    if(!file){var og=null;for(i=0;i<so.layers.length;i++)if(so.layers[i].name===ORIG)og=so.layers[i];if(og){var old=photoOf(so);if(old)old.remove();og.name="รูปที่โยนเข้ามา";og.visible=true}}
-   if(file)putPhoto(so,file);if(th)tone(so,th);want=binsOfSlot(so);
+   if(file){if(isCut){putCut(so,file,cut.zoom);hold.remove()}else putPhoto(so,file)}if(th)tone(so,th);if(isCut)motion(so,cut.blur===undefined||cut.blur===null?dflt:cut.blur);want=binsOfSlot(so);
    so.close(SaveOptions.SAVECHANGES)}catch(e){try{so.close(SaveOptions.DONOTSAVECHANGES)}catch(x){}throw e}
   app.activeDocument=doc;return want}
  // fx = { ps, track } ฟอนต์ของธีม (ไม่มี = ฟอนต์ของแบบ) · กติกาย่อ/ขยายต้องตรงกับ drawText ใน preview-render.ts
@@ -500,12 +510,12 @@ var TP=(function(){
   if(th){var g={second:[],mid:[],main:[]},all=r.main.slice(0);for(i=0;i<r.texts.length;i++)if(colorRole(r.texts[i].name)==="mid")all.push(r.texts[i]);for(i=0;i<all.length;i++){role=colorRole(all[i].name);if(role)g[role].push(all[i])}
    setColor(doc,g.main,isHex.test(v.color||"")?v.color:th.colors.main);setColor(doc,g.second,th.colors.second);setColor(doc,g.mid,th.colors.mid)}
   else if(v.color&&isHex.test(v.color)&&(!r.color||v.color.replace("#","").toLowerCase()!==r.color.replace("#","").toLowerCase()))setColor(doc,r.main,v.color);
-  for(k in r.slots)if((v.files&&v.files[k])||th)fill(doc,r.slots[k],v.files?v.files[k]:null,th);
+  for(k in r.slots)if((v.files&&v.files[k])||th)fill(doc,r.slots[k],v.files?v.files[k]:null,th,v.cuts?v.cuts[k]:null);
   return no}
  // ใส่ตามชื่อเลเยอร์ (แผง ISG Studio / คิวจากเว็บ): words = { "<ชื่อเลเยอร์>": "คำ" }
  function applyNamed(doc,r,v){var i,k,w=[],no=[];for(i=0;i<r.texts.length;i++){w.push(undefined);if(v.words&&v.words.hasOwnProperty(r.texts[i].name))w[i]=v.words[r.texts[i].name]}
-  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme}))}
- return {check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
+  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme,cuts:v.cuts}))}
+ return {putCut:putCut,motion:motion,check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
 /** เปิด PSD เทมเพลต (สำเนาในเครื่อง) → ใส่รูป/คำ/สี → บันทึกเป็นไฟล์งานใหม่ ค้างเปิดไว้ให้แก้ต่อ
     job = { words: { "<ชื่อเลเยอร์>": "คำ" }, color: "#rrggbb" | null, theme: ค่าธีมจากเว็บ | null } · files = { "1": path } */
 function isgTemplate(tplPath, job, files, outPath) {
@@ -529,5 +539,84 @@ function isgTemplate(tplPath, job, files, outPath) {
     return isgJson({ ok: false, error: String(e.message || e), line: e.line || null });
   } finally {
     app.preferences.rulerUnits = oldRU; app.preferences.typeUnits = oldTU; app.displayDialogs = oldDlg;
+  }
+}
+
+/* ---------- อัลบั้มหลายแผ่นต่อกัน (2027-01-01) ----------
+   แต่ละแผ่น = PSD ของตัวเอง → ใส่คำ/รูป/สี → ก๊อป 3 กลุ่ม (ตัวหนังสือ · คน · พื้น) มาเรียงในผืนยาวผืนเดียว
+   รูปที่วางเลยขอบแผ่นจึงไปโผล่แผ่นข้าง ๆ เอง ไม่ว่าจะสลับลำดับแผ่นอย่างไร */
+function isgAlbum(job, outPath) {
+  var oldRU = app.preferences.rulerUnits, oldTU = app.preferences.typeUnits, oldDlg = app.displayDialogs, doc = null, pg = null, src = null;
+  var GROUPS = ["ตัวหนังสือ", "คน", "พื้น"], W = job.w, H = job.h, N = job.pages.length, warn = [], missing = [], i, k, g, hold = {};
+  function add(list, more) { for (var j = 0; j < more.length; j++) { var has = false; for (var m = 0; m < list.length; m++) if (list[m] === more[j]) has = true; if (!has) list.push(more[j]); } }
+  function byId(id) { var d = new ActionDescriptor(), r = new ActionReference(); r.putIdentifier(cid("Lyr "), id); d.putReference(cid("null"), r); d.putBoolean(cid("MkVs"), false); executeAction(cid("slct"), d, DialogModes.NO); }
+  /* ขอบของ 4 มุมไฟล์ฝัง (ไม่ขึ้นกับว่ามองเห็นแค่ไหน) ใช้เป็นหมุดจัดตำแหน่ง */
+  function corner(l) { var r = new ActionReference(); r.putIdentifier(sid("layer"), l.id); var t = executeActionGet(r).getObjectValue(sid("smartObjectMore")).getList(sid("transform")); return [t.getDouble(0), t.getDouble(1)]; }
+  function first(set, test) { for (var q = 0; q < set.layers.length; q++) { var l = set.layers[q], f = l.typename === "LayerSet" ? first(l, test) : test(l) ? l : null; if (f) return f; } return null; }
+  function mark(set) { var so = first(set, function (l) { return l.kind === LayerKind.SMARTOBJECT; }); if (so) return corner(so); var b = first(set, function () { return true; }).bounds; return [px(b[0]), px(b[1])]; }
+  try {
+    app.preferences.rulerUnits = Units.PIXELS; app.preferences.typeUnits = TypeUnits.PIXELS; app.displayDialogs = DialogModes.NO;
+    if (!N || W * N > 30000) return isgJson({ ok: false, error: "จำนวนแผ่นไม่ถูกต้อง" });
+    doc = app.documents.add(new UnitValue(W * N, "px"), new UnitValue(H, "px"), 72, "ISG album", NewDocumentMode.RGB, DocumentFill.WHITE);
+    for (g = 2; g >= 0; g--) { var set = doc.layerSets.add(); set.name = GROUPS[g]; var z = set.artLayers.add(); z.name = "_ที่วาง"; hold[GROUPS[g]] = z.id; }
+    for (i = 0; i < N; i++) {
+      var p = job.pages[i], f = new File(p.tpl);
+      if (!f.exists) throw new Error("ไม่พบไฟล์ของแผ่น " + (i + 1));
+      src = app.open(f); pg = src.duplicate("ISG page " + (i + 1), false); src.close(SaveOptions.DONOTSAVECHANGES); src = null; app.activeDocument = pg;
+      var r = TP.scan(pg);
+      add(warn, TP.applyNamed(pg, r, { words: p.words || {}, color: job.color, theme: job.theme || null, files: p.photos || {}, cuts: p.cuts || {} }));
+      add(missing, TP.fonts(r));
+      /* แบบแผ่นเดียวกันใช้ซ้ำได้: แยกไฟล์ฝังให้เป็นคนละชิ้น ไม่งั้นแก้แผ่นหนึ่งแล้วอีกแผ่นเปลี่ยนตาม */
+      for (k in r.slots) { if (!r.slots[k] || !r.slots[k].id) continue; var so = r.slots[k], nm = so.name; byId(so.id); executeAction(sid("placedLayerMakeCopy"), undefined, DialogModes.NO); pg.activeLayer.name = nm; so.remove(); }
+      for (g = 2; g >= 0; g--) {
+        app.activeDocument = pg; var s1 = pg.layerSets.getByName(GROUPS[g]), want = mark(s1);
+        app.activeDocument = doc; byId(hold[GROUPS[g]]); app.activeDocument = pg; byId(s1.id);
+        var d = new ActionDescriptor(), a = new ActionReference(), b = new ActionReference();
+        a.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), a); b.putName(cid("Dcmn"), doc.name); d.putReference(cid("T   "), b); d.putInteger(cid("Vrsn"), 5);
+        executeAction(cid("Dplc"), d, DialogModes.NO);
+        app.activeDocument = doc; var c1 = doc.activeLayer, got = mark(c1);
+        if (c1.parent.name !== GROUPS[g]) throw new Error("วางแผ่นผิดกลุ่ม");
+        c1.translate(want[0] + W * i - got[0], want[1] - got[1]); c1.name = "แผ่น " + (i + 1);
+      }
+      pg.close(SaveOptions.DONOTSAVECHANGES); pg = null;
+    }
+    app.activeDocument = doc;
+    for (g = 0; g < 3; g++) { byId(hold[GROUPS[g]]); doc.activeLayer.remove(); }
+    for (i = doc.layers.length - 1; i >= 0; i--) if (doc.layers[i].typename !== "LayerSet") { if (doc.layers[i].isBackgroundLayer) doc.layers[i].isBackgroundLayer = false; doc.layers[i].remove(); }
+    for (i = 1; i < N; i++) doc.guides.add(Direction.VERTICAL, new UnitValue(W * i, "px"));
+    var o = new PhotoshopSaveOptions(); o.layers = true; o.embedColorProfile = true;
+    var out = new File(outPath); if (!out.parent.exists) out.parent.create();
+    doc.saveAs(out, o, false);
+    return isgJson({ ok: true, path: doc.fullName.fsName, missing: missing, warnings: warn, pages: N });
+  } catch (e) {
+    try { if (src) src.close(SaveOptions.DONOTSAVECHANGES); } catch (x1) { }
+    try { if (pg) pg.close(SaveOptions.DONOTSAVECHANGES); } catch (x2) { }
+    try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (x3) { }
+    return isgJson({ ok: false, error: String(e.message || e), line: e.line || null });
+  } finally {
+    app.preferences.rulerUnits = oldRU; app.preferences.typeUnits = oldTU; app.displayDialogs = oldDlg;
+  }
+}
+
+/** ตัดผืนยาวเป็น PNG ทีละแผ่น → outBase-1.png … */
+function isgExportPages(path, outBase, pageW) {
+  var f = new File(path), d = null, opened = false, flat = null, list = [], oldRU = app.preferences.rulerUnits, keep = app.documents.length ? app.activeDocument : null;
+  for (var i = 0; i < app.documents.length; i++) { try { if (app.documents[i].fullName.fsName === f.fsName) d = app.documents[i]; } catch (e) { } }
+  try {
+    app.preferences.rulerUnits = Units.PIXELS;
+    if (!d) { if (!f.exists) return isgJson({ ok: false, error: "ไม่พบไฟล์ PSD ในเครื่อง" }); d = app.open(f); opened = true; }
+    app.activeDocument = d; flat = d.duplicate("ISG export", true); app.activeDocument = flat; flat.flatten();
+    var n = Math.round(px(flat.width) / pageW), h = px(flat.height);
+    if (Math.abs(px(flat.width) - n * pageW) > 1) return isgJson({ ok: false, error: "ความกว้างของไฟล์เปลี่ยนไป ตัดแผ่นไม่ได้ (ห้าม Crop ผืนยาว)" });
+    for (i = 0; i < n; i++) {
+      app.activeDocument = flat; var one = flat.duplicate("ISG export page", true);
+      try { one.crop([new UnitValue(pageW * i, "px"), new UnitValue(0, "px"), new UnitValue(pageW * (i + 1), "px"), new UnitValue(h, "px")]); var o = new PNGSaveOptions(); o.compression = 6; o.interlaced = false; one.saveAs(new File(outBase + "-" + (i + 1) + ".png"), o, true, Extension.LOWERCASE); list.push(outBase + "-" + (i + 1) + ".png"); }
+      finally { one.close(SaveOptions.DONOTSAVECHANGES); }
+    }
+    return isgJson({ ok: true, files: list });
+  } catch (e) { return isgJson({ ok: false, error: String(e.message || e) }); }
+  finally {
+    if (flat) flat.close(SaveOptions.DONOTSAVECHANGES); if (opened && d) d.close(SaveOptions.DONOTSAVECHANGES);
+    if (keep) { try { app.activeDocument = keep; } catch (e) { } } app.preferences.rulerUnits = oldRU;
   }
 }

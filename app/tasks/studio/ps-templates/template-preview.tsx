@@ -10,11 +10,11 @@ import type { AppliedTheme } from "@/lib/studio-themes";
 import { renderPreview } from "./preview-render";
 
 const docs = new Map<string, Promise<PreviewDoc>>();
-function loadDoc(id: string, size: TplSize): Promise<PreviewDoc> {
+export function loadDoc(id: string, size: Pick<TplSize, "key" | "preview_key">, page?: string): Promise<PreviewDoc> {
   const k = size.preview_key as string;
   let p = docs.get(k);
   if (!p) {
-    p = apiFetch(`/api/studio/psd-templates/${id}/preview?size=${size.key}`).then(async (r) => { const j = await r.json(); if (!r.ok || j.v !== 1) throw new Error(j.error || "preview"); return j as PreviewDoc; });
+    p = apiFetch(`/api/studio/psd-templates/${id}/preview?size=${size.key}${page ? `&page=${page}` : ""}`).then(async (r) => { const j = await r.json(); if (!r.ok || j.v !== 1) throw new Error(j.error || "preview"); return j as PreviewDoc; });
     p.catch(() => docs.delete(k));
     docs.set(k, p);
   }

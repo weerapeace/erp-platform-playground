@@ -70,6 +70,7 @@ function partOf(label: string, w: WordSet): string | null {
   if (/หัวเรื่องบน|คอลเลกชัน 1/.test(label)) return w.top;
   if (/หัวเรื่องล่าง|คอลเลกชัน 2/.test(label)) return w.bottom;
   if (/คำกลาง/.test(label)) return w.mid;
+  if (/หัวเรื่องปก/.test(label)) return [w.top, w.bottom].filter(Boolean).join(" ");
   const big = /ตัวอักษรสติกเกอร์ ([123])/.exec(label);
   if (big) return w.big[Number(big[1]) - 1];
   return /ตัวพิมพ์แนวตั้ง/.test(label) ? w.line : null;

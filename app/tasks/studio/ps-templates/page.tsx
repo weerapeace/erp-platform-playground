@@ -8,7 +8,7 @@
  */
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -20,11 +20,13 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { PsdJob, PsdTemplate } from "@/lib/studio-psd-templates";
 import { studioWrite, useStudioData } from "../use-studio";
-import { TemplateDetail, draftOfJob, newDraft, type Draft } from "./template-detail";
+import { draftOfJob, newDraft, type Draft } from "./detail-parts";
+import { TemplateDetail } from "./template-detail";
 import { TplJobList } from "./job-list";
 import { useTemplates } from "./use-ps-templates";
 import { useThemes } from "../themes/use-themes";
 
+const AlbumDetail = dynamic(() => import("./album-detail").then((m) => m.AlbumDetail), { ssr: false, loading: () => <div className="p-3"><LoadingState rows={5} /></div> });
 const LessonModal = dynamic(() => import("./template-modals").then((m) => m.LessonModal), { ssr: false });
 const EditTemplateModal = dynamic(() => import("./template-modals").then((m) => m.EditTemplateModal), { ssr: false });
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50";
@@ -45,6 +47,10 @@ function PsTemplatesPage() {
 
   const shown = api.rows.filter((r) => `${r.name} ${r.name_en ?? ""} ${r.note ?? ""} ${r.code}`.toLowerCase().includes(q.trim().toLowerCase()));
   const tpl = api.rows.find((r) => r.id === active) ?? null;
+  // ร่างเปล่าต้องนิ่งระหว่างวาดหน้า (อัลบั้มสุ่มรหัสแผ่นให้)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const blank = useMemo(() => (tpl ? newDraft(tpl) : null), [tpl?.id]);
+  const Detail = tpl?.kind === "album" ? AlbumDetail : TemplateDetail;
   const act = async (fn: () => Promise<void>) => { try { await fn(); await api.reload(); } catch (e) { toast.error((e as Error).message); } };
   const patch = (id: string, action: string) => studioWrite<{ replaced?: string[] }>(`/api/studio/psd-templates/${id}`, "PATCH", { action });
   const approve = (x: PsdTemplate) => act(async () => {
@@ -78,7 +84,7 @@ function PsTemplatesPage() {
               <img src={r2ImageUrl(r.sizes[0]?.cover_key, 480) ?? ""} alt="" loading="lazy" className="aspect-[3/4] w-full bg-slate-100 object-cover" />
               <span className="block p-2">
                 <span className="block text-sm font-medium text-slate-800">{t(r.name, r.name_en || r.name)}</span>
-                <span className="block text-[12px] text-slate-500">{t(`ใช้ ${r.sizes[0]?.slots.length ?? 0} รูป`, `${r.sizes[0]?.slots.length ?? 0} photo(s)`)} · {r.sizes.map((s) => s.label).join(" ")}</span>
+                <span className="block text-[12px] text-slate-500">{r.kind === "album" ? t(`อัลบั้ม ${r.sizes[0]?.pages?.length ?? 0} แบบแผ่น`, `Album, ${r.sizes[0]?.pages?.length ?? 0} page designs`) : t(`ใช้ ${r.sizes[0]?.slots.length ?? 0} รูป`, `${r.sizes[0]?.slots.length ?? 0} photo(s)`)} · {r.sizes.map((s) => s.label).join(" ")}</span>
                 {r.status === "draft" && !trash && <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{t("ร่าง รออนุมัติ", "Draft")}{r.version_no > 1 ? t(` · รุ่น ${r.version_no}`, ` · v${r.version_no}`) : ""}</span>}
               </span>
             </button>
@@ -101,14 +107,14 @@ function PsTemplatesPage() {
       </div>
       <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "templates" | "jobs")} items={[{ key: "templates", label: t("เทมเพลต", "Templates") }, { key: "jobs", label: t("งานที่ส่งไป", "Sent jobs") }]} />
       {tab === "jobs" ? <TplJobList canEdit={api.can.edit} canManage={api.can.manage} onUse={useJob} /> : (
-        <ListDetailLayout ids={trash ? [] : shown.map((r) => r.id)} activeId={tpl && !trash ? tpl.id : null} onActivate={setActive} storageKey="studio-ps-templates" detailWidth="minmax(420px,50%)"
+        <ListDetailLayout ids={trash ? [] : shown.map((r) => r.id)} activeId={tpl && !trash ? tpl.id : null} onActivate={setActive} storageKey="studio-ps-templates" detailWidth={tpl?.kind === "album" ? "minmax(560px,70%)" : "minmax(420px,50%)"}
           mobileTitle={tpl ? t(tpl.name, tpl.name_en || tpl.name) : undefined} emptyDetail={t("เลือกแบบทางซ้ายเพื่อใส่รูป", "Pick a design on the left to add photos")}
           toolbar={<div className="flex items-center gap-2">
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาเทมเพลต", "Search templates")} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
             {api.can.edit && <button type="button" className={BTN} onClick={() => { setTrash((v) => !v); setActive(null); }}><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}</button>}
           </div>}
           list={list}
-          detail={tpl && <TemplateDetail key={tpl.id} tpl={tpl} draft={drafts[tpl.id] ?? newDraft(tpl)} onDraft={(d) => setDrafts((x) => ({ ...x, [tpl.id]: d }))} can={api.can} projects={studio.data.rows} themes={themes.rows}
+          detail={tpl && blank && <Detail key={tpl.id} tpl={tpl} draft={drafts[tpl.id] ?? blank} onDraft={(d) => setDrafts((x) => ({ ...x, [tpl.id]: d }))} can={api.can} projects={studio.data.rows} themes={themes.rows}
             onSent={() => undefined} onLesson={() => setPop("lesson")} onEdit={() => setPop("edit")} onApprove={() => void approve(tpl)} onUnpublish={() => void unpublish(tpl)} onDelete={() => void remove(tpl)} />} />
       )}
       {tpl && pop === "lesson" && <LessonModal tpl={tpl} onClose={() => setPop(null)} />}

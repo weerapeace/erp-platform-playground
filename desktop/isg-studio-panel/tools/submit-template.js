@@ -14,14 +14,16 @@ function check(dir) {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(m.code || "")) bad.push("code ใช้ได้เฉพาะ a-z 0-9 และขีดกลาง");
   if (!m.name || !m.name_en) bad.push("ต้องมี name และ name_en");
   if (!Array.isArray(m.sizes) || !m.sizes.length) bad.push("ต้องมีอย่างน้อย 1 ขนาด");
-  (m.sizes || []).forEach(function (s) {
-    if (!s.slots || !s.slots.length) bad.push(s.key + ": ไม่มีช่องรูป [รูป 1]");
+  // อัลบั้ม (sizes[].pages) = ตรวจทุกแผ่นเหมือนขนาดปกติ · ตัวขนาดเองมีแค่ PSD ตัวอย่างทั้งชุด + ปก
+  (m.sizes || []).reduce(function (a, s) { return a.concat([s], (s.pages || []).map(function (p) { p.at = s.key + "/" + p.key; return p; })); }, []).forEach(function (s) {
+    if (!s.pages && (!s.slots || !s.slots.length)) bad.push((s.at || s.key) + ": ไม่มีช่องรูป [รูป 1]");
     [["psd", "8BPS", 0], ["cover", "\xff\xd8", 4e6], ["preview", "{", 4e6]].forEach(function (x) {
+      if (s.pages && x[0] === "preview") return;
       var f = s[x[0]] && at(s[x[0]]);
-      if (!f || !fs.existsSync(f)) return bad.push(s.key + ": ไม่พบไฟล์ " + x[0]);
+      if (!f || !fs.existsSync(f)) return bad.push((s.at || s.key) + ": ไม่พบไฟล์ " + x[0]);
       var fd = fs.openSync(f, "r"), b = Buffer.alloc(x[1].length); fs.readSync(fd, b, 0, b.length, 0); fs.closeSync(fd);
-      if (b.toString("latin1") !== x[1]) bad.push(s.key + ": ไฟล์ " + x[0] + " ผิดชนิด");
-      if (x[2] && fs.statSync(f).size > x[2]) bad.push(s.key + ": ไฟล์ " + x[0] + " ใหญ่เกิน 4 MB");
+      if (b.toString("latin1") !== x[1]) bad.push((s.at || s.key) + ": ไฟล์ " + x[0] + " ผิดชนิด");
+      if (x[2] && fs.statSync(f).size > x[2]) bad.push((s.at || s.key) + ": ไฟล์ " + x[0] + " ใหญ่เกิน 4 MB");
       s[x[0]] = f;
     });
   });
@@ -45,13 +47,19 @@ async function main() {
     old = (await Erp.api("GET", "/api/studio/psd-templates")).data.filter(function (x) { return x.code === r.m.code; }).sort(function (a, b) { return b.version_no - a.version_no; })[0];
     keep.forEach(function (k) { if (!old || !old.sizes.some(function (z) { return z.key === k; }) || !r.m.sizes.some(function (z) { return z.key === k; })) throw new Error("ใช้ไฟล์เดิมไม่ได้: ไม่มีขนาด " + k + " ในคลังหรือใน manifest"); });
   }
+  var send = async function (s, name) {
+    var d = await Erp.api("POST", "/api/studio/psd-templates/drive", { filename: r.m.code + " " + name });
+    var id = await Erp.uploadResumable(d.data.upload_url, s.psd, function (n, all) { process.stdout.write("\r" + name + " ขึ้น Drive " + Math.round((n / all) * 100) + "%  "); });
+    var up = async function (kind, type) { return s[kind] ? (await Erp.api("POST", "/api/studio/psd-templates/files?kind=" + kind, fs.readFileSync(s[kind]), { "Content-Type": type })).data.key : null; };
+    var o = { key: s.key, label: s.label, label_en: s.label_en, psd_file_id: id, cover_key: await up("cover", "image/jpeg"), preview_key: await up("preview", "application/json"), slots: s.slots, texts: s.texts, color: s.color };
+    console.log("เสร็จ");
+    return o;
+  };
   for (var s of r.m.sizes) {
     if (keep.indexOf(s.key) >= 0) { sizes.push(old.sizes.filter(function (z) { return z.key === s.key; })[0]); console.log(s.key + " ใช้ไฟล์เดิม (รุ่น " + old.version_no + ")"); continue; }
-    var d = await Erp.api("POST", "/api/studio/psd-templates/drive", { filename: r.m.code + " " + s.key });
-    var id = await Erp.uploadResumable(d.data.upload_url, s.psd, function (n, all) { process.stdout.write("\r" + s.key + " ขึ้น Drive " + Math.round((n / all) * 100) + "%  "); });
-    var up = async function (kind, type) { return (await Erp.api("POST", "/api/studio/psd-templates/files?kind=" + kind, fs.readFileSync(s[kind]), { "Content-Type": type })).data.key; };
-    sizes.push({ key: s.key, label: s.label, w: s.w, h: s.h, psd_file_id: id, cover_key: await up("cover", "image/jpeg"), preview_key: await up("preview", "application/json"), slots: s.slots, texts: s.texts, color: s.color, fonts: s.fonts });
-    console.log("เสร็จ");
+    var one = Object.assign(await send(s, s.key), { w: s.w, h: s.h, fonts: s.fonts });
+    if (s.pages) { one.pages = []; for (var p of s.pages) one.pages.push(await send(p, s.key + " " + p.key)); }
+    sizes.push(one);
   }
   var m = r.m, out = await Erp.api("POST", "/api/studio/psd-templates", { code: m.code, name: m.name, name_en: m.name_en, note: m.note, note_en: m.note_en, lesson: m.lesson, source: m.source || "claude", sizes: sizes });
   console.log("ส่งเป็นร่างแล้ว: " + out.data.name + " รุ่น " + out.data.version_no + " → " + Erp.ERP_URL + "/tasks/studio/ps-templates");

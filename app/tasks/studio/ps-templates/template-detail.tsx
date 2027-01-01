@@ -1,7 +1,6 @@
 "use client";
 
 /** 🖼 แผงใช้เทมเพลต: เลือกขนาด → ใส่รูป → เลือกคำ → สีหลัก → ส่งไป Photoshop หรือโหลด PSD จาก Google Drive */
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -9,8 +8,6 @@ import { useToast } from "@/components/toast";
 import { Choice } from "@/components/choice";
 import { AssetPicker } from "@/components/asset-picker";
 import { SkuPicker } from "@/components/pickers";
-import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
-import { SearchableSelect } from "@/components/searchable-select";
 import { ListDetailBody, ListDetailFooter } from "@/components/list-detail-layout";
 import { ImageDropBox, resizeAndCap, useUploadResize } from "@/components/upload-resize";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -18,18 +15,12 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { psdDownloadHref, type JobPhoto, type PsdJob, type PsdTemplate } from "@/lib/studio-psd-templates";
-import { bkkToday, mergeTheme, sortFestivals, themeWhen, type StudioTheme } from "@/lib/studio-themes";
+import type { StudioTheme } from "@/lib/studio-themes";
 import { studioWrite } from "../use-studio";
-import { WhenBadge } from "../themes/when-badge";
+import { BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
 import { TemplatePreview } from "./template-preview";
 import { WordBank } from "./word-bank";
 import type { TplCan } from "./use-ps-templates";
-
-const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
-const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-violet-500 focus:outline-none";
-export type Draft = { jobId: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string; brand_theme_id: string; festival_id: string };
-export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "" });
-export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: j.photos, words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "" });
 
 export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
   tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
@@ -47,9 +38,7 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
   const project = projects.find((p) => p.id === draft.project_id) ?? null;
   const set = (p: Partial<Draft>) => onDraft({ ...draft, ...p });
   useEffect(() => { setSlot("1"); setMore(false); }, [tpl.id]);
-  const brandThemes = themes.filter((x) => x.kind === "brand"), festivals = sortFestivals(themes.filter((x) => x.kind === "festival"), bkkToday());
-  const brandTheme = brandThemes.find((x) => x.id === draft.brand_theme_id) ?? null, festival = festivals.find((x) => x.id === draft.festival_id) ?? null, theme = mergeTheme(brandTheme, festival);
-  const themeWords = [...(festival?.words ?? []), ...(brandTheme?.words ?? [])];
+  const th = useDraftTheme(themes, draft), { brandTheme, festival, theme, themeWords } = th;
 
   const putPhotos = (add: Record<string, JobPhoto>) => {
     const photos = { ...draft.photos, ...add };
@@ -108,35 +97,12 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
   return (
     <>
       <ListDetailBody className="space-y-4 p-3">
-        <div className="flex flex-wrap items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold text-slate-800">{t(tpl.name, tpl.name_en || tpl.name)}{tpl.status === "draft" && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-800">{t("ร่าง รออนุมัติ", "Draft, waiting for approval")}</span>}</h2>
-            {tpl.note && <p className="text-[13px] text-slate-500">{t(tpl.note, tpl.note_en || tpl.note)}</p>}
-          </div>
-          {tpl.lesson.length > 0 && <button type="button" className={BTN} onClick={onLesson}><Icon name="sparkles" /> {t("สอนทำ", "How it's made")}</button>}
-        </div>
-        {(can.edit || can.approve) && (
-          <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            {can.approve && tpl.status === "draft" && <button type="button" onClick={onApprove} className="rounded-lg bg-emerald-600 px-3 py-1 font-medium text-white hover:bg-emerald-700">{t("เปิดให้ทีมใช้", "Make available to the team")}</button>}
-            {can.approve && tpl.status === "live" && <button type="button" onClick={onUnpublish} className="text-slate-500 hover:text-violet-700">{t("เอากลับเป็นร่าง", "Turn back into a draft")}</button>}
-            {can.edit && <button type="button" onClick={onEdit} className="text-slate-500 hover:text-violet-700"><Icon name="edit" /> {t("แก้ชื่อ/คำอธิบาย", "Edit details")}</button>}
-            {can.edit && (tpl.status === "draft" || can.approve) && <button type="button" onClick={onDelete} className="text-rose-600 hover:underline"><Icon name="trash" /> {t("ลบ", "Delete")}</button>}
-          </div>
-        )}
-        {draft.jobId && <p className="rounded-lg bg-sky-50 p-2 text-[13px] text-sky-800">{t("กำลังแก้งานที่ส่งไว้", "Editing a job you already sent")} · <button type="button" className="underline" onClick={() => onDraft(newDraft(tpl))}>{t("เริ่มงานใหม่แทน", "Start a new job instead")}</button></p>}
+        <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => onDraft(newDraft(tpl))} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
 
         <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
         <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} />
 
-        {can.edit && themes.length > 0 && <section className="space-y-1.5">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("ธีม (ไม่เลือกก็ได้)", "Theme (optional)")}</h3><Link href="/tasks/studio/themes" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700"><Icon name="palette" /> {t("ตั้งธีมประจำ", "Set up themes")}</Link></div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0 text-[12px] text-slate-500">{t("แบรนด์", "Brand")}<SearchableSelect value={brandTheme?.id ?? ""} onChange={(v) => set({ brand_theme_id: v, color: null })} options={[{ value: "", label: t("ไม่ใช้", "None") }, ...brandThemes.map((x) => ({ value: x.id, label: t(x.name, x.name_en || x.name) }))]} /></div>
-            <div className="min-w-0 text-[12px] text-slate-500">{t("เทศกาล", "Festival")}<SearchableSelect value={festival?.id ?? ""} onChange={(v) => set({ festival_id: v, color: null })} options={[{ value: "", label: t("ไม่ใช้", "None") }, ...festivals.map((x) => ({ value: x.id, label: `${t(x.name, x.name_en || x.name)}${themeWhen(x, bkkToday()).when === "now" ? t(" · ช่วงนี้", " · now") : ""}` }))]} /></div>
-          </div>
-          {festival && <WhenBadge theme={festival} />}
-          {brandTheme && festival && <p className="text-[12px] text-slate-500">{festival.font_from_brand ? t("สีและแสงตามเทศกาล ฟอนต์ตามแบรนด์", "Festival colours and light, brand fonts") : t("ใช้ทั้งสี แสง และฟอนต์ตามเทศกาล", "Colours, light and fonts all come from the festival")}</p>}
-        </section>}
+        {can.edit && themes.length > 0 && <ThemePick th={th} draft={draft} set={set} />}
 
         {can.edit && <section className="space-y-2">
           <h3 className="text-sm font-semibold text-slate-700">{t("1. ใส่รูป", "1. Add photos")}</h3>
@@ -184,16 +150,9 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
           {more && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{rest.map(field)}</div>}
         </section>}
 
-        {can.edit && <section className="space-y-2">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("3. สีหลัก", "3. Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? theme?.colors.main ?? size.color ?? "#fff" }} />
-            {draft.color && <button type="button" className="text-[12px] text-slate-500 hover:text-violet-700" onClick={() => set({ color: null })}>{theme ? t("ใช้สีของธีม", "Use the theme colour") : t("ใช้สีของแบบ", "Use the original colour")}</button>}</div>
-          <ColorFamilyPicker set="general" value={draft.color ? { color: draft.color, th: "", en: "" } : null} allowClear={false} onChange={(v) => set({ color: v ? v.color.toLowerCase() : null })} />
-        </section>}
+        {can.edit && <ColorPick draft={draft} set={set} theme={th.theme} base={size.color} />}
 
-        {can.edit && <section className="grid gap-2 sm:grid-cols-2">
-          <label className="text-[12px] text-slate-500">{t("ชื่องาน", "Job name")}<input className={IN} maxLength={80} value={draft.title} placeholder={t(tpl.name, tpl.name_en || tpl.name)} onChange={(e) => set({ title: e.target.value })} /></label>
-          <div className="text-[12px] text-slate-500">{t("โปรเจกต์ (ไม่เลือกก็ได้)", "Project (optional)")}<SearchableSelect value={draft.project_id} placeholder={t("ไม่ผูกโปรเจกต์", "No project")} onChange={(v) => set({ project_id: v })} options={[{ value: "", label: t("ไม่ผูกโปรเจกต์", "No project") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} /></div>
-        </section>}
+        {can.edit && <JobFields tpl={tpl} draft={draft} set={set} projects={projects} />}
       </ListDetailBody>
       <ListDetailFooter>
         <div className="flex flex-wrap items-center gap-2">
@@ -207,11 +166,4 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
         onSelect={(a) => { setLib(false); const x = a[0]; if (x?.r2_key) putPhotos({ [slot]: { key: x.r2_key, label: x.title ?? x.file_name } }); }} />}
     </>
   );
-}
-
-/** ช่องพิมพ์ที่ลบว่างระหว่างพิมพ์ได้ — ส่งค่าเมื่อไม่ว่าง · ออกจากช่องตอนว่าง = กลับคำเดิม */
-function TextBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
-  return <input className={IN} maxLength={120} value={v} onChange={(e) => { setV(e.target.value); if (e.target.value.trim()) onChange(e.target.value); }} onBlur={() => { if (!v.trim()) { onChange(""); setV(value); } }} />;
 }

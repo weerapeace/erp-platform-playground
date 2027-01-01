@@ -65,5 +65,5 @@ describe("แผง Photoshop", () => {
     expect(check).toContain("RasterizeType"); expect(check).toContain("DONOTSAVECHANGES");
     expect(host.replace(check, "")).not.toContain("RasterizeType");
   });
-  it("ใส่รูปแล้วต้องตรวจรูปเสียทุกครั้ง", () => { expect(host).toMatch(/function fill\(doc,layer,file,th\)\{for\(.*binsOfLayer\(doc,layer\)/); });
+  it("ใส่รูปแล้วต้องตรวจรูปเสียทุกครั้ง", () => { expect(host).toMatch(/function fill\(doc,layer,file,th,cut\)\{for\(.*binsOfLayer\(doc,layer\)/); });
 });

@@ -101,11 +101,42 @@ function drawText(g: CanvasRenderingContext2D, t: PvText, words: string, color: 
   g.restore();
 }
 
-export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null };
+/** ช่องไดคัต: รูปพื้นใสวางชิดล่างกลางช่อง + เบลอเคลื่อนไหวแนวนอน — ตัวเลขต้องตรงกับ putCut/motion ใน throw.jsx (CUTW · CUTH · BLURW) */
+export const CUT_W = 0.66, CUT_H = 0.8, BLUR_W = 0.13;
+export function cutRect(iw: number, ih: number, W: number, H: number, zoom: number): { x: number; y: number; w: number; h: number } {
+  const k = (Math.min((W * CUT_W) / iw, (H * CUT_H) / ih) * zoom) / 100, w = iw * k, h = ih * k;
+  return { x: (W - w) / 2, y: H - h, w, h };
+}
+/** ตัดขอบใสออกก่อนวัดขนาด (Photoshop ทำเหมือนกัน) — หาจากภาพย่อ พอสำหรับภาพตัวอย่าง */
+function opaqueBox(im: HTMLImageElement): { x: number; y: number; w: number; h: number } {
+  const iw = im.naturalWidth, ih = im.naturalHeight, k = Math.min(1, 300 / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+  const [, g] = canvas(w, h); g.drawImage(im, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? { x: 0, y: 0, w: iw, h: ih } : { x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k };
+}
+function drawCut(g: CanvasRenderingContext2D, im: HTMLImageElement, W: number, H: number, zoom: number, blur: number) {
+  const o = opaqueBox(im), r = cutRect(o.w, o.h, W, H, zoom), a = Math.max(0, Math.min(100, blur)) / 100;
+  const [pc, pg] = canvas(W, H); pg.drawImage(im, o.x, o.y, o.w, o.h, r.x, r.y, r.w, r.h);
+  if (a >= 0.02) {
+    const dist = a * BLUR_W * W, n = Math.max(6, Math.min(28, Math.round(dist / 2))), [mc, mk] = canvas(W, H);
+    mk.globalCompositeOperation = "lighter"; mk.globalAlpha = 1 / n;
+    for (let i = 0; i < n; i++) mk.drawImage(pc, (i / (n - 1) - 0.5) * dist, 0);
+    g.drawImage(mc, 0, 0); g.globalAlpha = 1 - 0.75 * a;
+  }
+  g.drawImage(pc, 0, 0); g.globalAlpha = 1;
+}
+
+export type CutInput = { blur?: number; zoom?: number };
+/** ชั้นเดียวของแผ่นอัลบั้ม: z = พื้น/คน/ตัวหนังสือ · pad = เนื้อที่เผื่อซ้ายขวาให้คนล้นไปแผ่นข้าง ๆ (พิกเซลของภาพตัวอย่าง) */
+export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
+export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput> };
 
 /** วาดลงผืนผ้าใบ out · เรียกซ้ำได้ (ส่ง alive = false เมื่อมีรอบใหม่) · คืนเลขช่องรูปที่โหลดไม่ได้ */
-export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: RenderInput, alive: () => boolean): Promise<string[]> {
-  const texts = doc.layers.flatMap((l) => (l.t === "art" ? [l.text] : [l.mask?.text])).filter((x): x is PvText => !!x);
+export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: RenderInput, alive: () => boolean, only?: RenderLayerOnly): Promise<string[]> {
+  const layers = only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, pad = only?.pad ?? 0, full = doc.w + pad * 2;
+  const sheet = () => { const r = canvas(full, doc.h); r[1].translate(pad, 0); return r; };
+  const texts = layers.flatMap((l) => (l.t === "art" ? [l.text] : [l.mask?.text])).filter((x): x is PvText => !!x);
   const th = v.theme ?? null;
   const fontFor = (x: PvText): PvText => { const r = th && fontRole(x.id, x.font); return r ? themed(x, th[r]) : x; };
   const trackFor = (x: PvText) => (th && fontRole(x.id, x.font) === "head" ? th.spacing : 0);
@@ -118,26 +149,26 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   if (texts.some(changed)) await loadFonts(doc.fontsCss, texts.filter(changed));
   if (th) await Promise.all([loadThemeFont(th.head), loadThemeFont(th.script)]);
   const bad: string[] = [];
-  const parts = doc.layers.flatMap((l) => (l.t === "art" ? [l.src] : [l.mask?.src, l.t === "photo" ? l.lut : undefined])).filter((x): x is string => !!x);
+  const parts = layers.flatMap((l) => (l.t === "art" ? [l.src] : [l.mask?.src, l.t === "photo" ? l.lut : undefined])).filter((x): x is string => !!x);
   await Promise.all(parts.map(loadImg));
   const photo = new Map<string, HTMLImageElement>();
-  await Promise.all([...new Set(doc.layers.filter((l) => l.t === "photo").map((l) => (l as { slot: string }).slot))].map(async (n) => {
+  await Promise.all([...new Set(layers.filter((l) => l.t === "photo").map((l) => (l as { slot: string }).slot))].map(async (n) => {
     try { photo.set(n, await loadImg(v.photos[n] || doc.samples[n])); } catch { bad.push(n); photo.set(n, await loadImg(doc.samples[n])); }
   }));
   if (!alive()) return bad;
-  const [buf, g] = canvas(doc.w, doc.h);
-  g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h);
+  const [buf, g] = canvas(full, doc.h);
+  if (!only) { g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h); }
   const graded = new Map<string, HTMLCanvasElement>();
   const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, wordOf(p.text as PvText), "#000", true, fontFor(p.text as PvText), trackFor(p.text as PvText)); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };
-  for (const l of doc.layers) {
+  for (const l of layers) {
     if (l.t === "art") {
-      const [c, k] = canvas(doc.w, doc.h);
+      const [c, k] = sheet();
       const own = colorOf(l.text?.id, l.main), color = own && own !== v.defaultColor ? own : null, tx = l.text as PvText;
       if (changed(l.text)) drawText(k, tx, wordOf(tx), color || tx.color, false, fontFor(tx), trackFor(tx));
       else {
         k.drawImage(await loadImg(l.src), l.x, l.y, l.w, l.h);
         // ตัวอักษรที่มีขอบสติกเกอร์ ข้างในถูกรูปทับอยู่แล้ว ไม่ต้องย้อม (ไม่งั้นขอบขาวเปลี่ยนสี)
-        if (l.main && color && !l.text?.stroke) { k.globalCompositeOperation = "source-in"; k.fillStyle = color; k.fillRect(0, 0, doc.w, doc.h); }
+        if (l.main && color && !l.text?.stroke) { k.globalCompositeOperation = "source-in"; k.fillStyle = color; k.fillRect(-pad, 0, full, doc.h); }
       }
       g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend; g.drawImage(c, 0, 0);
     } else if (l.t === "photo") {
@@ -146,8 +177,9 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
       let src = graded.get(key);
       if (!src) {
         const im = photo.get(l.slot) as HTMLImageElement, W = Math.min(1100, Math.round(w)), H = Math.round((W * h) / w);
-        const [pc, pg] = canvas(W, H), r = coverRect(im.naturalWidth, im.naturalHeight, W, H);
-        pg.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H);
+        const [pc, pg] = canvas(W, H);
+        if (l.cut != null) { const c = v.cuts?.[l.slot]; drawCut(pg, im, W, H, c?.zoom ?? 100, c?.blur ?? l.cut); }
+        else { const r = coverRect(im.naturalWidth, im.naturalHeight, W, H); pg.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H); }
         // โทนของธีมอยู่ในช่องรูป ก่อนชั้นเกรดสีของแบบ (ลำดับเดียวกับใน PSD)
         if (th && hasTone(th.tone)) { const d = pg.getImageData(0, 0, W, H); applyTone(d.data, th.tone); pg.putImageData(d, 0, 0); }
         if (l.lut) {
@@ -156,19 +188,19 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
         }
         src = pc; graded.set(key, pc);
       }
-      const [c, k] = canvas(doc.w, doc.h);
-      k.setTransform((q[2] - q[0]) / src.width, (q[3] - q[1]) / src.width, (q[6] - q[0]) / src.height, (q[7] - q[1]) / src.height, q[0], q[1]);
+      const [c, k] = sheet();
+      k.setTransform((q[2] - q[0]) / src.width, (q[3] - q[1]) / src.width, (q[6] - q[0]) / src.height, (q[7] - q[1]) / src.height, q[0] + pad, q[1]);
       k.drawImage(src, 0, 0); k.setTransform(1, 0, 0, 1, 0, 0);
-      if (l.mask) { const [mc, mk] = canvas(doc.w, doc.h); await shape(mk, l.mask); k.globalCompositeOperation = "destination-in"; k.drawImage(mc, 0, 0); }
+      if (l.mask) { const [mc, mk] = sheet(); await shape(mk, l.mask); k.globalCompositeOperation = "destination-in"; k.drawImage(mc, 0, 0); }
       g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.drawImage(c, 0, 0);
     } else {
-      const [c, k] = canvas(doc.w, doc.h);
-      await shape(k, l.mask); k.globalCompositeOperation = "source-in"; k.fillStyle = main0 || v.defaultColor || "#1e6fe0"; k.fillRect(0, 0, doc.w, doc.h);
+      const [c, k] = sheet();
+      await shape(k, l.mask); k.globalCompositeOperation = "source-in"; k.fillStyle = main0 || v.defaultColor || "#1e6fe0"; k.fillRect(-pad, 0, full, doc.h);
       g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend; g.drawImage(c, 0, 0);
     }
     if (!alive()) return bad;
   }
-  out.width = doc.w; out.height = doc.h;
+  out.width = full; out.height = doc.h;
   out.getContext("2d")?.drawImage(buf, 0, 0);
   return bad;
 }

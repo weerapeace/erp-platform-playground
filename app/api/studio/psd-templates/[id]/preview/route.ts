@@ -1,4 +1,4 @@
-/** GET /api/studio/psd-templates/<id>/preview?size=3x4 → PreviewDoc (ชิ้นส่วนให้หน้าเว็บประกอบภาพตัวอย่าง) · สิทธิ์ studio.view */
+/** GET /api/studio/psd-templates/<id>/preview?size=3x4[&page=cover] → PreviewDoc (ชิ้นส่วนให้หน้าเว็บประกอบภาพตัวอย่าง) · สิทธิ์ studio.view */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -12,7 +12,8 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const { id } = await ctx.params;
   const tpl = isUuid(id) ? (await loadPsdTemplates(supabaseAdmin(), { ids: [id] }).catch(() => []))[0] : null;
-  const key = tpl?.sizes.find((s) => s.key === new URL(request.url).searchParams.get("size"))?.preview_key;
+  const q = new URL(request.url).searchParams, size = tpl?.sizes.find((s) => s.key === q.get("size"));
+  const key = (q.get("page") ? size?.pages?.find((p) => p.key === q.get("page")) : size)?.preview_key;
   if (!key) return NextResponse.json({ data: null, error: "เทมเพลตนี้ไม่มีภาพตัวอย่าง" }, { status: 404 });
   try {
     const o = await r2GetObject(key);
