@@ -104,6 +104,7 @@ export function partInstruction(target: PartTarget, how: PartHow, opts: { count?
     return `เขียนใหม่โดยใช้คำตอบของผู้ใช้เป็นข้อมูลหลัก (คำตอบสำคัญกว่าข้อความเดิม · ข้อที่ผู้ใช้ตอบว่าไม่แน่ใจ ห้ามเขียนแบบฟันธง · คำตอบปฏิเสธ = ห้ามเขียนว่ามี): ${want.join(" · ")} · ตอบ JSON: {${keys.join(",")}}`;
   }
   if (target === "name") {
+    if (how === "longer") return `เขียนชื่อสินค้าใหม่ให้ยาวขึ้น เพิ่มคำที่ลูกค้าใช้ค้นหาจากข้อมูลจริงเท่านั้น (ไม่เกิน ${nameMax} ตัวอักษร) คงแบรนด์ ประเภทสินค้า และรหัสสินค้าไว้ · ตอบ JSON: {"name_th":"…","name_en":"…"}`;
     if (how === "shorter") return `เขียนชื่อสินค้าใหม่ให้สั้นลงชัดเจน (ไม่เกิน ${Math.min(nameMax, 70)} ตัวอักษร) คงแบรนด์ ประเภทสินค้า และรหัสสินค้าไว้ · ตอบ JSON: {"name_th":"…","name_en":"…"}`;
     return `คิดชื่อสินค้าใหม่ที่ต่างจากชื่อเดิม (ไม่เกิน ${nameMax} ตัวอักษร) · ตอบ JSON: {"name_th":"…","name_en":"…"}`;
   }
@@ -113,6 +114,8 @@ export function partInstruction(target: PartTarget, how: PartHow, opts: { count?
     return 'คิด Introduction ใหม่ที่ต่างจากเดิม (4–6 ประโยค) · ตอบ JSON: {"introduction":"…","introduction_en":"…"}';
   }
   const n = Math.max(1, Math.min(DESC_MAX_LINES, opts.count ?? 1));
+  if (how === "shorter") return 'เขียน Description ใหม่ทั้งชุดให้สั้นลงประมาณครึ่งหนึ่งของเดิม รวมข้อที่ใกล้กัน เก็บเฉพาะเรื่องที่ลูกค้าต้องรู้ (รอบนี้ไม่ต้องครบจำนวนข้อขั้นต่ำ) · ตอบ JSON: {"lines":[{"th":"…","en":"…"}],"desc_short_reason":""}';
+  if (how === "longer") return `เขียน Description ใหม่ทั้งชุดให้ละเอียดขึ้น ไม่เกิน ${n} ข้อ คงเรื่องเดิมไว้ แล้วขยายความหรือเพิ่มข้อจากข้อมูลจริงเท่านั้น ห้ามแต่งคุณสมบัติใหม่ · ตอบ JSON: {"lines":[{"th":"…","en":"…"}],"desc_short_reason":""}`;
   if (how === "fill") return `เขียนบรรทัด Description เพิ่มอีก ${n} ข้อ ที่ไม่ซ้ำกับบรรทัดที่มีอยู่ ใช้ข้อมูลจริงเท่านั้น (ข้อมูลไม่พอ = เขียนน้อยกว่าที่ขอได้ และบอกเหตุผลใน desc_short_reason) · ตอบ JSON: {"lines":[{"th":"…","en":"…"}],"desc_short_reason":""}`;
   return `เขียนบรรทัด Description ใหม่ ${n} ข้อ แทนบรรทัดที่ผู้ใช้ไม่ได้ติ๊กเก็บไว้ (ต้องต่างจากบรรทัดเดิมและไม่ซ้ำกับบรรทัดที่เก็บไว้) · ตอบ JSON: {"lines":[{"th":"…","en":"…"}],"desc_short_reason":""}`;
 }
@@ -243,6 +246,11 @@ export const DRAFT_FIELD_KEYS = ["name", "intro", "desc", "colors"] as const;
 export type DraftFieldKey = (typeof DRAFT_FIELD_KEYS)[number];
 export type PopupDefaults = { fields: DraftFieldKey[]; style: WriteStyle; examples: boolean };
 export const FALLBACK_POPUP_DEFAULTS: PopupDefaults = { fields: ["name", "intro", "desc", "colors"], style: "standard", examples: true };
+export const MY_DEFAULTS_KEY = "ai-draft-defaults:v1";
+/** ค่าเริ่มของป๊อป "ของฉัน" (เก็บในเครื่องนี้) — ป๊อปคิดรวม + ปุ่ม AI รายช่องใช้ตัวเดียวกัน */
+export function readMyPopupDefaults(): PopupDefaults | null {
+  try { return cleanPopupDefaults(JSON.parse(localStorage.getItem(MY_DEFAULTS_KEY) ?? "null")); } catch { return null; }
+}
 /** ค่าเริ่มที่เก็บไว้ (ui_config ของทุกคน / เครื่องนี้ของฉัน) → ค่าที่ใช้ได้ · พังหรือไม่มี = null */
 export function cleanPopupDefaults(raw: unknown): PopupDefaults | null {
   if (!raw || typeof raw !== "object") return null;

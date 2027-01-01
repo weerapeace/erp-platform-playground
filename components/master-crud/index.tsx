@@ -33,6 +33,7 @@ import { DateInput } from "@/components/date-input";
 import { formatDate } from "@/lib/date";
 import { useAuth, usePermission, AccessDenied, type Permission } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
+import { AI_FIELD_PARTS } from "@/lib/ai-field-parts";
 import { useNewParam, useOpenParam } from "@/lib/open-param";
 import { AiNewProductDraftBanner, type AiNewDraftBanner } from "@/components/ai-draft-review/new-product-banner";
 import { CopyFromRecordButton } from "./copy-from-record";
@@ -125,6 +126,10 @@ const ParentHighlightField = dynamic(() => import("@/components/parent-fit-picke
 const ParentCompartmentsField = dynamic(() => import("@/components/compartments-editor").then((m) => m.ParentCompartmentsField), { ssr: false });
 // 📝 ปุ่ม "＋ แทรก" ข้างหัวข้อช่องคำอธิบาย (ทะเบียนฟิลด์ ui_style.insert_details) — ข้อความสำเร็จรูป/วัสดุ/ช่อง+ตัวเลข
 const DetailInsertButton = dynamic(() => import("@/components/detail-insert").then((m) => m.DetailInsertButton), { ssr: false });
+
+// ✨ ปุ่ม "AI คิด" รายช่อง + กล่องผลใต้ช่อง (ชื่อสินค้า / Introduction / Description ของ Parent SKU)
+const AiFieldButton = dynamic(() => import("@/components/ai-field-draft").then((m) => m.AiFieldButton), { ssr: false });
+const AiFieldPanel = dynamic(() => import("@/components/ai-field-draft").then((m) => m.AiFieldPanel), { ssr: false });
 
 // F20: lazy-load Studio (dnd-kit ~30kb) — โหลดเฉพาะตอนกด "ออกแบบหน้า"
 // → ลด bundle ของ master page → startup เร็วขึ้น → กัน Worker 1102
@@ -1131,6 +1136,8 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   const [pendingNav, setPendingNav] = useState<Row | null>(null);
   // F11: drawer mode — "view" (อ่านอย่างเดียว) | "edit" (ฟอร์ม)
   const [drawerMode,  setDrawerMode]  = useState<"view" | "edit">("view");
+  const drawerNow = useRef({ id: editingId, mode: drawerMode });          // ค่าล่าสุด — ปุ่มย้อนกลับ/งาน AI ที่เสร็จทีหลังต้องไม่ลงผิดรายการ
+  drawerNow.current = { id: editingId, mode: drawerMode };
   const [dblEditKey,  setDblEditKey]  = useState<string | null>(null);   // ฟิลด์ที่เพิ่งดับเบิลคลิกเพื่อแก้ตรงนั้น
   // สลับภาษา (ของกลาง: ui_style.lang_en / lang_<ภาษาเพิ่ม> เช่น lang_ja) — "th" / "en" / "ja" = ภาษาเดียว · "th|en" = ดูคู่กัน 2 คอลัมน์
   //   เจ้าของขอ 2026-11-22: โหมดคู่ + ภาษาญี่ปุ่น · จำโหมดที่เลือกไว้ต่อคน (เครื่องนี้) ต่อโมดูล
@@ -3848,6 +3855,37 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
             visibleFields[i] = { ...vf,
               labelAddon: <>{vf.labelAddon}<PlatformTextCheck text={val} kind={kind} lang={lang} part="badge" /></>,
               belowAddon: drawerMode === "view" ? undefined : <PlatformTextCheck text={val} kind={kind} lang={lang} part="marks" /> };
+          }
+          // ✨ ปุ่ม "AI คิด" รายช่อง + กล่องผลใต้ช่อง (components/ai-field-draft · เจ้าของสั่ง 2027-01-01) — ช่องอังกฤษที่มานั่งแทน = ช่องไทยตัวเดียวกัน
+          if (config.aiProductDetail && editingId && canEdit && can("ai.caption")) {
+            const recId = String(editingId);
+            const canWrite = (k: string) => effectiveFields.some((x) => x.key === k && !x.readonly && x.type !== "computed");
+            const applyAi = async (patch: Record<string, unknown>): Promise<boolean> => {
+              const now = drawerNow.current;
+              // ใส่ในฟอร์มแก้ไขแล้วเปลี่ยนไปสินค้าอื่น = ไม่รู้ว่าของเดิมถูกบันทึกหรือยัง → ไม่เขียนทับเอง
+              if (now.id !== recId && drawerMode === "edit") { fail(tr("เปลี่ยนไปสินค้าอื่นแล้ว จึงไม่ได้แก้ให้", "You moved to another product, so nothing was changed")); return false; }
+              if (now.id === recId && now.mode === "edit") { updateForm(patch); return true; }
+              try {
+                const res = await apiFetch(`${apiBase}${config.apiPath}/${recId}`, {
+                  method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...patch, actor: user?.name }),
+                });
+                const json = await res.json();
+                if (!res.ok || json.error) { fail(json.error || tr("บันทึกไม่สำเร็จ", "Save failed")); return false; }
+              } catch (e) { fail(e instanceof Error ? e.message : tr("บันทึกไม่สำเร็จ", "Save failed")); return false; }
+              if (drawerNow.current.id === recId) setForm((p) => ({ ...p, ...patch }));
+              setRows((prev) => prev.map((r) => (r.id === recId ? ({ ...r, ...patch } as Row) : r)));
+              return true;
+            };
+            for (let i = 0; i < visibleFields.length; i++) {
+              const vf = visibleFields[i];
+              if (twoCol && enKeys.has(vf.key)) continue;
+              const key = AI_FIELD_PARTS[vf.key] ? vf.key : Object.keys(AI_FIELD_PARTS).find((k) => LANG_ORDER.some((l) => { const b = baseVisible.find((x) => x.key === k); return !!b && langPair(b, l) === vf.key; }));
+              if (!key || !canWrite(key)) continue;
+              const common = { parentId: recId, fieldKey: key, values: form };
+              visibleFields[i] = { ...vf,
+                labelAddon: <>{vf.labelAddon}<AiFieldButton {...common} /></>,
+                belowAddon: <>{vf.belowAddon}<AiFieldPanel {...common} canWrite={canWrite} savesNow={drawerMode === "view"} apply={applyAi} /></> };
+            }
           }
           // 🕘 ไอคอนประวัติรายช่อง (ของกลาง components/field-history) — ทุกช่องในทะเบียน lib/history-fields · ปิดรายช่อง ui_style.history = false
           //   รวมไทย + ภาษาอื่นของช่องเดียวกันในป๊อปเดียว · โหมดคู่ (ไทย|อังกฤษ) โชว์ที่ช่องไทยอันเดียว

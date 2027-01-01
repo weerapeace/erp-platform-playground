@@ -238,7 +238,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const idx = (Array.isArray(body.part.idx) ? body.part.idx : []).map(Number).filter((i) => Number.isInteger(i) && i >= 0 && i < lines.length);
     const count = target === "all"
       ? (pickFields.includes("desc") ? Math.max(0, Math.min(DESC_MAX_LINES, Number(body.part.count) || idx.length)) : 0)
-      : target === "desc" ? (how === "fill" ? Math.max(1, Math.min(8, Number(body.part.count) || 1)) : Math.max(1, idx.length)) : 1;
+      : target === "desc" ? (how === "longer" ? Math.min(DESC_MAX_LINES, idx.length + 4) : how === "fill" ? Math.max(1, Math.min(8, Number(body.part.count) || 1)) : Math.max(1, idx.length)) : 1;
     const marks = target === "desc" || target === "all";
     const docText = [
       "ข้อความปัจจุบันในป๊อป:",
@@ -306,8 +306,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         .then((r) => previousModels(String(p.code ?? ""), ((r.data ?? []) as { code: string | null; name_th: string | null; introduction: string | null; description: string | null }[]), 10))
       : Promise.resolve([] as { code: string | null; name_th: string | null; introduction: string | null; description: string | null }[]),
     // หมวดกลางสำหรับลงขาย — ให้ AI เลือกจากรายการที่มีจริงเสมอ (เจ้าของสั่ง 2026-12-14) · ส่งเป็นเลขลำดับ (ประหยัด token + จับคู่กลับแน่นอน)
-    admin.from("platform_central_categories").select("id, name, name_en").not("is_active", "is", false).order("sort_order").limit(200)
-      .then((r) => (r.data ?? []) as { id: string; name: string; name_en: string | null }[]),
+    //   ปุ่ม AI รายช่อง (ไม่ส่ง photo) ไม่ใช้ผลนี้ → ไม่ส่งรายการหมวด ประหยัดค่า AI
+    photoOn ? admin.from("platform_central_categories").select("id, name, name_en").not("is_active", "is", false).order("sort_order").limit(200)
+      .then((r) => (r.data ?? []) as { id: string; name: string; name_en: string | null }[]) : Promise.resolve([] as { id: string; name: string; name_en: string | null }[]),
   ]);
   const images = keys.length ? await imagesToDataUrls(keys, { maxSide: IMG_SIDE }) : [];
 

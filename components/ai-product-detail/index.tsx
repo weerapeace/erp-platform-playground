@@ -37,7 +37,7 @@ import type { MaterialRow } from "@/lib/product-materials";
 import { ProductInfoStep, CentralCategoryChoice, initialInfo, type CatSuggest, type ProductInfo } from "@/components/ai-product-detail/product-info-step";
 import { DraftEditor, newLine, usableLines, type ColorFix, type DraftDoc } from "@/components/ai-product-detail/draft-editor";
 import {
-  ANSWER_NO, ANSWER_UNSURE, ANSWER_YES, DESC_MIN_LINES, FALLBACK_POPUP_DEFAULTS, WRITE_STYLES, answerForAi, cleanPopupDefaults, fillFromPhoto, joinLines, normalizeQuestionTypes,
+  ANSWER_NO, ANSWER_UNSURE, ANSWER_YES, DESC_MIN_LINES, FALLBACK_POPUP_DEFAULTS, MY_DEFAULTS_KEY, WRITE_STYLES, answerForAi, cleanPopupDefaults, fillFromPhoto, joinLines, normalizeQuestionTypes, readMyPopupDefaults,
   type DraftFieldKey, type PhotoRead, type PopupDefaults, type QuestionType, type SkuColorFix, type WriteStyle,
 } from "@/lib/product-detail-draft";
 import { Choice } from "@/components/choice";
@@ -98,11 +98,6 @@ type TagRow = { id: string; name: string; name_en?: string | null; group_id?: st
  * เห็นเฉพาะผู้มีสิทธิ์ admin.paid_services (มีราคา — พนักงานเห็นแค่จำนวนครั้ง) · เปลี่ยนแล้วย้อนกลับได้จากแจ้งเตือน
  * รายการรุ่น + ราคา = ของกลาง lib/ai-caption-models · ราคาต่อสินค้า 1 ตัว = productDetailCostThb (ตามระดับการคิดที่ตั้ง)
  */
-const MY_DEFAULTS_KEY = "ai-draft-defaults:v1";
-/** ค่าเริ่มของป๊อป "ของฉัน" (เก็บในเครื่องนี้) */
-function readMyDefaults(): PopupDefaults | null {
-  try { return cleanPopupDefaults(JSON.parse(localStorage.getItem(MY_DEFAULTS_KEY) ?? "null")); } catch { return null; }
-}
 const fmtBaht = (n: number) => (n < 1 ? n.toFixed(2) : n.toFixed(1));
 const PRODUCT_DETAIL_SERVICE = "ai.product_detail";
 
@@ -718,7 +713,7 @@ export function AiProductDetailModal({
   useEffect(() => {
     if (defaultsApplied.current || !setup) return;
     defaultsApplied.current = true;
-    const d = readMyDefaults() ?? setup.popup_defaults ?? FALLBACK_POPUP_DEFAULTS;
+    const d = readMyPopupDefaults() ?? setup.popup_defaults ?? FALLBACK_POPUP_DEFAULTS;
     setPickFields(d.fields); setStyle(d.style); setExamples(d.examples);
   }, [setup]);
   const nowDefaults = (): PopupDefaults => ({ fields: pickFields, style, examples });
