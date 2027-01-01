@@ -27,6 +27,7 @@ import { useTemplates } from "./use-ps-templates";
 import { useThemes } from "../themes/use-themes";
 
 const AlbumDetail = dynamic(() => import("./album-detail").then((m) => m.AlbumDetail), { ssr: false, loading: () => <div className="p-3"><LoadingState rows={5} /></div> });
+const MotionTab = dynamic(() => import("./motion-tab").then((m) => m.MotionTab), { ssr: false, loading: () => <LoadingState rows={5} /> });
 const LessonModal = dynamic(() => import("./template-modals").then((m) => m.LessonModal), { ssr: false });
 const EditTemplateModal = dynamic(() => import("./template-modals").then((m) => m.EditTemplateModal), { ssr: false });
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50";
@@ -34,7 +35,8 @@ const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 p
 function PsTemplatesPage() {
   const t = useT();
   const toast = useToast();
-  const [tab, setTab] = useState<"templates" | "jobs">("templates");
+  const [tab, setTab] = useState<"templates" | "motion" | "jobs">("templates");
+  const [motion, setMotion] = useState(false);   // เคยเปิดแท็บภาพขยับแล้ว → เก็บไว้ งานที่ทำค้างไม่หายตอนสลับแท็บ
   const [trash, setTrash] = useState(false);
   const api = useTemplates(trash);
   const studio = useStudioData(false);
@@ -105,8 +107,9 @@ function PsTemplatesPage() {
           <p className="text-[13px] text-slate-500">{t("เลือกแบบ โยนรูป เลือกคำ แล้วส่งไป Photoshop", "Pick a design, drop in photos, choose the words and send it to Photoshop")}</p></div>
         <Link href="/tasks/studio/themes" className={BTN}><Icon name="palette" /> {t("ธีมประจำ", "Themes")}</Link>
       </div>
-      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "templates" | "jobs")} items={[{ key: "templates", label: t("เทมเพลต", "Templates") }, { key: "jobs", label: t("งานที่ส่งไป", "Sent jobs") }]} />
-      {tab === "jobs" ? <TplJobList canEdit={api.can.edit} canManage={api.can.manage} onUse={useJob} /> : (
+      <ScrollTabs activeKey={tab} onChange={(k) => { setTab(k as "templates" | "motion" | "jobs"); if (k === "motion") setMotion(true); }} items={[{ key: "templates", label: t("เทมเพลต", "Templates") }, { key: "motion", label: t("ภาพขยับ", "Motion") }, { key: "jobs", label: t("งานที่ส่งไป", "Sent jobs") }]} />
+      {motion && <div className={tab === "motion" ? "" : "hidden"}><MotionTab canEdit={api.can.edit} active={tab === "motion"} /></div>}
+      {tab === "motion" ? null : tab === "jobs" ? <TplJobList canEdit={api.can.edit} canManage={api.can.manage} onUse={useJob} /> : (
         <ListDetailLayout ids={trash ? [] : shown.map((r) => r.id)} activeId={tpl && !trash ? tpl.id : null} onActivate={setActive} storageKey="studio-ps-templates" detailWidth={tpl?.kind === "album" ? "minmax(560px,70%)" : "minmax(420px,50%)"}
           mobileTitle={tpl ? t(tpl.name, tpl.name_en || tpl.name) : undefined} emptyDetail={t("เลือกแบบทางซ้ายเพื่อใส่รูป", "Pick a design on the left to add photos")}
           toolbar={<div className="flex items-center gap-2">

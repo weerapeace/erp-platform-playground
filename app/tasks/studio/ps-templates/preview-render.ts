@@ -108,7 +108,7 @@ export function cutRect(iw: number, ih: number, W: number, H: number, zoom: numb
   return { x: (W - w) / 2, y: H - h, w, h };
 }
 /** ตัดขอบใสออกก่อนวัดขนาด (Photoshop ทำเหมือนกัน) — หาจากภาพย่อ พอสำหรับภาพตัวอย่าง */
-function opaqueBox(im: HTMLImageElement): { x: number; y: number; w: number; h: number } {
+export function opaqueBox(im: HTMLImageElement): { x: number; y: number; w: number; h: number } {
   const iw = im.naturalWidth, ih = im.naturalHeight, k = Math.min(1, 300 / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
   const [, g] = canvas(w, h); g.drawImage(im, 0, 0, w, h);
   const d = g.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;

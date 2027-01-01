@@ -208,9 +208,14 @@ export function FestivalSection({ value, canEdit, onPick }: { value: string | nu
 }
 
 /* ───────── เพลง · ลงจังหวะ (ระยะ 6) — แถวใต้แถบเวลา ตามบอร์ด ───────── */
-export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playing, time, scenes, sfx, onSfx }: {
+type MixFn = (music: { buffer: AudioBuffer; offset: number; volume: number } | null) => Promise<AudioBuffer | null>;
+export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playing, time, scenes, sfx, onSfx, mix, sfxHint }: {
   music: PromoMusic | null | undefined; duration: number; canEdit: boolean; playing: boolean; time: number;
-  onChange: (m: PromoMusic | null) => void; onBeatSync: () => void;
+  onChange: (m: PromoMusic | null) => void;
+  /** ไม่ส่ง = ไม่มีปุ่มลงจังหวะ */
+  onBeatSync?: () => void;
+  /** งานที่ไม่มีฉาก: ผสมเสียงเอง (ต้องนิ่งด้วย useCallback) · ข้อความบอกว่ามีเสียงอะไรบ้าง */
+  mix?: MixFn; sfxHint?: string;
   /** เสียงประกอบท่า (ข้อเสนอข้อ 6) · scenes = ไว้คิดว่าเสียงตรงไหน */
   scenes?: PromoScene[]; sfx?: { on: boolean; volume: number } | null; onSfx?: (v: { on: boolean; volume: number }) => void;
 }) {
@@ -219,7 +224,7 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  usePreviewMusic(music, playing, time, duration, scenes, sfx);
+  usePreviewMusic(music, playing, time, duration, scenes, sfx, mix);
 
   const pick = async (f: File) => {
     try {
@@ -239,7 +244,7 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
   return (
     <div className="mt-2 border-t border-[var(--ui-raised)] pt-2 text-[12px]">
       <div className="flex items-center gap-2">
-        <span className="w-24 shrink-0 font-semibold text-[var(--ui-text-2)]">{t("เพลง · ลงจังหวะ", "Music · beat")}</span>
+        <span className="w-24 shrink-0 font-semibold text-[var(--ui-text-2)]">{onBeatSync ? t("เพลง · ลงจังหวะ", "Music · beat") : t("เพลง", "Music")}</span>
         <button className="relative h-7 min-w-0 flex-1 overflow-hidden rounded-md border border-[var(--ui-border-soft)] bg-[var(--ui-page)] text-left" onClick={() => (music ? setOpen((v) => !v) : canEdit && fileRef.current?.click())} disabled={!!busy || (!music && !canEdit)}>
           {music ? <>
             <span className="absolute inset-y-0 left-0 bg-[var(--ui-ai-bg)]" style={{ width: `${Math.min(100, ((music.duration - music.offset) / Math.max(0.1, duration)) * 100)}%` }} />
@@ -248,7 +253,7 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
             <span className="relative truncate px-2 leading-7 text-[var(--ui-text)]">{music.name}{music.bpm ? ` · ${Math.round(music.bpm)} BPM` : ""}</span>
           </> : <span className="px-2 leading-7 text-[var(--ui-muted)]">{busy ?? (canEdit ? t("+ ใส่เพลง (MP3/M4A/WAV)", "+ Add music (MP3/M4A/WAV)") : t("ไม่มีเพลง", "No music"))}</span>}
         </button>
-        {music && canEdit && <button className={btnSm} disabled={!music.beats.length} onClick={onBeatSync} title={t("ความยาวฉาก + จังหวะโผล่ ตามบีท", "Scene lengths + entrances on the beat")}>{t("ลงจังหวะ", "Beat-sync")}</button>}
+        {music && canEdit && onBeatSync && <button className={btnSm} disabled={!music.beats.length} onClick={onBeatSync} title={t("ความยาวฉาก + จังหวะโผล่ ตามบีท", "Scene lengths + entrances on the beat")}>{t("ลงจังหวะ", "Beat-sync")}</button>}
         <input ref={fileRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f); }} />
       </div>
       {music && open && (
@@ -266,10 +271,10 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
       )}
       {onSfx && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span className="w-24 shrink-0 font-semibold text-[var(--ui-text-2)]">{t("เสียงประกอบท่า", "Move sounds")}</span>
+          <span className="w-24 shrink-0 font-semibold text-[var(--ui-text-2)]">{mix ? t("เสียงประกอบ", "Sound effects") : t("เสียงประกอบท่า", "Move sounds")}</span>
           <label className="flex items-center gap-1.5 text-[var(--ui-text)]">
             <input type="checkbox" disabled={!canEdit} checked={!!sfx?.on} onChange={(e) => onSfx({ on: e.target.checked, volume: sfx?.volume ?? 0.6 })} />
-            {t("วูบตอนเปลี่ยนฉาก · ป๊อปตอนสินค้าโผล่ · ติ๊งตอนราคา", "Whoosh on transitions · pop on items · ding on price")}
+            {sfxHint ?? t("วูบตอนเปลี่ยนฉาก · ป๊อปตอนสินค้าโผล่ · ติ๊งตอนราคา", "Whoosh on transitions · pop on items · ding on price")}
           </label>
           {sfx?.on && <label className="flex min-w-[160px] flex-1 items-center gap-2">{t("ความดัง", "Volume")}
             <input type="range" min={0} max={1} step={0.05} disabled={!canEdit} value={sfx.volume} onChange={(e) => onSfx({ on: true, volume: Number(e.target.value) })} className="flex-1" />
@@ -280,18 +285,18 @@ export function MusicRow({ music, duration, canEdit, onChange, onBeatSync, playi
   );
 }
 /** เล่นเพลงตามจอตัวอย่าง (เล่น/หยุด/กระโดดตามแถบเวลา) */
-function usePreviewMusic(music: PromoMusic | null | undefined, playing: boolean, time: number, duration: number, scenes?: PromoScene[], sfx?: { on: boolean; volume: number } | null) {
+function usePreviewMusic(music: PromoMusic | null | undefined, playing: boolean, time: number, duration: number, scenes?: PromoScene[], sfx?: { on: boolean; volume: number } | null, mix?: MixFn) {
   const ctxRef = useRef<AudioContext | null>(null);
   const [rawBuf, setBuf] = useState<AudioBuffer | null>(null);
   // เปิดเสียงประกอบ → ผสมเพลง + เสียงประกอบเป็นก้อนเดียว (รอแก้เสร็จ 0.4 วิ ค่อยผสมใหม่) แล้วเล่นก้อนนั้นแทนเพลง
   const [mixed, setMixed] = useState<AudioBuffer | null>(null);
   const sfxOn = !!sfx?.on && (sfx?.volume ?? 0) > 0;
   useEffect(() => {
-    if (!sfxOn || !scenes?.length) { setMixed(null); return; }
+    if (!sfxOn || (!mix && !scenes?.length)) { setMixed(null); return; }
     let alive = true;
-    const tm = setTimeout(() => { void buildSoundtrack(scenes, rawBuf && music ? { buffer: rawBuf, offset: music.offset, volume: music.volume } : null, sfx).then((b) => { if (alive) setMixed(b); }).catch(() => {}); }, 400);
+    const tm = setTimeout(() => { const m = rawBuf && music ? { buffer: rawBuf, offset: music.offset, volume: music.volume } : null; void (mix ? mix(m) : buildSoundtrack(scenes ?? [], m, sfx)).then((b) => { if (alive) setMixed(b); }).catch(() => {}); }, 400);
     return () => { alive = false; clearTimeout(tm); };
-  }, [sfxOn, sfx, scenes, rawBuf, music]);
+  }, [sfxOn, sfx, scenes, rawBuf, music, mix]);
   const buf = mixed ?? rawBuf;
   const timeRef = useRef(time);
   useEffect(() => { timeRef.current = time; }, [time]);

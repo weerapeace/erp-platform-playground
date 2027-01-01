@@ -55,18 +55,22 @@ function play(ctx: BaseAudioContext, dest: AudioNode, kind: SfxKind, when: numbe
   }
 }
 
-/** เสียงทั้งคลิป = เพลง (ตามจุดเริ่ม/ระดับเสียงที่ตั้ง) + เสียงประกอบท่า · คืน null ถ้าไม่มีทั้งคู่ */
-export async function buildSoundtrack(scenes: PromoScene[], music: { buffer: AudioBuffer; offset: number; volume: number } | null, sfx: { on: boolean; volume: number } | null | undefined): Promise<AudioBuffer | null> {
+type MusicIn = { buffer: AudioBuffer; offset: number; volume: number } | null;
+type SfxIn = { on: boolean; volume: number } | null | undefined;
+/** ผสมเพลง + เสียงประกอบตามเวลาที่กำหนดเอง (งานที่ไม่มีฉาก เช่น ภาพขยับใน Creative Studio) · คืน null ถ้าไม่มีทั้งคู่ */
+export async function mixAudio(dur: number, events: SfxEvent[], music: MusicIn, sfx: SfxIn): Promise<AudioBuffer | null> {
   const useSfx = !!sfx?.on && sfx.volume > 0;
   if (!music && !useSfx) return null;
-  const dur = Math.max(0.5, videoDuration(scenes)), rate = 44100;
-  const ctx = new OfflineAudioContext(2, Math.ceil(dur * rate), rate);
+  const rate = 44100, ctx = new OfflineAudioContext(2, Math.ceil(Math.max(0.5, dur) * rate), rate);
   if (music) {
     const s = ctx.createBufferSource(); s.buffer = music.buffer;
     const g = ctx.createGain(); g.gain.value = music.volume; s.connect(g); g.connect(ctx.destination);
     s.start(0, Math.max(0, Math.min(music.offset, music.buffer.duration)));
   }
-  if (useSfx) for (const e of sfxEvents(scenes)) if (e.t < dur) play(ctx, ctx.destination, e.kind, e.t, sfx!.volume);
+  if (useSfx) for (const e of events) if (e.t < dur) play(ctx, ctx.destination, e.kind, e.t, sfx!.volume);
   return ctx.startRendering();
 }
 
+/** เสียงทั้งคลิป = เพลง (ตามจุดเริ่ม/ระดับเสียงที่ตั้ง) + เสียงประกอบท่า · คืน null ถ้าไม่มีทั้งคู่ */
+export const buildSoundtrack = async (scenes: PromoScene[], music: MusicIn, sfx: SfxIn): Promise<AudioBuffer | null> =>
+  mixAudio(videoDuration(scenes), sfx?.on ? sfxEvents(scenes) : [], music, sfx);

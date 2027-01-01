@@ -44,3 +44,14 @@
 - เพิ่มขนาดทีหลัง: `submit-template.js <โฟลเดอร์> --reuse 3x4,1x1` ใช้ไฟล์ของรุ่นล่าสุดในคลัง ไม่อัปโหลดขนาดที่ไม่ได้แก้ซ้ำ
 - `TP` ใน `host.jsx` ก๊อปมาจาก `throw.jsx` แก้ต้นฉบับแล้วก๊อปมา และเพิ่มเลข `isgVersion` + `WANT_HOST`
 - ฟอนต์ของแบบไม่มีตัวไทย คำบนภาพใช้อังกฤษ/ตัวเลข
+
+## แท็บ "ภาพขยับ" (กำลังโหลด → เฉลย · we love THIS)
+
+ไม่ใช้ Photoshop ทำในเบราว์เซอร์ทั้งหมด: กระเป๋า 3–6 ใบเบลอพร้อมวงโหลด → ชัดทีละใบ → คำลายมือ + คำใหญ่ + ชื่อแบรนด์ · ได้ 3:4 และ 9:16 พร้อมกัน
+
+- **วิธีใช้:** โยนรูป / เลือกจากรหัสสินค้า / จากคลังรูป → ระบบตัดพื้นและปรับขนาดให้ → แก้คำหรือกดคลังคำ → ใส่เพลง → "ทำไฟล์" (วิดีโอ · GIF · ภาพนิ่ง) → ดาวน์โหลดหรือเข้าอัลบั้มคอนเทนต์
+- **ไฟล์:** กติกาเวลา/การวาง `lib/studio-reveal.ts` (เทสต์ `lib/__tests__/studio-reveal.test.ts` เช็กว่าไม่ทับกัน) · ตัดพื้น `lib/studio-reveal-cut.ts` · ตัววาด `reveal-render.ts` · หน้า `motion-tab.tsx` `reveal-player.tsx` `reveal-export.tsx` `reveal-works.tsx`
+- **เก็บงาน:** ตารางสตูดิโอวิดีโอ `erp_promo_video_projects` ด้วย `template_key = load_reveal` (ค่าใน `options.reveal`) · `GET /api/promo-video` ปกติไม่คืนงานพวกนี้ ต้องใส่ `?kind=reveal` · สิทธิ์ `tasks.view` / `tasks.edit` · ลบ = ถังขยะ
+- **ของกลางที่ใช้:** `MusicRow` (ส่ง `mix` + `sfxHint` เมื่อไม่มีฉาก) · `mixAudio` · `recordCanvas` · `encodeGif` · `startAlbumUploadTask` · `SkuMultiPickerModal` · `ItemImagePicker`
+- **ข้อจำกัด:** วิดีโออัดตามเวลาจริง ต้องเปิดหน้าค้างไว้ (ถูกบัง = กระตุก ระบบเตือนให้ทำใหม่) · GIF กว้าง 540 ไม่มีเสียง · พื้นหลังรกใช้ AI ในเครื่อง ครั้งแรกโหลดตัวแบบใหญ่ (~180MB)
+- เพิ่มแบบวางใหม่: แก้ `REVEAL_SIZES[...].slots` แล้วรันเทสต์

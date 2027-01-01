@@ -16,6 +16,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export const listPromoProjects = (trash = false) => call<PromoProject[]>(`/api/promo-video${trash ? "?trash=1" : ""}`);
+/** งานภาพขยับของ Creative Studio (/tasks/studio/ps-templates แท็บภาพขยับ) */
+export const listRevealProjects = (trash = false) => call<PromoProject[]>(`/api/promo-video?kind=reveal${trash ? "&trash=1" : ""}`);
 export const createPromoProject = (b: Partial<PromoProject>) => call<PromoProject>("/api/promo-video", json("POST", b));
 export const getPromoProject = (id: string) => call<PromoProject>(`/api/promo-video/${id}`);
 export const updatePromoProject = (id: string, b: Partial<PromoProject>) => call<PromoProject>(`/api/promo-video/${id}`, json("PATCH", b));
