@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "7"; }
+function isgVersion() { return "8"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -477,7 +477,7 @@ var TP=(function(){
  function hasFont(p){for(var i=0;i<app.fonts.length;i++)if(app.fonts[i].postScriptName===p)return true;return false}
  function safeFont(t,v){var f="",p=null;try{f=t.font}catch(e){}if(/[\u3400-\u9fff]/.test(v)&&!/SerifSC|SansSC|MaShan|CJK/i.test(f))p="NotoSerifSC-SemiBold";else if(/[\u0e01-\u0e5b]/.test(v)&&!/Thai|Kanit|Prompt|Charm|Itim|Sarabun|Mitr|Trirong|Sriracha|Mali|Chonburi|Pridi|Athiti|Taviraj|Maitree|Bai|K2D|Krub|Niramit|Srisakdi|Chakra|Anuphan|Leelawadee|Tahoma/i.test(f))p="Kanit-Medium";if(p&&hasFont(p))t.font=p}
  // หัวเรื่องชิดซ้าย 2 บรรทัด: ยาวได้เท่าบรรทัดที่ยาวที่สุดของแบบ ไม่ขยาย และยึดขอบซ้าย (PvText.max ในเว็บ)
- function leftHead(l){if(!/หัวเรื่อง/.test(l.name)||l.name.indexOf("{ตัดพื้น}")<0)return false;try{return l.textItem.justification!==Justification.CENTER}catch(e){return true}}
+ function leftHead(l){if(!/หัวเรื่อง/.test(l.name)||!/\{(ตัดพื้น|ตัวอ่อน)\}/.test(l.name))return false;try{return l.textItem.justification!==Justification.CENTER}catch(e){return true}}
  function setText(l,str,fx,max){var t=l.textItem,v=str===undefined?t.contents:str.replace(/\r\n|\n/g,"\r"),same=t.contents===v;if(same&&!fx)return;var a=B(l);
   if(fx){t.font=fx.ps;try{t.fauxItalic=false;t.fauxBold=false}catch(x){}if(fx.track){var tk=0;try{tk=t.tracking}catch(x){}t.tracking=tk+fx.track}}if(!same){t.contents=v;safeFont(t,v)}
   var b=B(l),w=a[2]-a[0],nw=b[2]-b[0],h=a[3]-a[1],nh=b[3]-b[1];
@@ -508,7 +508,7 @@ var TP=(function(){
   var miss=fonts(r);if(miss.length){var m=w.add("statictext",undefined,"เครื่องนี้ไม่มีฟอนต์: "+miss.join(", ")+" (ตัวหนังสือจะหน้าตาเปลี่ยน)",{multiline:true});m.preferredSize=[520,36]}
   var p=w.add("panel",undefined,"1. เลือกรูป");p.alignChildren="left";for(k in r.slots)(function(n){var g=p.add("group"),b=g.add("button",undefined,"รูป "+n+"…"),t=g.add("statictext",undefined,"ยังไม่เลือก (ใช้รูปเดิม)");t.preferredSize.width=380;b.onClick=function(){var f=File.openDialog("เลือกรูป "+n,"รูป:*.jpg;*.jpeg;*.png;*.psd;*.tif;*.tiff;*.webp");if(f){files[n]=f;t.text=decodeURI(f.name)}}})(k);
   var q=w.add("panel",undefined,"2. แก้คำ (ไม่แก้ก็ได้)"),ed=[];q.alignChildren="left";var cols=q.add("group"),L=[cols.add("group"),cols.add("group")];cols.alignChildren=["left","top"];L[0].orientation=L[1].orientation="column";
-  for(var i=0;i<r.texts.length;i++){var g=L[i<Math.ceil(r.texts.length/2)?0:1].add("group"),n=r.texts[i].name.replace("[ข้อความ] ","").replace(/ \{(สีหลัก|ตัดพื้น)\}/g,"");var s1=g.add("statictext",undefined,n);s1.preferredSize.width=150;var e=g.add("edittext",undefined,r.texts[i].textItem.contents.replace(/\r/g," / "));e.preferredSize.width=170;ed.push(e)}
+  for(var i=0;i<r.texts.length;i++){var g=L[i<Math.ceil(r.texts.length/2)?0:1].add("group"),n=r.texts[i].name.replace("[ข้อความ] ","").replace(/ \{(สีหลัก|ตัดพื้น|ตัวอ่อน)\}/g,"");var s1=g.add("statictext",undefined,n);s1.preferredSize.width=150;var e=g.add("edittext",undefined,r.texts[i].textItem.contents.replace(/\r/g," / "));e.preferredSize.width=170;ed.push(e)}
   var z=w.add("panel",undefined,"3. สีหลัก (รหัสสี)");z.orientation="row";var hx=z.add("edittext",undefined,r.color||"#4a12ff");hx.preferredSize.width=100;z.add("statictext",undefined,"เช่น #4a12ff ม่วง · #1e6fe0 ฟ้า · #c8102e แดง");
   var ck=w.add("checkbox",undefined,"บันทึก JPG ให้เลยหลังใส่รูป");ck.value=true;var a=w.add("group");a.alignment="right";a.add("button",undefined,"ยกเลิก",{name:"cancel"});a.add("button",undefined,"ใส่ลงแบบ",{name:"ok"});
   return {win:w,read:function(){var t=[];for(var i=0;i<ed.length;i++)t.push(ed[i].text.replace(/ ?\/ ?/g,"\r"));return {files:files,texts:t,color:hx.text,jpg:ck.value}}}}
