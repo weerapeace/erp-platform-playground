@@ -20,6 +20,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { logServiceUse, serviceOn } from "@/lib/paid-services-server";
 import { serviceOffMessage } from "@/lib/paid-services";
+import { groupPaused } from "@/lib/line-group-pause-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -114,7 +115,7 @@ export function lineConfigForBot(cfg: LineConfig, key: string): LineConfig {
 export type LineMessage = Record<string, unknown>;
 
 /** ผลการส่ง — error = ข้อความภาษาคน (โชว์ผู้ใช้ได้เลย) · detail = ข้อความดิบจาก LINE (ไว้ดู log) */
-export type LinePushResult = { ok: boolean; status: number; error: string | null; detail?: string };
+export type LinePushResult = { ok: boolean; status: number; error: string | null; detail?: string; /** กลุ่มนี้ถูกปิดแจ้งเตือนไว้ (lib/line-group-pause) */ paused?: boolean };
 
 const PUSH_URL = "https://api.line.me/v2/bot/message/push";
 const MAX_TEXT = 4900;   // LINE รับข้อความละไม่เกิน 5,000 ตัวอักษร
@@ -205,7 +206,12 @@ export async function lineGroupMembers(token: string, groupId: string): Promise<
 /**
  * ส่งเข้ากลุ่ม/คนด้วยบอทที่ถูกต้อง
  * slot = กลุ่มปลายทางตามทะเบียน (production / qc / creative ...) — ใช้เลือกบอท · ส่งหาคนรายตัว ไม่ต้องใส่
+ * กลุ่มที่ปิดแจ้งเตือนไว้ = ไม่ส่ง (ok:false, paused:true) · urgent = เรื่องความปลอดภัยเท่านั้น ข้ามสวิตช์
+ * ห้ามใช้ linePushRaw ส่งเข้ากลุ่ม (ไม่ผ่านสวิตช์นี้)
  */
-export async function linePush(cfg: LineConfig, opts: { to: string; slot?: string | null; messages: LineMessage[] }): Promise<LinePushResult> {
+export async function linePush(cfg: LineConfig, opts: { to: string; slot?: string | null; messages: LineMessage[]; urgent?: boolean }): Promise<LinePushResult> {
+  if (!opts.urgent && (await groupPaused(opts.to))) {
+    return { ok: false, status: 0, error: "ปิดแจ้งเตือนของกลุ่มนี้อยู่ เปิดได้ที่ ศูนย์ LINE หรือ ตั้งค่าครีเอทีฟ แท็บ LINE", paused: true };
+  }
   return linePushRaw(lineTokenFor(cfg, opts.slot), opts.to, opts.messages);
 }

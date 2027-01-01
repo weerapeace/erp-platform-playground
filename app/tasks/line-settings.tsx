@@ -8,6 +8,7 @@ import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { LINE_TEMPLATES } from "@/lib/creative-line-templates";
+import { LineGroupSwitches } from "@/components/line-group-switches";
 
 // ชุดอีโมจิคร่าว ๆ ให้เลือกแทรกในแม่แบบข้อความ (เน้นที่ใช้บ่อยในงาน/แจ้งเตือน)
 const EMOJIS = ["🆕", "✅", "❌", "⚠️", "🟡", "🟢", "🔴", "🟠", "📌", "📝", "📋", "🖼", "📷", "🎨", "🔗", "👤", "👥", "🗓", "⏰", "⏳", "🔔", "📤", "📥", "🚀", "⭐", "💡", "🙏", "👍", "🔥", "✨", "🎉", "➡️", "↩️", "⬇️", "💬", "📎", "🏷", "🛒", "💰", "🏭", "✂️", "🧵", "😀", "😍", "🥳", "🤝", "💯"];
@@ -33,6 +34,7 @@ export function LineSettings() {
   };
   return (
     <div className="space-y-3 text-sm">
+      <LineGroupSwitches />
       <div className={`px-3 py-2 rounded-lg border ${info?.has_token ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-amber-50 border-amber-200 text-amber-700"}`}>
         {info?.has_token ? <><Icon value="i:circle-check" className="mr-1" />{t("เชื่อมบอท LINE แล้ว", "LINE bot connected")}</> : <><Icon value="i:alert-triangle" className="mr-1" />{t("ยังไม่ได้เชื่อมบอท LINE — ตั้งโทเคนบอทที่ระบบกลาง/จัดซื้อก่อน", "No LINE bot token yet — set it up in the central/purchasing settings first")}</>}
       </div>

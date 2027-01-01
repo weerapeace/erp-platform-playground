@@ -1648,6 +1648,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "line-company-oa.md",
   },
   {
+    key: "line-group-switches", label: "สวิตช์เปิด/ปิดแจ้งเตือน LINE รายกลุ่ม", code: "LineGroupSwitches · lib/line-group-pause", category: "notify",
+    source: { path: "components/line-group-switches" },
+    what: "ปิดแจ้งเตือนเข้ากลุ่ม LINE ชั่วคราว (1 ชม. / พรุ่งนี้ 08:00 / จนกว่าจะเปิดเอง) ทุกกลุ่มในที่เดียว · ด่านจริงอยู่ใน linePush จึงมีผลทุกระบบ",
+    when: "หน้าตั้งค่าที่เกี่ยวกับกลุ่ม LINE → วางตัวนี้ได้เลย ไม่ต้องส่งค่า",
+    notWhen: "ปิดทีละเหตุการณ์ ใช้สวิตช์ใน ตั้งค่า Workflow (disabled_events) · ห้ามเช็กสวิตช์กลุ่มเองในจุดส่ง",
+    doc: "line-group-pause.md",
+  },
+  {
     key: "bell-switch", label: "สวิตช์เปิด/ปิดกระดิ่งที่ส่งตรง", code: "lib/bell-switch", category: "notify",
     source: { path: "lib/bell-switch" },
     what: "เช็กว่าแอดมินปิดกระดิ่งเรื่องนี้ไว้ไหม ก่อนส่งกระดิ่งที่โค้ดส่งตรง (ไม่ผ่านกฎ) · สวิตช์อยู่ในแผงกระดิ่งของแผนผังการทำงาน",

@@ -61,6 +61,6 @@ export async function pushSecurityLine(admin: Admin, text: string): Promise<void
     const cfg = await loadLineConfig(admin);
     const target = cfg.groups?.security || cfg.group_id || "";
     if (!cfg.token || !target) return;
-    await linePush(cfg, { to: target, slot: cfg.groups?.security ? "security" : null, messages: [lineText(text)] });
+    await linePush(cfg, { to: target, slot: cfg.groups?.security ? "security" : null, messages: [lineText(text)], urgent: true });
   } catch { /* เงียบ — LINE ล้มไม่กระทบการบันทึก */ }
 }

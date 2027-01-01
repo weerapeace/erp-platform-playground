@@ -15,6 +15,7 @@ import { Icon } from "@/components/icon";
 import { copyText } from "@/components/copy-button";
 import type { LineSystemDef, LineSlotDef, LineSlotKey } from "@/lib/line-registry";
 import { LineCompanySection } from "./company-section";
+import { LineGroupSwitches } from "@/components/line-group-switches";
 import { useT } from "@/components/i18n";
 import { useUserPref } from "@/lib/use-user-pref";
 
@@ -287,6 +288,8 @@ export function LineConsoleBody({ active = true, showCompany = true }: { active?
 
           {/* ---- ไลน์บริษัท (แชท 1:1 พนักงาน+ลูกค้า · เมนูล่างจอต่อคน) ---- */}
           {showCompany && <LineCompanySection />}
+
+          <LineGroupSwitches key={Object.values(data.groups).join()} />
 
           {/* ---- กลุ่มปลายทาง (ทุก slot) ---- */}
           <div>
