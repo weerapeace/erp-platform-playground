@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "4"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "5"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -116,12 +116,13 @@ async function buildTpl(id) {
     var outDir = path.join(OUT_ROOT, safeName(job.project_name || "งานจากเทมเพลต"));
     fs.mkdirSync(outDir, { recursive: true });
     var outPath = freePath(outDir, safeName(spec.name), ".psd");
-    var r = await host("isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
+    var r = await host("isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color, theme: spec.theme || null }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
     if (!r || !r.ok) throw new Error((r && r.error) || "Photoshop ไม่ตอบ");
     remember(id, { kind: "tpl", path: r.path || outPath, title: job.title + " · " + job.size_label, project: job.project_name });
     await uploadPsd(id, r.path || outPath, r.missing || []);
     claimed = false;
-    say("ใส่รูปแล้ว เปิดค้างไว้ให้แก้ต่อ · เก็บใน Google Drive แล้ว" + (r.missing && r.missing.length ? " · เครื่องนี้ไม่มีฟอนต์ " + r.missing.join(", ") : "") + " · ดูรูปก่อนส่งงานทุกครั้ง", r.missing && r.missing.length ? "warn" : "ok");
+    var notes = (r.missing && r.missing.length ? ["เครื่องนี้ไม่มีฟอนต์ " + r.missing.join(", ")] : []).concat(r.warnings || []);
+    say("ใส่รูปแล้ว เปิดค้างไว้ให้แก้ต่อ · เก็บใน Google Drive แล้ว" + (notes.length ? " · " + notes.join(" · ") : "") + " · ดูรูปก่อนส่งงานทุกครั้ง", notes.length ? "warn" : "ok");
   } catch (e) {
     if (e.notLinked) state.linked = false;
     say((e.notLinked ? "" : "ใส่รูปไม่สำเร็จ: ") + e.message, "bad");

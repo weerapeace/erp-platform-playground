@@ -2,6 +2,7 @@
 /* ส่งเทมเพลต Photoshop เข้าคลังของ ERP เป็น "ร่าง" (Claude / Codex ใช้ตัวนี้) — เจ้าของกดเปิดใช้เองที่ /tasks/studio/ps-templates
    node tools/submit-template.js <โฟลเดอร์ที่มี manifest.json>   [--check = ตรวจไฟล์อย่างเดียว ไม่ส่ง]
    ครั้งแรก: เบราว์เซอร์เปิดหน้า ERP ให้เจ้าของกด "อนุญาต" 1 ครั้ง (โปรแกรมชื่อ ISG Template Submit แยกจากแผง ถอนสิทธิ์แยกได้)
+   --reuse 3x4,1x1 = ขนาดที่ไม่ได้แก้ ใช้ไฟล์ของรุ่นล่าสุดในคลัง ไม่อัปโหลดซ้ำ
    PSD ขึ้น Google Drive ตรง · ERP เก็บแค่ภาพปกกับชิ้นส่วนตัวอย่าง · รหัส (code) เดิม = รุ่นใหม่ ตัวที่ใช้อยู่ไม่เปลี่ยนจนกว่าจะอนุมัติ */
 "use strict";
 process.env.ISG_APP_NAME = "ISG Template Submit";
@@ -39,8 +40,13 @@ async function main() {
       require("child_process").spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" }).unref();
     }, no); });
   }
-  var sizes = [];
+  var ri = process.argv.indexOf("--reuse"), keep = ri > 0 ? String(process.argv[ri + 1] || "").split(",") : [], old = null, sizes = [];
+  if (keep.length) {
+    old = (await Erp.api("GET", "/api/studio/psd-templates")).data.filter(function (x) { return x.code === r.m.code; }).sort(function (a, b) { return b.version_no - a.version_no; })[0];
+    keep.forEach(function (k) { if (!old || !old.sizes.some(function (z) { return z.key === k; }) || !r.m.sizes.some(function (z) { return z.key === k; })) throw new Error("ใช้ไฟล์เดิมไม่ได้: ไม่มีขนาด " + k + " ในคลังหรือใน manifest"); });
+  }
   for (var s of r.m.sizes) {
+    if (keep.indexOf(s.key) >= 0) { sizes.push(old.sizes.filter(function (z) { return z.key === s.key; })[0]); console.log(s.key + " ใช้ไฟล์เดิม (รุ่น " + old.version_no + ")"); continue; }
     var d = await Erp.api("POST", "/api/studio/psd-templates/drive", { filename: r.m.code + " " + s.key });
     var id = await Erp.uploadResumable(d.data.upload_url, s.psd, function (n, all) { process.stdout.write("\r" + s.key + " ขึ้น Drive " + Math.round((n / all) * 100) + "%  "); });
     var up = async function (kind, type) { return (await Erp.api("POST", "/api/studio/psd-templates/files?kind=" + kind, fs.readFileSync(s[kind]), { "Content-Type": type })).data.key; };
