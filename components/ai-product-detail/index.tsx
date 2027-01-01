@@ -28,6 +28,8 @@ import {
 } from "@/lib/ai-draft-setup";
 import { CreateTagModal, EditTagModal, ImageStrip, MaterialRuleEditor, RuleQuickEditor, TemplatePicker, TopicSubInline, useDraftSetup, type ImageGroupKey, type MatchedRule } from "@/components/ai-product-detail/wizard-parts";
 import { apiFetch } from "@/lib/api";
+import { AiPriceTag } from "@/components/ai-price-tag";
+import { AiModePicker, useAiMode } from "@/components/ai-field-draft/model-mode";
 import { AI_MODEL_CHOICES, productDetailCostThb, type ReasoningEffort } from "@/lib/ai-caption-models";
 import { ancestorTagsOf, type TagGroupLike } from "@/lib/tag-hierarchy";
 import { Spinner } from "@/components/spinner";
@@ -1136,9 +1138,12 @@ export function AiProductDetailModal({
     return out;
   };
 
+  /** รุ่นที่เลือกเฉพาะครั้งนี้ (จำต่อคน · ค่าเดียวกับปุ่ม "AI คิด" รายช่อง) — อ่านขนาดจากรูป (sizes_only) ใช้รุ่นของทีมเสมอ */
+  const ai = useAiMode();
+
   /** คำขอพื้นฐาน (ใช้ทั้งร่างเต็มและคิดใหม่เฉพาะส่วน) */
   const baseBody = (): Record<string, unknown> => ({
-    parent_id: parentId, extra: extra.trim() || undefined, fields: pickFields.filter((f) => f !== "colors"), template: tpl ?? undefined,
+    parent_id: parentId, model: ai.model, extra: extra.trim() || undefined, fields: pickFields.filter((f) => f !== "colors"), template: tpl ?? undefined,
     facts: facts(), skip_keys: skip, style,
     answers: sentList().length ? sentList() : undefined,
     override: { brand_id: info.brand_id || null, collection_name: info.collection_id ? (info.collection_name || undefined) : null, model_name: info.model_name.trim() },
@@ -1318,7 +1323,7 @@ export function AiProductDetailModal({
     }
     setStep((s) => Math.min(2, s + 1));
   };
-  const nextLabel = step === 1 ? (docs.length ? t("ไปที่ร่าง", "Go to draft") : t("✨ ให้ AI ร่าง ~฿2", "✨ Let AI draft ~฿2")) : step === 2 ? t(`ใส่ลงฟอร์ม 2 ภาษา (${outCount + colorFixes.filter((c) => c.on).length})`, `Put into form, TH + EN (${outCount + colorFixes.filter((c) => c.on).length})`) : t("ถัดไป", "Next");
+  const nextLabel = step === 1 ? (docs.length ? t("ไปที่ร่าง", "Go to draft") : t("✨ ให้ AI ร่าง", "✨ Let AI draft")) : step === 2 ? t(`ใส่ลงฟอร์ม 2 ภาษา (${outCount + colorFixes.filter((c) => c.on).length})`, `Put into form, TH + EN (${outCount + colorFixes.filter((c) => c.on).length})`) : t("ถัดไป", "Next");
 
   // ตัวอย่าง Description แบบบรรทัด (คร่าว ๆ จากที่เลือกในขั้นนี้ — AI จะเรียบเรียงตาม Theme อีกที)
   const uiEn = t("th", "en") === "en";
@@ -1522,6 +1527,13 @@ export function AiProductDetailModal({
             {res ? t(`AI ดูรูป ${res.image_count ?? 0} รูป${(res.rules_used?.length ?? 0) > 0 ? ` · ใช้กฎ: ${res.rules_used?.join(", ")}` : ""}${tpl ? ` · แม่แบบ: ${tpl.name}` : ""}`, `AI viewed ${res.image_count ?? 0} images${(res.rules_used?.length ?? 0) > 0 ? ` · rules: ${res.rules_used?.join(", ")}` : ""}${tpl ? ` · template: ${tpl.name}` : ""}`)
               : t("ค่าที่ได้จะลงในฟอร์ม ต้องกดบันทึกเองอีกที", "Results go into the form — you still press Save")}
           </span>
+          {step > 0 && (
+            <span className="inline-flex items-center gap-1" data-ai-mode={ai.mode}>
+              {ai.canPick && <AiModePicker mode={ai.mode} setMode={ai.setMode} disabled={loading || qBusy} label={<>{t("รุ่น AI", "AI model")}{ai.name && `: ${ai.name}`}</>}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-fuchsia-200 bg-white px-2.5 text-[12.5px] text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50" />}
+              <AiPriceTag k="ai.product_detail" model={ai.model} />
+            </span>
+          )}
           <div className="flex gap-2 ml-auto">
             <button onClick={onClose} className="h-9 px-3 sm:px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button>
             {step > 0 && <button onClick={() => setStep((s) => s - 1)} className="h-9 px-3 sm:px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ย้อน", "Back")}</button>}
@@ -1762,7 +1774,7 @@ export function AiProductDetailModal({
                 <label className="flex items-start gap-2 text-[12.5px] text-slate-700 cursor-pointer">
                   <input type="checkbox" checked={examples} onChange={(e) => setExamples(e.target.checked)} className="mt-0.5 h-4 w-4 accent-indigo-600" />
                   <span>{t("อ่าน 10 รุ่นก่อนหน้าเป็นตัวอย่าง", "Read the 10 previous models as examples")}
-                    <span className="block text-[11px] text-slate-400">{t("รหัสขึ้นต้นเหมือนกัน เลขน้อยกว่า · อ่านแค่ข้อความ ~฿0.5", "Same code prefix, lower numbers · text only ~฿0.5")}</span></span>
+                    <span className="block text-[11px] text-slate-400">{t("รหัสขึ้นต้นเหมือนกัน เลขน้อยกว่า · อ่านแค่ข้อความ", "Same code prefix, lower numbers · text only")}</span></span>
                 </label>
                 <div className="rounded-lg border border-slate-200">
                   <button type="button" onClick={() => setSettingsOpen((v) => !v)} className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12.5px] text-slate-600 hover:bg-slate-50">
@@ -2020,7 +2032,7 @@ export function AiProductDetailModal({
                 {!docs.length && !loading && !err && (
                   <p className="py-8 text-center text-sm text-slate-400">
                     {canDraft
-                      ? t(`กด “✨ ให้ AI ร่าง” (~฿2)${tpl ? ` · แม่แบบ "${tpl.name}"` : ""}`, `Press “✨ Let AI draft” (~฿2)${tpl ? ` · template "${tpl.name}"` : ""}`)
+                      ? t(`กด “✨ ให้ AI ร่าง”${tpl ? ` · แม่แบบ "${tpl.name}"` : ""}`, `Press “✨ Let AI draft”${tpl ? ` · template "${tpl.name}"` : ""}`)
                       : t("ยังขาดข้อมูลที่จำเป็นในขั้นที่มีจุดแดง — กรอกให้ครบก่อน", "Fill the steps with a red dot first")}
                   </p>
                 )}
@@ -2096,7 +2108,7 @@ export function AiProductDetailModal({
                       disabled={loading || qBusy || !qChanged}
                       className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-40">
                       {qBusy ? <Spinner size={12} /> : <Icon name="check" size={13} />}
-                      {t("ตอบแล้ว ให้คิดใหม่ ~฿0.5", "Answered — redraft ~฿0.5")}
+                      {t("ตอบแล้ว ให้คิดใหม่", "Answered — redraft")}
                     </button>
                     <span className="text-[11.5px] text-slate-500">{t("ไม่ส่งรูปซ้ำ · บรรทัดที่กดชอบเก็บไว้ · ย้อนฉบับเดิมได้", "No photos re-sent · liked lines kept · previous version kept")}</span>
                   </div>

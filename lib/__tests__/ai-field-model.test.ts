@@ -14,3 +14,9 @@ describe("เลือกรุ่นรายครั้งของปุ่�
     expect(src).not.toContain("model, { request })");
   });
 });
+
+it("ป๊อปคิดรวมส่งรุ่นที่เลือกผ่านคำขอพื้นฐาน และไม่เขียนราคาตายตัวบนปุ่ม", () => {
+  const src = fs.readFileSync("components/ai-product-detail/index.tsx", "utf8");
+  expect(src).toContain("parent_id: parentId, model: ai.model");
+  expect(src).not.toMatch(/t\("[^"]*~฿/);
+});

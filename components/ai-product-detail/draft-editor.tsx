@@ -270,9 +270,9 @@ export function DraftEditor({
             <input value={hint} onChange={(e) => setHint(e.target.value)} maxLength={400} placeholder={t("บอก AI เช่น เน้นใส่ไปทำงาน · ไม่ต้องพูดถึงของขวัญ", "Tell AI, e.g. focus on work use · skip the gift angle")}
               className="flex-1 min-w-0 h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg" />
             <button type="button" onClick={() => onRedoAll(hint.trim())} disabled={busyAll}
-              title={t("ดูรูปใหม่ทั้งหมด ~฿1 (รูปจำไว้ 5 นาที) · บรรทัดที่กดชอบจะถูกเก็บไว้", "Redo everything ~฿1 (photos cached 5 min) · liked lines are kept")}
+              title={t("ดูรูปใหม่ทั้งหมด · บรรทัดที่กดชอบจะถูกเก็บไว้", "Redo everything from the photos · liked lines are kept")}
               className="shrink-0 h-9 px-3 text-[12.5px] font-medium rounded-lg border border-fuchsia-200 text-fuchsia-700 bg-fuchsia-50 hover:bg-fuchsia-100 disabled:opacity-50 inline-flex items-center gap-1">
-              {busyAll && <Spinner />}{t("คิดใหม่ทั้งหมด ~฿1", "Redo all ~฿1")}
+              {busyAll && <Spinner />}{t("คิดใหม่ทั้งหมด", "Redo all")}
             </button>
           </div>
 
@@ -312,7 +312,7 @@ export function DraftEditor({
           <section className="rounded-lg border border-slate-200 bg-white p-2.5">
             <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
               <span className="text-[12.5px] font-semibold text-slate-700">Introduction</span>
-              <span className="text-[10.5px] text-slate-400">{t("คิดใหม่ครั้งละ ~฿0.3 · ไม่ส่งรูป", "~฿0.3 per redo · text only")}</span>
+              <span className="text-[10.5px] text-slate-400">{t("คิดใหม่เฉพาะส่วน · ไม่ส่งรูป ถูกกว่า", "Partial redo · text only, cheaper")}</span>
               <span className="flex-1" />
               {(["redo", "longer", "shorter"] as const).map((h) => (
                 <button key={h} type="button" className={tinyBtn} disabled={!!busy} onClick={() => void part("intro", h)}>
@@ -345,7 +345,7 @@ export function DraftEditor({
               <span className="flex-1" />
               {unkept.length > 0 && (
                 <button type="button" className={tinyBtn} disabled={!!busy} onClick={() => void part("desc", "lines", { idx: doc.lines.map((l, i) => (!l.keep || l.disliked ? i : -1)).filter((i) => i >= 0) })}>
-                  {busy?.startsWith("desc:lines:") && <Spinner />}↻ {t(`คิดใหม่ที่ไม่ได้ติ๊ก (${unkept.length}) ~฿0.3`, `Redo unticked (${unkept.length}) ~฿0.3`)}
+                  {busy?.startsWith("desc:lines:") && <Spinner />}↻ {t(`คิดใหม่ที่ไม่ได้ติ๊ก (${unkept.length})`, `Redo unticked (${unkept.length})`)}
                 </button>
               )}
             </div>
