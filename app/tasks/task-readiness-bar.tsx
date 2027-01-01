@@ -15,6 +15,7 @@ import { useToast } from "@/components/toast";
 import { sizeFilled } from "@/lib/product-listing-checks";
 import { cleanReadinessRules, readinessFocusTarget, readinessHint, readinessKeysFor, readinessSummary, taskReadiness, READINESS_MODES, READINESS_RULES_KEY, type ReadinessItem, type ReadinessParent, type ReadinessRules } from "@/lib/task-readiness";
 import { InfoHint } from "@/components/info-hint";
+import { useRefresh } from "@/lib/refresh-bus";
 import { getTaskQuickCheck } from "./data";
 import { platformLabel } from "./use-options";
 import type { PlatformListedStatus } from "./task-platform-listing";
@@ -23,9 +24,10 @@ import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS } from 
 import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
 
 const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
+const ListingRulesModal = dynamic(() => import("./listing-rules-modal").then((m) => m.ListingRulesModal), { ssr: false });
 // ลงแพลตฟอร์มจากงาน = ทีละร้าน (เจ้าของเลือก 2026-12-16 ข้อ ข1-ข4 · แทนตัวช่วยแบบติ๊กทุกร้าน)
 const TaskListingShopsModal = dynamic(() => import("./task-listing-shops-modal").then((m) => m.TaskListingShopsModal), { ssr: false });
-type ListingCheck = { mode: string; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>> };
+type ListingCheck = { mode: string; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>>; parentIds?: string[] };
 
 let rulesCache: Promise<ReadinessRules> | null = null;
 export function loadReadinessRules(force = false): Promise<ReadinessRules> {
@@ -113,12 +115,17 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   const twoSets = taskStatus !== undefined;
   const [listing, setListing] = useState<ListingCheck | null | undefined>(undefined);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const listingSeq = useRef(0);
   const [submitting, setSubmitting] = useState(false);
-  const loadListing = useCallback(() => {
+  const loadListing = useCallback(async () => {
+    const seq = ++listingSeq.current;   // โหลดซ้อนกัน = เอาผลของครั้งล่าสุดเท่านั้น
     if (!twoSets || !platformsKey) { setListing(null); return; }
-    apiFetch(`/api/creative-tasks/${taskId}/listing-check`).then((r) => r.json()).then((j) => setListing((j?.data as ListingCheck | null) ?? null)).catch(() => setListing(null));
+    await apiFetch(`/api/creative-tasks/${taskId}/listing-check`).then((r) => r.json()).then((j) => { if (seq === listingSeq.current) setListing((j?.data as ListingCheck | null) ?? null); }).catch(() => { if (seq === listingSeq.current) setListing(null); });
   }, [taskId, twoSets, platformsKey]);
-  useEffect(() => { loadListing(); }, [loadListing, parentKey]);
+  useEffect(() => { void loadListing(); }, [loadListing, parentKey]);
+  // ปิดลิ้นชักสินค้าที่เปิดไปแก้ (จากปุ่มไหนในงานก็ได้) → เช็กใหม่ทั้ง 2 ชุดทันที · กริ่งกลาง lib/refresh-bus (เจ้าของสั่ง 2027-01-01)
+  useRefresh(() => { setReloadN((n) => n + 1); void loadListing(); });
   useEffect(() => {
     if (listing === undefined) return;
     const sh = listing?.shops ?? [];
@@ -129,7 +136,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
     const ids = on ? it.parentIds : (parents ?? []).map((p) => p.id);
     const r = await apiFetch("/api/platform-catalog/listing-skips", { method: on ? "POST" : "DELETE", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ platform_id: pid, parent_sku_ids: ids, reason: on ? "ข้ามจากงาน (ความพร้อมชุดลงแพลตฟอร์ม)" : undefined }) }).catch(() => null);
-    loadListing();
+    void loadListing();
     return !!r?.ok;
   };
   const doSkip = async (it: ListingShopItem) => {
@@ -324,6 +331,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
               <span className="font-medium text-violet-700">② {t("ลงแพลตฟอร์ม", "Listing")}</span>
               <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${shops.length ? Math.round((lDone / shops.length) * 100) : 0}%`, background: lAll ? "#10b981" : "#8b5cf6" }} /></div>
               <span className={lAll ? "text-emerald-600 font-medium" : "text-slate-600 font-medium"}>{lDone}/{shops.length}</span>
+              <button type="button" onClick={() => setRulesOpen(true)} className="shrink-0 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10.5px] text-slate-500 hover:bg-slate-50">{t("ดูกฎ", "Rules")}</button>
             </div>
             {/* ชุด ② ไม่ล็อกรออนุมัติแล้ว (แบบ A) — ทำได้ตลอด */}
             {(
@@ -351,9 +359,12 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
             )}
           </div>
         )}
+        {rulesOpen && listing && (
+          <ListingRulesModal mode={listing.mode} shops={shops} parentIds={listing.parentIds ?? (parents ?? []).map((p) => p.id)} onReload={loadListing} onClose={() => setRulesOpen(false)} />
+        )}
         {wizardOpen && (
           <TaskListingShopsModal parents={(parents ?? []).map((p) => ({ id: p.id, code: p.code ?? null, name: p.name ?? null }))}
-            onClose={() => { setWizardOpen(false); void status.reload(); loadListing(); }} />
+            onClose={() => { setWizardOpen(false); void status.reload(); void loadListing(); }} />
         )}
       </div>
     );

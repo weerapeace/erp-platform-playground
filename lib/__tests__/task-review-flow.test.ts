@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canReviewTask, cleanReviewFlow, detailsApproved, parseReviewCustomId, reviewCustomId, reviewOverdue, submitPath, progressStageFor, PROGRESS_STAGES, isProgressStage } from "@/lib/task-review-flow";
-import { listingDone, listingShopItems, taskShops } from "@/lib/task-listing-check";
+import { listingDone, sellableTargets, shopCodeParts, listingShopItems, taskShops } from "@/lib/task-listing-check";
 import { readinessFocusTarget } from "@/lib/task-readiness";
 
 const U = "11111111-2222-3333-4444-555555555555";
@@ -81,9 +81,26 @@ describe("กดข้อที่ขาด → ไปช่องที่ต�
   });
 });
 
-describe("เพิ่มสี: ไม่มีข้อมูลจับคู่เลย = บอกไม่ได้", () => {
-  it("รอ ไม่ใช่ขาด", () => {
-    const [x] = listingShopItems("add_color", ["lazada"], [{ parentId: "p", parentCode: "X", listed: { lazada: true }, skipped: {}, targets: ["X-01"], skuShops: {}, mapKnown: false }]);
+describe("เพิ่มสี: ดูจากตัวเลือกบนร้านจริง", () => {
+  it("ตัวหลักที่มีไซซ์ → ใช้ไซซ์แทน · ไม่มีไซซ์ = ตัวเดิม", () => {
+    const all = ["MGN407-01", "MGN407-01S", "MGN407-02", "MGN407-02S", "MGN407-02M", "LJRG02-01", "LJRG02-01/53", "KCPB014-02", "WK42-01", "WK42-01D"];
+    expect(sellableTargets(["MGN407-02", "MGN407-02S", "MGN407-02M"], all)).toEqual(["MGN407-02S", "MGN407-02M"]);
+    expect(sellableTargets(["LJRG02-01"], all)).toEqual(["LJRG02-01/53"]);
+    expect(sellableTargets(["KCPB014-02", "WK42-01"], all)).toEqual(["KCPB014-02", "WK42-01D"]);
+  });
+  it("ชุดแถม A+B นับทั้งคู่", () => {
+    expect(shopCodeParts("cvrb001-02+BSAC001-02")).toEqual(["CVRB001-02+BSAC001-02", "CVRB001-02", "BSAC001-02"]);
+    expect(shopCodeParts(null)).toEqual([]);
+  });
+  it("บอกรหัสที่เจอ · ไซซ์ขาด 1 ตัว = ยังขาด", () => {
+    const f = { parentId: "p", parentCode: "MGN407", listed: { shopee: true, lazada: true }, skipped: {}, targets: ["MGN407-02S", "MGN407-02M"], codesKnown: { shopee: true, lazada: true },
+      skuShops: { "MGN407-02S": ["shopee" as const, "lazada" as const], "MGN407-02M": ["shopee" as const] } };
+    const [sh, lz] = listingShopItems("add_color", ["shopee", "lazada"], [f]);
+    expect(sh).toMatchObject({ state: "ok", foundSkus: ["MGN407-02S", "MGN407-02M"] });
+    expect(lz).toMatchObject({ state: "missing", foundSkus: ["MGN407-02S"], missingSkus: ["MGN407-02M"] });
+  });
+  it("ลงแล้วแต่อ่านรหัสไม่ได้ = รอ ไม่ใช่ขาด", () => {
+    const [x] = listingShopItems("add_color", ["lazada"], [{ parentId: "p", parentCode: "X", listed: { lazada: true }, skipped: {}, targets: ["X-01"], skuShops: {}, codesKnown: { lazada: false } }]);
     expect(x.state).toBe("pending");
   });
 });

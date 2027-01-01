@@ -266,6 +266,20 @@ export async function guardNotOnShop(admin: SupabaseClient, platformCode: string
   return null;
 }
 
+/** สินค้าหลายตัว × ร้าน → เช็กกับร้านครบรอบล่าสุดเมื่อไร (เก่าสุดในกลุ่ม · ขายผ่านร้านแบรนด์อื่น = ใช้แบรนด์เจ้าของร้าน) */
+export async function parentShopFreshness(admin: SupabaseClient, parentIds: string[], shops: string[]): Promise<Record<string, string | null>> {
+  if (!parentIds.length) return {};
+  const [{ data }, hosts] = await Promise.all([admin.from("parent_skus_v2").select("brand_id").in("id", parentIds), loadShopHostBrands(admin)]);
+  const brands = [...new Set(((data ?? []) as { brand_id: string | null }[]).map((x) => x.brand_id))];
+  const shopBrand = (b: string | null, s: string) => ((HOST_SHOPS as string[]).includes(s) ? shopBrandIdFor(hosts, b, s as HostShop) : b);
+  const need = [...new Set(brands.flatMap((b) => shops.map((s) => shopBrand(b, s))).filter((x): x is string => !!x))];
+  const fresh = new Map(await Promise.all(need.map(async (b) => [b, await catalogFreshness(admin, b)] as const)));
+  return Object.fromEntries(shops.map((s) => {
+    const times = brands.map((b) => { const sb = shopBrand(b, s); return sb ? fresh.get(sb)?.[s] ?? null : null; });
+    return [s, times.length && times.every(Boolean) ? (times as string[]).reduce((a, b) => (Date.parse(a) < Date.parse(b) ? a : b)) : null];
+  }));
+}
+
 /** ข้อมูลร้านสดถึงเมื่อไร ต่อร้าน (platform code → ISO) — Lazada/Shopee จากสถานะรอบดึง (ไม่มี = เวลาดึงเต็มล่าสุด) · TikTok จากตัวดึงทุก 15 นาที */
 export async function catalogFreshness(admin: SupabaseClient, brandId: string): Promise<Record<string, string | null>> {
   const out: Record<string, string | null> = {};

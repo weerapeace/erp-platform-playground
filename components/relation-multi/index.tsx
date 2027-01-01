@@ -28,6 +28,7 @@ import { useToast } from "@/components/toast";
 import { BomEditorModal } from "@/components/bom-editor-modal";
 import { useAuth } from "@/components/auth";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { colorCodeOf } from "@/lib/product-listing-checks";
 import { useTextRules } from "@/components/platform-text-check";
 const ShortenNamesModal = nextDynamic(() => import("@/components/platform-text-check").then((m) => m.ShortenNamesModal), { ssr: false });
 import { checkShopText, splitAtLimit, tightestOver } from "@/lib/platform-text-rules";
@@ -1215,23 +1216,56 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       return (j.data ?? []) as { id: string; th: string; en: string }[];
     } catch { setColorDict([]); return []; }
   }, []);
-  const fillColumn = async (field: string) => {
-    if (matchValue == null || !fkCol) return;
-    const raw = window.prompt(tr(`เติมค่า "${labelOf(field)}" ให้รายการลูกทุกตัวของใบนี้:`, `Fill "${labelOf(field)}" for every child item of this record:`), "");
-    if (raw == null) return;
-    const val = parseByType(field, raw);
+  // ⤓ เติมทั้งคอลัมน์ = ใช้ค่าของแถวบนสุดที่เห็นบนจอ แค่กดยืนยัน (เจ้าของสั่ง 2027-01-01 · เดิมเป็นกล่องเบราว์เซอร์ให้พิมพ์เอง)
+  const [fillDlg, setFillDlg] = useState<{ field: string; from: string; shown: string; value: unknown; changes: { id: string; old: unknown }[]; overwrite: number } | null>(null);
+  const [filling, setFilling] = useState(false);
+  const isBlank = (v: unknown) => v == null || v === "";
+  const saveEdits = async (edits: { id: string; changes: Record<string, unknown> }[]) => {
+    const res = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits }) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
+  };
+  const openFill = async (field: string, table: HTMLTableElement | null) => {
+    if (filling) return;
+    setFilling(true);
     try {
-      const res = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ changes: { [field]: val }, filters: { [fkCol]: matchCond } }),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok || j.error) { alert(tr("เติมไม่สำเร็จ: ", "Fill failed: ") + (j.error ?? `HTTP ${res.status}`)); return; }
-      alert(tr(`เติมค่าให้ ${j.affected ?? 0} รายการแล้ว`, `Filled ${j.affected ?? 0} items`));
-      load();
-    } catch (e) { alert(tr("เติมไม่สำเร็จ: ", "Fill failed: ") + (e instanceof Error ? e.message : "network")); }
+      const all = await fetchAllRows();   // ทุกแถวของใบนี้ ไม่ใช่แค่หน้าที่โหลดอยู่
+      const byId = new Map(all.map((r) => [String(r.id), r]));
+      // ลำดับตามที่เห็นบนจอจริง (กลุ่มสี/การเรียง) · แถวบนสุดว่าง = ใช้แถวถัดไปที่มีค่า
+      const seen = [...(table?.querySelectorAll<HTMLElement>("[data-o2m-row]") ?? [])].map((el) => byId.get(el.dataset.o2mRow ?? "")).filter((r): r is Record<string, unknown> => !!r);
+      const src = seen.find((r) => !isBlank(r[field]));
+      if (!src) { toast.info(tr(`ยังไม่มีค่า "${labelOf(field)}" ให้เติม ใส่ในแถวบนสุดก่อน`, `No "${labelOf(field)}" value to fill yet. Enter one in the top row first`)); return; }
+      const value = src[field];
+      const changes = all.filter((r) => String(r[field] ?? "") !== String(value)).map((r) => ({ id: String(r.id), old: r[field] ?? null }));
+      if (!changes.length) { toast.info(tr("ทุกแถวเป็นค่านี้อยู่แล้ว", "Every row already has this value")); return; }
+      setFillDlg({ field, from: String(src[titleField] ?? src.id), shown: cellValue(src, field) ?? String(value), value, changes, overwrite: changes.filter((c) => !isBlank(c.old)).length });
+    } catch (e) { toast.error(tr("โหลดรายการไม่สำเร็จ: ", "Couldn't load the list: ") + (e instanceof Error ? e.message : "network")); }
+    finally { setFilling(false); }
+  };
+  const applyFill = async () => {
+    if (!fillDlg) return;
+    const { field, value, changes } = fillDlg;
+    setFilling(true);
+    try {
+      await saveEdits(changes.map((c) => ({ id: c.id, changes: { [field]: value } })));
+      setFillDlg(null); load();
+      toast.undo(tr(`เติมค่าให้ ${changes.length} รายการแล้ว`, `Filled ${changes.length} items`), async () => {
+        try { await saveEdits(changes.map((c) => ({ id: c.id, changes: { [field]: c.old } }))); load(); }
+        catch (e) { toast.error(tr("ย้อนกลับไม่สำเร็จ: ", "Undo failed: ") + (e instanceof Error ? e.message : "network")); }
+      }, { ms: 10_000 });
+    } catch (e) { toast.error(tr("เติมไม่สำเร็จ: ", "Fill failed: ") + (e instanceof Error ? e.message : "network")); }
+    finally { setFilling(false); }
   };
   const labelOf = (k: string) => labels[k] ?? k;
+  const fillDialog = fillDlg ? (
+    <ConfirmDialog open onClose={() => { if (!filling) setFillDlg(null); }} onConfirm={() => void applyFill()} loading={filling}
+      title={t(`เติม ${labelOf(fillDlg.field)} เป็น ${fillDlg.shown} ทุกแถว?`, `Fill ${labelOf(fillDlg.field)} with ${fillDlg.shown} on every row?`)}
+      message={<div className="space-y-1 text-sm text-slate-600">
+        <p>{t(`ใช้ค่าจากแถวบนสุด ${fillDlg.from} เติมให้ ${fillDlg.changes.length} รายการ`, `Uses the top row's value (${fillDlg.from}) for ${fillDlg.changes.length} items`)}</p>
+        {fillDlg.overwrite > 0 && <p className="text-amber-700">{t(`ในนี้ ${fillDlg.overwrite} รายการมีค่าอื่นอยู่แล้ว จะถูกแทนที่`, `${fillDlg.overwrite} of them already have another value, which will be replaced`)}</p>}
+      </div>}
+      confirmText={t("ยืนยันเติม", "Fill")} cancelText={t("ยกเลิก", "Cancel")} />
+  ) : null;
 
   // แปลง id→ชื่อ ของคอลัมน์ที่เป็นฟิลด์เชื่อม (batch ทีเดียวต่อคอลัมน์) — ของกลาง lib/relation
   const [relLabels, setRelLabels] = useState<Record<string, Map<string, string>>>({});
@@ -1519,6 +1553,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   // ⚠ ชื่อสีซ้ำในรุ่นเดียวกัน (เจ้าของเลือกแบบ A 2026-12-14) — แค่เตือน ไม่บล็อกการบันทึก
   //    ตัวหนังสือช่องที่ซ้ำเป็นสีส้ม + แถบสรุปบรรทัดเดียวบนหัวตาราง (ไม่มีคำว่า "ซ้ำ" ในช่อง)
   //    Color Platform [TH]/[EN] ระบบประกอบจาก ชื่อสี + เลขท้ายรหัส → ไม่ซ้ำเอง จึงส้มตามช่องต้นทาง
+  //    ไซซ์ของสีเดียวกัน (01, 01L, 01M, 01S) ชื่อต้องเหมือนกันอยู่แล้ว = ไม่นับซ้ำ (เจ้าของสั่ง 2027-01-01) · ซ้ำ = คนละรหัสสีแต่ชื่อเดียวกัน
   const DUP_SRC: Record<string, string> = { color_th: "color_th", color: "color", color_platform_th: "color_th", color_platform_en: "color" };
   const dupInfo = useMemo(() => {
     const byField: Record<string, Map<string, Record<string, unknown>[]>> = {};
@@ -1533,14 +1568,24 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       }
       byField[f] = m;
     }
+    const colorsOf = (rs: Record<string, unknown>[]) => new Set(rs.map((r) => colorCodeOf(String(r[titleField] ?? r.id)))).size;
+    const dupKeys = new Set<string>();
     const groups: { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] = [];
     for (const f of ["color_th", "color"]) {
-      byField[f].forEach((rs, k) => { if (rs.length > 1) groups.push({ key: `${f}:${k}`, field: f, label: String(rs[0][f] ?? "").trim(), rows: rs }); });
+      byField[f].forEach((rs, k) => {
+        if (colorsOf(rs) < 2) return;
+        dupKeys.add(`${f}:${k}`);
+        const label = String(rs[0][f] ?? "").trim();
+        // ชื่อไทยกับอังกฤษซ้ำชุดเดียวกัน = รวมเป็นป้ายเดียว
+        const same = groups.find((g) => g.field !== f && g.rows.length === rs.length && g.rows.every((r, i) => r === rs[i]));
+        if (same) { if (label.toLowerCase() !== same.label.toLowerCase()) same.label += ` / ${label}`; return; }
+        groups.push({ key: `${f}:${k}`, field: f, label, rows: rs });
+      });
     }
     const isDup = (r: Record<string, unknown>, field: string) => {
       const src = DUP_SRC[field]; if (!src) return false;
       const v = String(r[src] ?? "").trim().toLowerCase();
-      return !!v && (byField[src]?.get(v)?.length ?? 0) > 1;
+      return !!v && dupKeys.has(`${src}:${v}`);
     };
     return { on: true, isDup, groups };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1587,7 +1632,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     const out: Warn[] = [];
     // 1) ชื่อสีซ้ำ
     for (const g of dupInfo.groups) out.push({ sig: sigOf("dup", g.rows, g.key), tone: "amber", icon: "warning",
-      title: tr("ชื่อสีซ้ำ", "Duplicate colour name"), chips: [{ label: `${g.label} · ${g.rows.map(shortCode).join(", ")}`, rows: g.rows }] });
+      title: tr("ชื่อสีซ้ำ", "Duplicate colour name"), chips: [{ label: `${g.label} · ${[...new Set(g.rows.map((r) => shortCode({ [titleField]: colorCodeOf(String(r[titleField] ?? "")) })))].join(", ")}`, rows: g.rows }] });
     // 2) รูปแบบพิมพ์: เว้นวรรครอบ + / , & ไม่เหมือนกัน · เว้นวรรคซ้อน/หน้า-ท้าย · ตัวพิมพ์เล็กใหญ่ต่างกันในคำเดียวกัน
     for (const f of ["color_th", "color"]) {
       const vals = rows.map((r) => ({ r, v: String(r[f] ?? "") })).filter((x) => x.v.trim());
@@ -2163,7 +2208,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
                       {labelOf(f)}<span className="text-blue-500">{sortArrow(f)}</span>
                     </button>
                     {isEditableCol(f) && (
-                      <button type="button" title={t("เติมค่าเดียวกันทุกแถว", "Fill the same value on every row")} onClick={(e) => { e.stopPropagation(); fillColumn(f); }}
+                      <button type="button" disabled={filling} title={t("เติมทุกแถวด้วยค่าจากแถวบนสุด", "Fill every row with the top row's value")} onClick={(e) => { e.stopPropagation(); void openFill(f, e.currentTarget.closest("table")); }}
                         className="text-slate-300 hover:text-blue-600">⤓</button>
                     )}
                   </span>
@@ -2293,7 +2338,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
           onDone={(ok, skip) => { setVariantBases(null); if (ok) { toast.success(tr(`สร้าง ${ok} รายการ${skip ? ` · ข้าม ${skip} (ซ้ำ/พลาด)` : ""}`, `Created ${ok} items${skip ? ` · skipped ${skip} (duplicate/failed)` : ""}`)); load(); } else toast.error(tr("ไม่ได้สร้าง (ซ้ำ/พลาด/ว่าง)", "Nothing created (duplicate/failed/empty)")); }} />
       )}
       {createModal}{deleteDialog}
-      {attachModal}{fakeModal}{reorderModal}{bulkAddModal}{moveDialog}
+      {attachModal}{fakeModal}{reorderModal}{bulkAddModal}{moveDialog}{fillDialog}
     </>
   );
 }

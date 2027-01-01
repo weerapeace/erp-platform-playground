@@ -2,12 +2,15 @@
  * 🏬 ความพร้อมชุด ② "ลงแพลตฟอร์ม" — ข้อละ 1 ร้าน (ส่วนคิดล้วน · เทสต์ lib/__tests__/task-listing-check.test.ts)
  *   เจ้าของเลือก 2026-12-14 (ข้อเสนอ 2, 3, 5) · ตัวโหลดข้อมูล = lib/task-listing-check-server · ไม่เรียกร้านจริง อ่านข้อมูลที่ระบบมีแล้ว
  *     สินค้าใหม่ → Parent ลงร้านนี้แล้วหรือยัง (ร่างเผยแพร่/ซิงก์สำเร็จ/มีรหัสบนร้าน หรือจับคู่รายการบนร้านได้)
- *     เพิ่มสี   → SKU สีใหม่ของงานขึ้นร้านครบไหม (ตารางจับคู่ SKU กับร้าน marketplace_sku_mappings)
+ *     เพิ่มสี   → รหัสสีใหม่ของงานอยู่ใน "ตัวเลือก" ของรายการบนร้านครบไหม (platform_catalog_listings · ตารางจับคู่ SKU เป็นตัวเสริม)
+ *                สีที่ขายแยกไซซ์ = ต้องครบทุกไซซ์ ไม่นับรหัสตัวหลัก (เจ้าของเลือก 2027-01-01 · sellableTargets)
  *     แก้ไขสี   → ร้านอัปเดตรูป/รายละเอียดหลังวันที่แก้ในระบบแล้วหรือยัง (ผลเทียบร้านรายคืน platform_listing_drift)
  *                รูปเทียบได้แค่จำนวน ถ้าระบบยังไม่เคยส่งรูปขึ้นร้านนั้น
+ *     รายการที่ร้านลบแล้ว/ฉบับร่าง/ถูกแบน = ไม่นับว่าลงแล้ว · ปิดขายชั่วคราวยังนับ (LISTING_RULES = ข้อความกฎที่โชว์ให้คนอ่าน แก้กฎแล้วแก้ข้อความด้วย)
  *     ร้านที่ตั้ง "ไม่ลงร้านนี้" ไว้ (platform_listing_skips) = ผ่าน (ข้ามร้านนี้)
  */
 import type { ReadinessMode } from "@/lib/task-readiness";
+import { baseOfCode, sizeBaseCode } from "@/lib/product-listing-checks";
 
 /** ร้านที่เช็กได้ (โค้ดร้านในงาน → โค้ดร้านในระบบลงสินค้า) · LINE OA ในงานเก่า = LINE SHOPPING */
 export const LISTING_SHOPS = ["shopee", "lazada", "tiktok", "line_shopping"] as const;
@@ -33,6 +36,12 @@ export type ListingShopItem = {
   parentIds: string[];
   /** เพิ่มสี: SKU ที่ยังไม่ขึ้นร้านนี้ */
   missingSkus?: string[];
+  /** เพิ่มสี: SKU ของงานที่เจอบนร้านนี้ (หลักฐาน) */
+  foundSkus?: string[];
+  /** รหัสรายการบนร้านที่ใช้ดู */
+  listingIds?: string[];
+  /** เช็กกับร้านนี้ครบรอบล่าสุดเมื่อไร (ISO) */
+  freshAt?: string | null;
 };
 
 /** ข้อมูลต่อ Parent ต่อร้าน (ตัวโหลดเตรียมให้) */
@@ -45,14 +54,51 @@ export type ParentShopFacts = {
   /** เพิ่มสี: SKU ของงาน + ร้านที่ SKU นั้นขึ้นแล้ว */
   targets?: string[];
   skuShops?: Record<string, ListingShop[]>;
-  /** มีข้อมูลจับคู่ SKU กับร้านของรุ่นนี้อย่างน้อย 1 แถว (ไม่มีเลย = ยังบอกไม่ได้ ไม่ใช่ "ยังไม่ขึ้น") */
-  mapKnown?: boolean;
+  /** ร้านที่ลงแล้วแต่อ่านรหัสตัวเลือกไม่ได้เลย (false) = ยังบอกไม่ได้ ไม่ใช่ "ยังไม่ขึ้น" */
+  codesKnown?: Partial<Record<ListingShop, boolean>>;
+  /** รหัสรายการบนร้าน */
+  listingIds?: Partial<Record<ListingShop, string[]>>;
   /** แก้ไขสี: เวลาที่แก้ในระบบล่าสุด (ISO) + ผลเทียบร้านรายคืน */
   editedAt?: string | null;
   drift?: Partial<Record<ListingShop, { checkedAt: string; issues: string[] } | null>>;
 };
 
 const shortSku = (code: string, parentCode: string) => (code.toUpperCase().startsWith(parentCode.toUpperCase() + "-") ? code.slice(parentCode.length + 1) : code);
+
+const norm = (c: string | null | undefined) => String(c ?? "").toUpperCase().replace(/\s+/g, "");
+/**
+ * SKU ที่ต้องเจอบนร้านจริง: รหัสตัวหลักที่มีไซซ์/แบบย่อย (MGN407-02 → 02S 02M 02L) ใช้ตัวย่อยแทน เพราะตัวลงร้านไม่ส่งตัวหลัก
+ * @param all รหัส SKU ที่ใช้งานอยู่ทั้งรุ่น
+ */
+export function sellableTargets(targets: string[], all: string[]): string[] {
+  const codes = [...new Set(all.map(norm).filter(Boolean))];
+  return [...new Set(targets.map(norm).flatMap((t) => {
+    const kids = codes.filter((c) => c !== t && (sizeBaseCode(c) === t || baseOfCode(c) === t));
+    return kids.length ? kids : [t];
+  }))];
+}
+/** รหัสบนร้าน 1 ตัว → รหัสในระบบที่นับได้ (ชุดแถม "A+B" = นับทั้ง A และ B) */
+export const shopCodeParts = (sku: string | null | undefined): string[] => { const c = norm(sku); return c ? [...new Set([c, ...c.split("+").filter(Boolean)])] : []; };
+
+/** กฎที่โชว์ให้คนอ่าน (ป๊อป "ดูกฎ" ในงาน + หน้าตั้งค่า ความพร้อมสินค้า) — ต้องตรงกับ onePerShop ด้านล่าง */
+export const LISTING_RULES: Record<Exclude<ReadinessMode, "none">, { th: string; en: string }[]> = {
+  new: [
+    { th: "รุ่นนี้มีรายการอยู่บนร้านแล้ว", en: "The product has a listing on the shop" },
+  ],
+  add_color: [
+    { th: "เช็กเฉพาะสีของงาน ที่เลือก SKU ไว้ในงาน หรือพิมพ์รหัสสีในชื่องาน", en: "Only the task's colours are checked: SKUs picked in the task, or the colour code in its title" },
+    { th: "รหัสสีนั้นต้องอยู่ในตัวเลือกของสินค้าบนร้าน", en: "That colour code must be one of the product's options on the shop" },
+    { th: "สีที่ขายแยกไซซ์ ต้องขึ้นครบทุกไซซ์ ไม่นับรหัสตัวหลัก", en: "A colour sold by size needs every size on the shop; the base code isn't counted" },
+  ],
+  edit_color: [
+    { th: "รูปและรายละเอียดบนร้านต้องตรงกับในระบบ หลังแก้ในงานนี้", en: "Images and description on the shop must match the ERP after this task's edits" },
+    { th: "ระบบเทียบกับร้านทุกคืน ถ้าเพิ่งแก้ ต้องรอรอบคืนนี้", en: "Shops are compared every night; recent edits wait for tonight's check" },
+  ],
+};
+export const LISTING_RULES_COMMON: { th: string; en: string }[] = [
+  { th: "ร้านที่ตั้ง \"ไม่ลงร้านนี้\" นับว่าผ่าน", en: "Shops marked \"not listed here\" count as done" },
+  { th: "รายการที่ร้านลบแล้ว ฉบับร่าง หรือถูกแบน ไม่นับว่าลงแล้ว แต่ปิดขายชั่วคราวยังนับ", en: "Deleted, draft or banned listings don't count; temporarily hidden ones still do" },
+];
 
 function onePerShop(mode: ReadinessMode, f: ParentShopFacts, shop: ListingShop): { state: ListingState; detail: string; detail_en: string; missingSkus?: string[] } {
   if (f.skipped[shop]) return { state: "skipped", detail: "ตั้งไม่ลงร้านนี้", detail_en: "Skipped on purpose" };
@@ -61,7 +107,7 @@ function onePerShop(mode: ReadinessMode, f: ParentShopFacts, shop: ListingShop):
     const targets = f.targets ?? [];
     if (!targets.length) return { state: "missing", detail: "ยังไม่ระบุ SKU สีใหม่", detail_en: "No new-colour SKU set" };
     const miss = targets.filter((c) => !(f.skuShops?.[c] ?? []).includes(shop));
-    if (miss.length && f.mapKnown === false) return { state: "pending", detail: "ยังไม่มีข้อมูลจับคู่ SKU กับร้าน — เช็กที่แท็บร้าน", detail_en: "No SKU-to-shop match data yet — check the shops tab" };
+    if (miss.length && listed && f.codesKnown?.[shop] === false) return { state: "pending", detail: "ลงร้านแล้ว แต่ยังอ่านรหัสสีบนร้านไม่ได้ — กดดูกฎแล้วดึงข้อมูลใหม่", detail_en: "Listed, but its colour codes can't be read yet — open the rules and refresh" };
     if (!miss.length) return { state: "ok", detail: "สีใหม่ขึ้นร้านครบ", detail_en: "New colours live" };
     if (!listed && miss.length === targets.length) return { state: "missing", detail: "ยังไม่ได้ลงร้านนี้", detail_en: "Not listed on this shop", missingSkus: miss };
     const s = miss.map((c) => shortSku(c, f.parentCode));
@@ -95,6 +141,8 @@ export function listingShopItems(mode: ReadinessMode, shops: ListingShop[], fact
       detail_en: bad.map((x) => (multi ? `${x.f.parentCode}: ${x.r.detail_en}` : x.r.detail_en)).join(" · "),
       parentIds: bad.map((x) => x.f.parentId),
       missingSkus: per.flatMap((x) => x.r.missingSkus ?? []),
+      ...(mode === "add_color" ? { foundSkus: facts.flatMap((f) => (f.targets ?? []).filter((c) => (f.skuShops?.[c] ?? []).includes(shop))) } : {}),
+      listingIds: [...new Set(facts.flatMap((f) => f.listingIds?.[shop] ?? []))],
     };
   });
 }

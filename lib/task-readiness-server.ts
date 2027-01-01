@@ -107,8 +107,11 @@ async function loadReadinessScope(admin: Db, taskId: string, parents: { id: stri
     if (task.created_at) q = q.gte("changed_at", task.created_at);
     const { data, error } = await q;
     if (error) throw error;
+    const adds = await loadImageAdds(admin, parents.map((p) => p.id), parents.flatMap((p) => p.skus.map((s) => s.id)), task.created_at);
     // รูป = kind image (gallery / description_images) · รายละเอียด = kind field ช่องข้อความ
-    hist = ((data ?? []) as unknown as HistRow[]).filter((h) => (h.kind === "image" ? h.field_key !== "" : DESC_FIELDS.includes(h.field_key)));
+    hist = [...((data ?? []) as unknown as HistRow[]).filter((h) => (h.kind === "image" ? h.field_key !== "" : DESC_FIELDS.includes(h.field_key))),
+      // ประวัติเก็บเฉพาะ "รูปเก่าที่ถูกเอาออก" → ใส่รูปเพิ่มเฉย ๆ ไม่มีแถว จึงดูรูปที่ใส่หลังเปิดงานด้วย (เจ้าของแจ้ง 2027-01-01 · TTM133)
+      ...adds.map((a) => ({ entity_type: "", entity_id: a.entity_id, field_key: "gallery", kind: "image" }))];
   }
   const out = new Map<string, ReadinessScope>();
   for (const p of parents) {
@@ -125,6 +128,21 @@ async function loadReadinessScope(admin: Db, taskId: string, parents: { id: stri
     });
   }
   return out;
+}
+
+/** รูปที่ใส่เพิ่มในสินค้า/SKU หลังเวลา since (แกลเลอรี + รูปที่ผูกจากคลัง รวมรูป Description) */
+export async function loadImageAdds(admin: Db, parentIds: string[], skuIds: string[], since: string | null): Promise<{ entity_id: string; at: string }[]> {
+  const ids = [...parentIds, ...skuIds];
+  if (!ids.length || !since) return [];
+  const [a, u] = await Promise.all([
+    admin.from("erp_playground_attachments").select("entity_id, content_type, created_at").in("entity_type", ["parent_skus_v2", "skus_v2"]).in("entity_id", ids).gte("created_at", since).order("created_at", { ascending: false }).limit(1000),
+    admin.from("asset_usages").select("record_id, created_at").in("module", ["parent_sku", "product_sku", "parent_sku_description"]).in("record_id", ids).gte("created_at", since).order("created_at", { ascending: false }).limit(1000),
+  ]);
+  if (a.error || u.error) throw a.error ?? u.error;
+  return [
+    ...((a.data ?? []) as { entity_id: string; content_type: string | null; created_at: string }[]).filter((x) => !x.content_type || x.content_type.startsWith("image/")).map((x) => ({ entity_id: x.entity_id, at: x.created_at })),
+    ...((u.data ?? []) as { record_id: string; created_at: string }[]).map((x) => ({ entity_id: x.record_id, at: x.created_at })),
+  ];
 }
 
 /** ข้อเช็กที่ตั้งไว้ต่อประเภทงาน (ui_config) — ใช้ร่วมกับประตู Claude/Codex (get_task_readiness) */

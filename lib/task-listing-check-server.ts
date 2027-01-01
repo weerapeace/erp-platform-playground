@@ -1,29 +1,33 @@
 /**
  * 🏬 ตัวโหลดข้อมูลความพร้อมชุด ② "ลงแพลตฟอร์ม" (ฝั่งเซิร์ฟเวอร์) — ตรรกะ = lib/task-listing-check
- *   อ่านอย่างเดียว ไม่เรียกร้านจริง: ร่างลงร้าน + รายการบนร้านที่จับคู่แล้ว + ตารางจับคู่ SKU กับร้าน + ผลเทียบร้านรายคืน + รายการ "ไม่ลงร้านนี้"
+ *   อ่านอย่างเดียว ไม่เรียกร้านจริง: ร่างลงร้าน + รายการบนร้านที่จับคู่แล้ว (เพิ่มสี = อ่านรหัสตัวเลือกของรายการนั้น) + ตารางจับคู่ SKU กับร้าน + ผลเทียบร้านรายคืน + รายการ "ไม่ลงร้านนี้"
  *   API: GET /api/creative-tasks/[id]/listing-check
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
-import { loadReadinessParents } from "@/lib/task-readiness-server";
+import { loadImageAdds, loadReadinessParents, loadReadinessRules } from "@/lib/task-readiness-server";
+import { countsAsDuplicate as isOnShop } from "@/lib/platform-listing-health";
+import { shopVariantsOf } from "@/lib/platform-variant-match";
+import { rawFromSlim, VARIANT_SELECT } from "@/lib/online-stock-server";
 import { readinessOff, type ReadinessMode } from "@/lib/task-readiness";
 import { syncTaskProgressStage } from "@/lib/task-progress-stage-server";
 import { PRE_REVIEW_STATUSES } from "@/lib/task-review-flow";
-import { listingShopItems, taskShops, LISTING_SHOPS, type ListingShop, type ListingShopItem, type ParentShopFacts } from "@/lib/task-listing-check";
+import { listingShopItems, sellableTargets, shopCodeParts, taskShops, LISTING_SHOPS, type ListingShop, type ListingShopItem, type ParentShopFacts } from "@/lib/task-listing-check";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
-export type ListingCheck = { mode: ReadinessMode; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>> };
+export type ListingCheck = { mode: ReadinessMode; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>>; parentIds: string[] };
 
 const DESC_FIELDS = ["description", "english_description", "introduction", "introduction_en"];
 
 export async function loadTaskListingCheck(admin: Admin, taskId: string): Promise<{ ok: true; data: ListingCheck | null } | { ok: false; status: number; error: string }> {
-  const [{ data: tRow }, r] = await Promise.all([
+  const [{ data: tRow }, r, rules] = await Promise.all([
     admin.from("erp_creative_tasks").select("task_type, platforms, created_at").eq("id", taskId).maybeSingle(),
     loadReadinessParents(admin, taskId),
+    loadReadinessRules(admin),
   ]);
   const task = tRow as { task_type: string | null; platforms: string[] | null; created_at: string | null } | null;
   if (!task) return { ok: false, status: 404, error: "ไม่พบงาน" };
   if (!r.ok) return { ok: false, status: r.status, error: r.error };
-  if (readinessOff(null, task.task_type) || !r.parents.length) return { ok: true, data: null };
+  if (readinessOff(rules, task.task_type) || !r.parents.length) return { ok: true, data: null };
   const shops = taskShops(task.platforms);
   if (!shops.length) return { ok: true, data: null };
   const mode: ReadinessMode = r.parents.find((p) => p.scope)?.scope?.mode ?? "new";
@@ -39,35 +43,56 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
 
   const [drafts, catalog, skips] = await Promise.all([
     admin.from("platform_listing_drafts").select("parent_sku_id, platform_id, status, last_sync_status, platform_product_id").in("parent_sku_id", parentIds).in("platform_id", pfIds),
-    admin.from("platform_catalog_listings").select("matched_parent_sku_id, platform_id").in("matched_parent_sku_id", parentIds).in("platform_id", pfIds).limit(500),
+    admin.from("platform_catalog_listings").select("matched_parent_sku_id, platform_id, external_product_id, status").in("matched_parent_sku_id", parentIds).in("platform_id", pfIds).limit(500),
     admin.from("platform_listing_skips").select("parent_sku_id, platform_id").in("parent_sku_id", parentIds).in("platform_id", pfIds).is("deleted_at", null),
   ]);
   const listed = new Map<string, Set<ListingShop>>(), skipped = new Map<string, Set<ListingShop>>();
   const mark = (m: Map<string, Set<ListingShop>>, pid: string, pf: string) => { const s = shopOfPf.get(pf); if (!s) return; const set = m.get(pid) ?? new Set(); set.add(s); m.set(pid, set); };
+  if (drafts.error || catalog.error || skips.error) throw drafts.error ?? catalog.error ?? skips.error;
+  // รายการที่ร้านลบแล้ว/ฉบับร่าง/ถูกแบน = ไม่นับ (รวมร่างของเราที่ชี้ไปรายการนั้น)
+  const catRows = (catalog.data ?? []) as { matched_parent_sku_id: string; platform_id: string; external_product_id: string | null; status: string | null }[];
+  const gone = new Set(catRows.filter((x) => !isOnShop(x.status)).map((x) => `${x.platform_id}:${x.external_product_id}`));
+  const live = catRows.filter((x) => isOnShop(x.status));
+  const listingIds = new Map<string, Partial<Record<ListingShop, string[]>>>();
+  for (const x of live) { const s = shopOfPf.get(x.platform_id); if (!s || !x.external_product_id) continue; const m = listingIds.get(x.matched_parent_sku_id) ?? {}; (m[s] ??= []).push(x.external_product_id); listingIds.set(x.matched_parent_sku_id, m); }
   for (const d of (drafts.data ?? []) as { parent_sku_id: string; platform_id: string; status: string | null; last_sync_status: string | null; platform_product_id: string | null }[])
-    if (d.status === "published" || d.last_sync_status === "success" || d.platform_product_id) mark(listed, d.parent_sku_id, d.platform_id);
-  for (const c of (catalog.data ?? []) as { matched_parent_sku_id: string; platform_id: string }[]) mark(listed, c.matched_parent_sku_id, c.platform_id);
+    if (!(d.platform_product_id && gone.has(`${d.platform_id}:${d.platform_product_id}`)) && (d.status === "published" || d.last_sync_status === "success" || d.platform_product_id)) mark(listed, d.parent_sku_id, d.platform_id);
+  for (const c of live) mark(listed, c.matched_parent_sku_id, c.platform_id);
   for (const s of (skips.data ?? []) as { parent_sku_id: string; platform_id: string }[]) mark(skipped, s.parent_sku_id, s.platform_id);
 
   // เพิ่มสี: SKU สีใหม่ขึ้นร้านไหนแล้ว
   const skuShops: Record<string, ListingShop[]> = {};
-  const mapKnown = new Set<string>();
+  const codesKnown = new Map<string, Partial<Record<ListingShop, boolean>>>();
+  const targetsOf = new Map<string, string[]>();
   if (mode === "add_color") {
-    const tset = new Set(r.parents.flatMap((p) => p.scope?.targets ?? []));
-    const targetIds = skus.filter((k) => tset.has(norm(k.code))).map((k) => ({ id: k.id, code: norm(k.code) }));
-    const { data: anyMap } = await admin.from("marketplace_sku_mappings").select("sku_id").in("sku_id", skus.map((k) => k.id).slice(0, 500)).eq("is_active", true).limit(500);
-    const parentOfSku = new Map(skus.map((k) => [k.id, k.parent_sku_id]));
-    for (const m of (anyMap ?? []) as { sku_id: string }[]) { const p = parentOfSku.get(m.sku_id); if (p) mapKnown.add(p); }
-    if (targetIds.length) {
-      const { data: maps } = await admin.from("marketplace_sku_mappings").select("sku_id, platform").in("sku_id", targetIds.map((x) => x.id)).eq("is_active", true);
-      const codeOf = new Map(targetIds.map((x) => [x.id, x.code]));
+    for (const p of r.parents) targetsOf.set(p.id, sellableTargets(p.scope?.targets ?? [], skus.filter((k) => k.parent_sku_id === p.id).map((k) => k.code ?? "")));
+    const tset = new Set([...targetsOf.values()].flat());
+    const put = (code: string, shop: ListingShop) => { if (tset.has(code) && !(skuShops[code] ??= []).includes(shop)) skuShops[code].push(shop); };
+    // ① ตัวเลือกของรายการบนร้านจริง (ตัวอ่านกลาง shopVariantsOf)
+    const perShop = await Promise.all(shops.filter((s) => pfId.has(s)).map(async (shop) => {
+      const { data, error } = await admin.from("platform_catalog_listings").select(`id, status, matched_parent_sku_id, ${VARIANT_SELECT[shop]}`)
+        .eq("platform_id", pfId.get(shop)!).in("matched_parent_sku_id", parentIds).limit(200);
+      if (error) throw error;
+      return { shop, rows: (data ?? []) as unknown as { status: string | null; matched_parent_sku_id: string }[] };
+    }));
+    for (const { shop, rows } of perShop) for (const row of rows) {
+      if (!isOnShop(row.status)) continue;
+      const codes = shopVariantsOf(shop, rawFromSlim(shop, row as never)).flatMap((v) => shopCodeParts(v.sku));
+      const k = codesKnown.get(row.matched_parent_sku_id) ?? {}; k[shop] = !!k[shop] || codes.length > 0; codesKnown.set(row.matched_parent_sku_id, k);
+      for (const c of codes) put(c, shop);
+    }
+    // ② ตารางจับคู่ SKU (รหัสบนร้านไม่ตรงรหัสในระบบ แต่คนจับคู่ไว้) — เฉพาะร้านที่ยังมีรายการอยู่
+    const byId = new Map(skus.filter((k) => tset.has(norm(k.code))).map((k) => [k.id, k]));
+    if (byId.size) {
+      const { data: maps, error } = await admin.from("marketplace_sku_mappings").select("sku_id, platform").in("sku_id", [...byId.keys()]).eq("is_active", true);
+      if (error) throw error;
       for (const m of (maps ?? []) as { sku_id: string; platform: string }[]) {
-        const code = codeOf.get(m.sku_id); if (!code) continue;
-        const s = m.platform as ListingShop;
-        if (!(LISTING_SHOPS as readonly string[]).includes(s)) continue;
-        (skuShops[code] ??= []).includes(s) || skuShops[code].push(s);
+        const k = byId.get(m.sku_id), shop = m.platform as ListingShop;
+        if (k && listed.get(k.parent_sku_id)?.has(shop)) put(norm(k.code), shop);
       }
     }
+    // ลงแล้วตามร่างของเรา แต่ยังไม่มีรายการจากร้าน = ยังอ่านรหัสไม่ได้
+    for (const [pid, set] of listed) { const k = codesKnown.get(pid) ?? {}; for (const s of set) k[s] ??= false; codesKnown.set(pid, k); }
   }
   // แก้ไขสี: แก้ในระบบล่าสุดเมื่อไร + ผลเทียบร้านรายคืน
   const editedAt = new Map<string, string>();
@@ -78,11 +103,12 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
     let q = admin.from("entity_field_history").select("entity_id, field_key, kind, changed_at").in("entity_id", ids).in("kind", ["image", "field"])
       .in("field_key", ["gallery", "description_images", ...DESC_FIELDS]).order("changed_at", { ascending: false }).limit(500);
     if (task.created_at) q = q.gte("changed_at", task.created_at);
-    const [{ data: hist }, { data: dr }] = await Promise.all([
+    const [{ data: hist }, adds, { data: dr }] = await Promise.all([
       q,
+      loadImageAdds(admin, parentIds, skus.map((k) => k.id), task.created_at),
       admin.from("platform_listing_drift").select("parent_sku_id, platform_code, issues, checked_at").in("parent_sku_id", parentIds),
     ]);
-    for (const h of (hist ?? []) as { entity_id: string; changed_at: string }[]) {
+    for (const h of [...((hist ?? []) as { entity_id: string; changed_at: string }[]), ...adds.map((a) => ({ entity_id: a.entity_id, changed_at: a.at }))]) {
       const pid = parentOf.get(h.entity_id); if (!pid) continue;
       if (!editedAt.has(pid) || editedAt.get(pid)! < h.changed_at) editedAt.set(pid, h.changed_at);
     }
@@ -100,12 +126,12 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
     parentId: p.id, parentCode: p.code ?? "",
     listed: Object.fromEntries([...(listed.get(p.id) ?? [])].map((s) => [s, true])),
     skipped: Object.fromEntries([...(skipped.get(p.id) ?? [])].map((s) => [s, true])),
-    targets: p.scope?.targets ?? [],
-    skuShops, mapKnown: mode === "add_color" ? mapKnown.has(p.id) : undefined,
+    targets: targetsOf.get(p.id) ?? [],
+    skuShops, codesKnown: codesKnown.get(p.id), listingIds: listingIds.get(p.id),
     editedAt: editedAt.get(p.id) ?? null,
     drift: drift.get(p.id) ?? {},
   }));
-  return { ok: true, data: { mode, shops: listingShopItems(mode, shops, facts), platformIds: Object.fromEntries(shops.map((s) => [s, pfId.get(s)])) as Partial<Record<ListingShop, string>> } };
+  return { ok: true, data: { mode, parentIds, shops: listingShopItems(mode, shops, facts), platformIds: Object.fromEntries(shops.map((s) => [s, pfId.get(s)])) as Partial<Record<ListingShop, string>> } };
 }
 
 // ── 🏬 จดผลชุด ② ลงในงาน (ป้าย "รอลงสินค้า x/y" บนการ์ดบอร์ด · lib/task-review-flow waitingListing) — เจ้าของเลือก 2026-12-14 ──

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  sizeBaseCode, withSharedImages, cmNumbers, descLines, duplicateLines, groupSkusByBase, isDuplicateLine, listingChecks, plainColor, priceSummary, realCustomSize, skuFlags,
+  colorCodeOf, sizeBaseCode, withSharedImages, cmNumbers, descLines, duplicateLines, groupSkusByBase, isDuplicateLine, listingChecks, plainColor, priceSummary, realCustomSize, skuFlags,
   type ListingParent, type ListingSku,
 } from "@/lib/product-listing-checks";
 
@@ -114,5 +114,12 @@ describe("ข้อขนาด — ไม่ต้องใส่ไซส์ /
     expect(keys(parent({ size: null, custom_size: "None" }))).toContain("size_missing");
     expect(keys(parent({ size: null, custom_size: " - " }))).toContain("size_missing");
     expect(realCustomSize("none")).toBeNull();
+  });
+});
+
+describe("colorCodeOf", () => {
+  it("ไซซ์ของสีเดียวกัน = รหัสสีเดียวกัน", () => {
+    expect(["MGN161-01", "MGN161-01L", "mgn161-01xxl", "WK42-01D", "LJRG02-01/53", "MGN161-03S"].map(colorCodeOf))
+      .toEqual(["MGN161-01", "MGN161-01", "MGN161-01", "WK42-01", "LJRG02-01", "MGN161-03"]);
   });
 });

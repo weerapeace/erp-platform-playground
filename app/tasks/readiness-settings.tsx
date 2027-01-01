@@ -12,6 +12,7 @@ import { useT } from "@/components/i18n";
 import { useCreativeOptions } from "./use-options";
 import { DEFAULT_READINESS, MODE_DEFAULT_KEYS, READINESS_DEFS, READINESS_MODES, READINESS_RULES_KEY, readinessHint, readinessModeFor, type ReadinessKey, type ReadinessMode, type ReadinessRules } from "@/lib/task-readiness";
 import { InfoHint } from "@/components/info-hint";
+import { ListingRuleList } from "./listing-rules-modal";
 import { clearReadinessRulesCache, loadReadinessRules } from "./task-readiness-bar";
 import { AUTO_REVIEW_KEY, cleanAutoReviewSettings, type AutoReviewSettings } from "@/lib/task-auto-review";
 
@@ -127,6 +128,22 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
             ))}
           </tbody>
         </table>
+      </div>
+      {/* กฎข้อลงแพลตฟอร์ม แยกตามวิธีเช็ก (เจ้าของเลือก 2027-01-01 ข้อ 5) — ข้อความชุดเดียวกับป๊อป "ดูกฎ" ในงาน */}
+      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+        <h3 className="text-sm font-semibold text-slate-800">{t("ชุด ② ลงแพลตฟอร์ม เช็กอะไรบ้าง", "Set ② Listing: what's checked")}</h3>
+        <p className="text-xs text-slate-500">{t("ใช้กฎตามวิธีเช็กที่เลือกไว้ให้แต่ละประเภทงานในตารางด้านบน", "Each task type uses the rules of its check mode in the table above")}</p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-3">
+          {READINESS_MODES.filter((m) => m.key !== "none").map((m) => (
+            <div key={m.key}>
+              <p className="text-xs font-medium text-slate-700">{t(m.label, m.label_en)}</p>
+              <p className="text-[11px] text-slate-400">{taskTypes.filter((tt) => readinessModeFor(rules, tt.value) === m.key).map((tt) => tt.label).join(", ") || t("ยังไม่มีประเภทงานที่ใช้", "No task type uses this")}</p>
+              <ListingRuleList mode={m.key} />
+            </div>
+          ))}
+        </div>
+        <p className="mt-3 text-xs font-medium text-slate-700">{t("ใช้กับทุกแบบ", "Applies to all")}</p>
+        <ListingRuleList mode="common" />
       </div>
     </div>
   );

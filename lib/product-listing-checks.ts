@@ -87,11 +87,15 @@ export function skuFlags(s: ListingSku) {
 /** มีรูปของตัวเอง หรือใช้รูปตัวหลักสีเดียวกัน */
 export const hasImages = (s: Pick<ListingSku, "images" | "shared_from">) => s.images > 0 || !!s.shared_from;
 
+/** รหัสตัวสีของตัวขาย: ตัดตัวอักษรท้าย (MGN402-03M → MGN402-03 · WK42-01D → WK42-01) */
+export const baseOfCode = (code: string): string | null => { const m = code.match(/^(.*\d)[A-Za-z]+$/); return m ? m[1] : null; };
 /** ไซซ์ท้ายรหัส: MGN407-02L · CTL098-01-S · LJRG02-01/53 (ไซซ์แหวน) → รหัสตัวหลัก · ไม่ใช่ไซซ์ = null */
 export function sizeBaseCode(code: string | null | undefined): string | null {
   const c = normSkuCode(code);
   return c.match(/^(.*\d)-?(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/)?.[1] ?? c.match(/^(.*-\d+)\/\d{2}$/)?.[1] ?? null;
 }
+/** รหัสสี (ตัดไซซ์/แบบท้ายรหัส) — 01, 01L, 01M, 01S = สีเดียวกัน */
+export const colorCodeOf = (code: string | null | undefined): string => { const c = normSkuCode(code); return sizeBaseCode(c) ?? baseOfCode(c) ?? c; };
 const normSkuCode = (s: string | null | undefined) => String(s ?? "").toUpperCase().replace(/\s+/g, "");
 const colorKey = (s: string | null) => plainColor(s).replace(/\s*\/.*$/, "").trim().toLowerCase();
 

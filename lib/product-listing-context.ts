@@ -10,6 +10,7 @@
  * loadListingContext = สินค้าเดียวครบทุกอย่าง · loadListingContexts = หลายสินค้า (ไม่รวมรูปรายละเอียด/สินค้าบนร้านที่จับคู่)
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
+import { baseOfCode } from "@/lib/product-listing-checks";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { isGoneStatus, listingShopDetail, summarizeListing, type ListingShopSummary, type ListingShopVariant } from "@/lib/platform-listing-health";
 import { LISTING_HIDDEN_KEY, hiddenCodesOf, normalizeHiddenMap } from "@/lib/listing-hidden-platforms";
@@ -64,7 +65,7 @@ const DRAFT_COLS = "platform_id, title, description, category_path, status, imag
 // ---------- ตรรกะกลาง (pure) ----------
 
 /** "ฐาน" ของรหัสตัวขาย = ตัดตัวอักษรท้ายที่ตามหลังตัวเลข (WK42-01D → WK42-01) */
-export const baseOfCode = (code: string): string | null => { const m = code.match(/^(.*\d)[A-Za-z]+$/); return m ? m[1] : null; };
+export { baseOfCode };
 
 /** แยกตัวสี (master) ออก · ตัวขายสืบทอดรูป/ราคาจากตัวสีเมื่อไม่มีของตัวเอง */
 export function buildVariants(skuRows: Row[]): { variants: ListingVariant[]; masterCodes: Set<string> } {
