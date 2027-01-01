@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "8"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "9"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -148,11 +148,17 @@ async function buildTpl(id) {
       say("ปรับแสงรูป " + keys[i] + " ให้เข้าฉาก…");
       try { files[keys[i]] = await lightPhoto(files[keys[i]], spec.lit.color, spec.lit.slots[keys[i]]); } catch (e0) { litBad.push("รูป " + keys[i] + " ปรับแสงไม่ได้ ใช้รูปเดิม"); }
     }
+    var art = null;
+    if (!album && spec.lettering) {
+      say("โหลดตัวหนังสือแต่ง…");
+      var lt = spec.lettering;
+      art = { path: (await Erp.download(lt.url, dir, "lettering")).replace(/\\/g, "/"), name: lt.name, rect: lt.rect, front: !!lt.front, hide: lt.hide };
+    }
     say(album ? "ใส่รูปและต่อแผ่น " + album.pages.length + " แผ่น… ใช้เวลาหลายนาที (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)" : "ใส่รูปลงแบบ… (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)");
     var outDir = path.join(OUT_ROOT, safeName(job.project_name || "งานจากเทมเพลต"));
     fs.mkdirSync(outDir, { recursive: true });
     var outPath = freePath(outDir, safeName(spec.name), ".psd");
-    var r = await host(album ? "isgAlbum(" + J(album) + "," + J(outPath.replace(/\\/g, "/")) + ")" : "isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color, theme: spec.theme || null }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
+    var r = await host(album ? "isgAlbum(" + J(album) + "," + J(outPath.replace(/\\/g, "/")) + ")" : "isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color, theme: spec.theme || null, lettering: art }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
     if (!r || !r.ok) throw new Error((r && r.error) || "Photoshop ไม่ตอบ");
     remember(id, { kind: "tpl", album: album ? { w: album.w, n: album.pages.length } : null, path: r.path || outPath, title: job.title + " · " + job.size_label, project: job.project_name });
     await uploadPsd(id, r.path || outPath, r.missing || []);

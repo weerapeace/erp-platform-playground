@@ -6,6 +6,7 @@
 // ============================================================
 import { isUuid } from "@/lib/creative-studio";
 import type { PsJobStatus } from "@/lib/creative-studio-ps";
+import type { JobLettering } from "@/lib/studio-lettering";
 import type { AppliedTheme } from "@/lib/studio-themes";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
@@ -41,7 +42,7 @@ export type JobPhoto = { key: string; label: string; raw?: string; blur?: number
 export type JobPage = { uid: string; page: string };
 export type PsdJob = {
   id: string; template_id: string; template_name: string; template_name_en: string | null; project_id: string | null; project_name: string | null;
-  title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null; pages: JobPage[] | null; page_pngs: string[];
+  title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering: JobLettering | null; pages: JobPage[] | null; page_pngs: string[];
   status: PsJobStatus; requested_by: string | null; requested_by_name: string | null; claimed_at: string | null; machine: string | null;
   psd_file_id: string | null; psd_link: string | null; psd_bytes: number | null; png_url: string | null; png_at: string | null;
   fonts_missing: string[]; error: string | null; created_at: string; deleted_at: string | null;

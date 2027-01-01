@@ -6,6 +6,7 @@
 import { matchCut, type SceneLit } from "@/lib/photo-harmonize";
 import { uploadFontFamily } from "@/lib/gift-card-design";
 import { applyTone, colorRole, fontRole, googleCss, hasTone, sceneInk, type AppliedTheme, type ThemeFont } from "@/lib/studio-themes";
+import { headBox, isHeadText, type Rect01 } from "@/lib/studio-lettering";
 import { coverRect, type PreviewDoc, type PvPart, type PvText } from "@/lib/studio-psd-templates";
 
 const imgs = new Map<string, Promise<HTMLImageElement>>();
@@ -151,11 +152,17 @@ function softDraw(g: CanvasRenderingContext2D, c: HTMLCanvasElement, r: number) 
 export type CutInput = { blur?: number; zoom?: number };
 /** ชั้นเดียวของแผ่นอัลบั้ม: z = พื้น/คน/ตัวหนังสือ · pad = เนื้อที่เผื่อซ้ายขวาให้คนล้นไปแผ่นข้าง ๆ (พิกเซลของภาพตัวอย่าง) */
 export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
-export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput> };
+export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean } | null };
+/** กรอบหัวเรื่องเดิมของแบบ (พิกเซลของภาพตัวอย่าง) · ไม่มีหัวเรื่อง = null */
+export const headBoxOf = (doc: PreviewDoc) => headBox(doc.layers.flatMap((l) => (l.t === "art" && l.text && /หัวเรื่อง/.test(l.text.id) ? [l.text.box] : [])), doc.h);
 
 /** วาดลงผืนผ้าใบ out · เรียกซ้ำได้ (ส่ง alive = false เมื่อมีรอบใหม่) · คืนเลขช่องรูปที่โหลดไม่ได้ */
 export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: RenderInput, alive: () => boolean, only?: RenderLayerOnly): Promise<string[]> {
-  const layers = only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, pad = only?.pad ?? 0, full = doc.w + pad * 2;
+  const base = only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, lt = only ? null : v.lettering ?? null;
+  const isHead = (l: PreviewDoc["layers"][number]) => isHeadText((l.t === "art" ? l.text?.id : l.mask?.text?.id) ?? "");
+  // ตัวหนังสือแต่งอยู่ชั้นเดียวกับหัวเรื่องบนสุด (หรือหน้าสุดถ้าเลือก) — กติกาเดียวกับ isgLettering ใน host.jsx
+  const topHead = base.reduce((m, l, i) => (l.t === "art" && /หัวเรื่อง/.test(l.text?.id ?? "") ? i : m), -1), under = lt && !lt.front && topHead >= 0 ? base.slice(0, topHead).filter((l) => !isHead(l)).length : null;
+  const layers = lt ? base.filter((l) => !isHead(l)) : base, pad = only?.pad ?? 0, full = doc.w + pad * 2;
   const sheet = () => { const r = canvas(full, doc.h); r[1].translate(pad, 0); return r; };
   const texts = layers.flatMap((l) => (l.t === "art" ? [l.text] : [l.mask?.text])).filter((x): x is PvText => !!x);
   const th = v.theme ?? null;
@@ -178,12 +185,15 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   await Promise.all([...new Set(layers.filter((l) => l.t === "photo").map((l) => (l as { slot: string }).slot))].map(async (n) => {
     try { photo.set(n, await loadImg(v.photos[n] || doc.samples[n])); } catch { bad.push(n); photo.set(n, await loadImg(doc.samples[n])); }
   }));
+  const art = lt ? await loadImg(lt.src) : null;
   if (!alive()) return bad;
   const [buf, g] = canvas(full, doc.h);
+  const putArt = () => { if (!art || !lt) return; g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.imageSmoothingQuality = "high"; g.drawImage(art, lt.rect.x * doc.w, lt.rect.y * doc.h, lt.rect.w * doc.w, lt.rect.h * doc.h); };
   if (!only) { g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h); }
   const graded = new Map<string, HTMLCanvasElement>(), placed = new Map<string, HTMLCanvasElement>();
   const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, wordOf(p.text as PvText), "#000", true, fontFor(p.text as PvText), trackFor(p.text as PvText)); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };
-  for (const l of layers) {
+  for (const [at, l] of layers.entries()) {
+    if (under === at) putArt();
     if (l.t === "art") {
       const [c, k] = sheet();
       const own = colorOf(l.text?.id, l.main), color = l.con ? ink : own && own !== v.defaultColor ? own : null, tx = l.text as PvText;
@@ -236,6 +246,7 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
     }
     if (!alive()) return bad;
   }
+  if (lt && (under === null || under >= layers.length)) putArt();
   out.width = full; out.height = doc.h;
   out.getContext("2d")?.drawImage(buf, 0, 0);
   return bad;

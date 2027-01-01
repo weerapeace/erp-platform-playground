@@ -8,7 +8,7 @@
  */
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -20,7 +20,9 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { PsdJob, PsdTemplate } from "@/lib/studio-psd-templates";
 import { studioWrite, useStudioData } from "../use-studio";
-import { draftOfJob, newDraft, type Draft } from "./detail-parts";
+import { apiFetch } from "@/lib/api";
+import { hasHead, isReady, type Lettering } from "@/lib/studio-lettering";
+import { draftLettering, draftOfJob, newDraft, type Draft, type DraftLettering } from "./detail-parts";
 import { TemplateDetail } from "./template-detail";
 import { TplJobList } from "./job-list";
 import { useTemplates } from "./use-ps-templates";
@@ -46,12 +48,21 @@ function PsTemplatesPage() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [pop, setPop] = useState<"lesson" | "edit" | null>(null);
   const [hard, setHard] = useState<PsdTemplate | null>(null);
+  // มาจากหน้าตัวหนังสือแต่งแบนเนอร์ (?lettering=<id>) → ใส่ให้แบบที่เลือกเลย
+  const [art, setArt] = useState<DraftLettering | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("lettering");
+    if (!id) return;
+    void apiFetch("/api/studio/letterings").then((r) => r.json()).then((j: { data?: Lettering[] }) => { const x = j.data?.find((y) => y.id === id && isReady(y)); if (x) setArt(draftLettering(x)); else toast.warning(t("ไม่พบตัวหนังสือที่เลือก เลือกใหม่ได้ในขั้น \"เลือกคำ\"", "That lettering wasn't found. Pick one in the \"Choose the words\" step")); }, () => toast.error(t("โหลดตัวหนังสือที่เลือกไม่สำเร็จ", "Couldn't load the chosen lettering")));
+    // อ่านครั้งเดียวตอนเปิดหน้า
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const shown = api.rows.filter((r) => `${r.name} ${r.name_en ?? ""} ${r.note ?? ""} ${r.code}`.toLowerCase().includes(q.trim().toLowerCase()));
   const tpl = api.rows.find((r) => r.id === active) ?? null;
   // ร่างเปล่าต้องนิ่งระหว่างวาดหน้า (อัลบั้มสุ่มรหัสแผ่นให้)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const blank = useMemo(() => (tpl ? newDraft(tpl) : null), [tpl?.id]);
+  const blank = useMemo(() => (tpl ? { ...newDraft(tpl), lettering: tpl.kind === "single" && hasHead(tpl.sizes[0]?.texts ?? []) ? art : null } : null), [tpl?.id, art]);
   const Detail = tpl?.kind === "album" ? AlbumDetail : TemplateDetail;
   const act = async (fn: () => Promise<void>) => { try { await fn(); await api.reload(); } catch (e) { toast.error((e as Error).message); } };
   const patch = (id: string, action: string) => studioWrite<{ replaced?: string[] }>(`/api/studio/psd-templates/${id}`, "PATCH", { action });
@@ -105,9 +116,16 @@ function PsTemplatesPage() {
         <Link href="/tasks/studio" className={BTN}><Icon name="arrow-left" /> Creative Studio</Link>
         <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold text-slate-800">{t("คลังเทมเพลต Photoshop", "Photoshop template library")}</h1>
           <p className="text-[13px] text-slate-500">{t("เลือกแบบ โยนรูป เลือกคำ แล้วส่งไป Photoshop", "Pick a design, drop in photos, choose the words and send it to Photoshop")}</p></div>
+        <Link href="/tasks/studio/lettering" className={BTN}><Icon name="typography" /> {t("ตัวหนังสือแต่ง", "Lettering")}</Link>
         <Link href="/tasks/studio/themes" className={BTN}><Icon name="palette" /> {t("ธีมประจำ", "Themes")}</Link>
       </div>
       <ScrollTabs activeKey={tab} onChange={(k) => { setTab(k as "templates" | "motion" | "jobs"); if (k === "motion") setMotion(true); }} items={[{ key: "templates", label: t("เทมเพลต", "Templates") }, { key: "motion", label: t("ภาพขยับ", "Motion") }, { key: "jobs", label: t("งานที่ส่งไป", "Sent jobs") }]} />
+      {art && tab === "templates" && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-[13px] text-violet-800">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={r2ImageUrl(art.key, 200) ?? ""} alt="" className="h-8 max-w-24 rounded bg-slate-700 object-contain p-0.5" />
+        <span className="min-w-0 flex-1">{t(`เลือกแบบที่จะใส่ "${art.label}" แทนหัวเรื่อง`, `Pick the design where "${art.label}" will replace the headline`)}</span>
+        <button type="button" className="underline" onClick={() => setArt(null)}>{t("ไม่ใส่แล้ว", "Don't use it")}</button>
+      </div>}
       {motion && <div className={tab === "motion" ? "" : "hidden"}><MotionTab canEdit={api.can.edit} active={tab === "motion"} /></div>}
       {tab === "motion" ? null : tab === "jobs" ? <TplJobList canEdit={api.can.edit} canManage={api.can.manage} onUse={useJob} /> : (
         <ListDetailLayout ids={trash ? [] : shown.map((r) => r.id)} activeId={tpl && !trash ? tpl.id : null} onActivate={setActive} storageKey="studio-ps-templates" detailWidth={tpl?.kind === "album" ? "minmax(560px,70%)" : "minmax(420px,50%)"}

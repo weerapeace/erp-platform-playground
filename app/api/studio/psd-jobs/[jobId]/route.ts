@@ -18,6 +18,8 @@ import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuildin
 import { ALBUM_MAX, PSD_JOBS_TABLE, albumPage, canEditJob, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
 import { toneCurves } from "@/lib/studio-themes";
 import { resolveJobTheme } from "@/lib/studio-themes-server";
+import { hasHead, isHeadText, jobLetteringFrom } from "@/lib/studio-lettering";
+import { resolveJobLettering } from "@/lib/studio-lettering-server";
 import { loadPsdJobs, loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +53,8 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
       }),
     } : null,
     photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color ?? job.theme?.colors.main ?? null,
+    // ตัวหนังสือแต่ง: แผงวาง PNG ตามสัดส่วนนี้ แล้วซ่อนชั้นคำใน hide
+    lettering: job.lettering && { url: r2ImageUrl(job.lettering.key, 4000), name: job.lettering.label, rect: job.lettering.rect, front: job.lettering.adjust.front, hide: size.texts.filter((x) => isHeadText(x.id)).map((x) => x.id) },
     // ช่องในฉาก 3 มิติ: แผงปรับแสงรูปให้เข้าสีฉากนี้ก่อนวาง
     lit: size.slots.some((x) => x.lit) ? { color: job.color ?? job.theme?.colors.main ?? size.color, slots: Object.fromEntries(size.slots.flatMap((x) => (x.lit ? [[x.n, x.lit]] : []))) } : null,
     theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) },
@@ -78,7 +82,10 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     if (!r.ok) return bad(r.error);
     const th = await resolveJobTheme(admin, body).catch(() => ({ ok: false as const, error: "โหลดธีมไม่สำเร็จ กรุณาลองใหม่" }));
     if (!th.ok) return bad(th.error);
-    Object.assign(patch, r.input, { theme: th.theme }, { status: "queued", error: null });
+    const had = jobLetteringFrom(before.lettering), lt = await resolveJobLettering(admin, body.lettering, had).catch(() => ({ ok: false as const, error: "โหลดตัวหนังสือแต่งไม่สำเร็จ กรุณาลองใหม่" }));
+    if (!lt.ok) return bad(lt.error);
+    if (lt.lettering && !hasHead(tpl.sizes.find((z) => z.key === r.input.size_key)?.texts ?? [])) return bad("แบบนี้ไม่มีหัวเรื่องให้แทน เอาตัวหนังสือแต่งออกก่อน");
+    Object.assign(patch, r.input, { theme: th.theme }, lt.lettering || had ? { lettering: lt.lettering } : {}, { status: "queued", error: null });
   } else {
     if (!ACTIONS.includes(action as PsAction)) return bad("ไม่รู้จักคำสั่งนี้");
     const ok = canPsAction(status, action as PsAction, { staleBuilding: isStaleBuilding(status, before.claimed_at as string | null) || (!!uid && before.claimed_by === uid) });

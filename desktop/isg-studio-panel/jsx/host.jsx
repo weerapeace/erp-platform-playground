@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "8"; }
+function isgVersion() { return "9"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -525,6 +525,21 @@ var TP=(function(){
  function applyNamed(doc,r,v){var i,k,w=[],no=[];for(i=0;i<r.texts.length;i++){w.push(undefined);if(v.words&&v.words.hasOwnProperty(r.texts[i].name))w[i]=v.words[r.texts[i].name]}
   for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme,cuts:v.cuts}))}
  return {putCut:putCut,motion:motion,check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
+/** ตัวหนังสือแต่ง (PNG พื้นใสจากเว็บ) แทนหัวเรื่อง: วางเหนือหัวเรื่องบนสุด (หรือหน้าสุด) ตามสัดส่วนที่เว็บคำนวณ แล้วซ่อนคำเดิมไว้ (ไม่ลบ)
+    l = { path, name, rect: {x,y,w,h} 0–1 ของแผ่น, front, hide: [ชื่อเลเยอร์] } · คืนข้อความเตือน หรือ null */
+function isgLettering(doc, texts, l) {
+  var i, k, top = null, hide = [];
+  for (i = 0; i < texts.length; i++) for (k = 0; k < l.hide.length; k++) if (texts[i].name === l.hide[k]) { hide.push(texts[i]); if (!top && /หัวเรื่อง/.test(texts[i].name)) top = texts[i]; }
+  if (!top) return "แบบนี้ไม่มีหัวเรื่องให้แทน";
+  doc.activeLayer = top;
+  var art = isgPlace(doc, l.path), W = px(doc.width), H = px(doc.height), r = l.rect;
+  if (art.grouped) art.grouped = false;
+  if (l.front) art.move(doc, ElementPlacement.PLACEATBEGINNING); else art.move(top, ElementPlacement.PLACEBEFORE);
+  isgFit(art, r.x * W, r.y * H, r.w * W, r.h * H, "contain", false);
+  art.name = "ตัวหนังสือแต่ง · " + l.name;
+  for (i = 0; i < hide.length; i++) hide[i].visible = false;
+  return null;
+}
 /** เปิด PSD เทมเพลต (สำเนาในเครื่อง) → ใส่รูป/คำ/สี → บันทึกเป็นไฟล์งานใหม่ ค้างเปิดไว้ให้แก้ต่อ
     job = { words: { "<ชื่อเลเยอร์>": "คำ" }, color: "#rrggbb" | null, theme: ค่าธีมจากเว็บ | null } · files = { "1": path } */
 function isgTemplate(tplPath, job, files, outPath) {
@@ -541,6 +556,7 @@ function isgTemplate(tplPath, job, files, outPath) {
     for (k in r.slots) n++;
     if (!n) throw new Error("ไฟล์นี้ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])");
     var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files }), missing = TP.fonts(r);
+    if (job.lettering) { var lw = isgLettering(doc, r.texts, job.lettering); if (lw) warn.push(lw); }
     app.activeDocument = doc; doc.save();
     return isgJson({ ok: true, path: doc.fullName.fsName, missing: missing, warnings: warn, slots: n });
   } catch (e) {

@@ -9,6 +9,7 @@ import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { SearchableSelect } from "@/components/searchable-select";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { firstPages } from "@/lib/studio-album";
+import { NO_ADJUST, type JobLettering, type Lettering, type LetteringAdjust } from "@/lib/studio-lettering";
 import type { JobPage, JobPhoto, PsdJob, PsdTemplate, PvScene } from "@/lib/studio-psd-templates";
 import { bkkToday, mergeTheme, sortFestivals, themeWhen, type AppliedTheme, type StudioTheme } from "@/lib/studio-themes";
 import { WhenBadge } from "../themes/when-badge";
@@ -16,9 +17,12 @@ import type { TplCan } from "./use-ps-templates";
 
 export const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 export const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-violet-500 focus:outline-none";
-export type Draft = { jobId: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string; brand_theme_id: string; festival_id: string; pages: JobPage[] };
-export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "", pages: firstPages(tpl.sizes[0]?.pages ?? []) });
-export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: j.photos, words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "", pages: j.pages ?? [] });
+export type Draft = { jobId: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string; brand_theme_id: string; festival_id: string; pages: JobPage[]; lettering: DraftLettering | null };
+/** ตัวหนังสือแต่งที่เลือกในร่าง (ตำแหน่งจริงคิดตอนวาด/ส่ง ตามขนาดที่เลือก) */
+export type DraftLettering = Pick<JobLettering, "id" | "key" | "label" | "width" | "height"> & { adjust: LetteringAdjust };
+export const draftLettering = (x: Lettering): DraftLettering => ({ id: x.id, key: x.r2_key, label: [x.line1, x.line2].filter(Boolean).join(" "), width: x.width, height: x.height, adjust: NO_ADJUST });
+export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "", pages: firstPages(tpl.sizes[0]?.pages ?? []), lettering: null });
+export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: j.photos, words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "", pages: j.pages ?? [], lettering: j.lettering && { id: j.lettering.id, key: j.lettering.key, label: j.lettering.label, width: j.lettering.width, height: j.lettering.height, adjust: j.lettering.adjust } });
 
 /** ธีมที่เลือกในร่าง → ธีมรวม + คำประจำธีม */
 export function useDraftTheme(themes: StudioTheme[], draft: Draft) {

@@ -16,10 +16,13 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { psdDownloadHref, type JobPhoto, type PreviewDoc, type PsdJob, type PsdTemplate } from "@/lib/studio-psd-templates";
 import type { StudioTheme } from "@/lib/studio-themes";
+import { hasHead, isHeadText, letteringRect, type JobLettering } from "@/lib/studio-lettering";
 import { reshapeWords } from "@/lib/studio-tpl-words";
 import { studioWrite } from "../use-studio";
 import { cutOut, hasAlpha } from "./cut-photo";
 import { BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
+import { LetteringSection } from "./lettering-section";
+import { headBoxOf } from "./preview-render";
 import { TemplatePreview, loadDoc } from "./template-preview";
 import { WordBank } from "./word-bank";
 import type { TplCan } from "./use-ps-templates";
@@ -50,6 +53,10 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
   }, [tpl.id, size]);
   const cutSlots = useMemo(() => new Set((doc?.layers ?? []).flatMap((l) => (l.t === "photo" && l.cut != null ? [l.slot] : []))), [doc]);
   useEffect(() => { setSlot("1"); setMore(false); }, [tpl.id]);
+  // ตัวหนังสือแต่งแทนหัวเรื่อง: ตำแหน่งคิดจากกรอบหัวเรื่องของขนาดที่เลือก ใช้ตัวเลขเดียวกันทั้งตัวอย่างและ Photoshop
+  const canLetter = hasHead(size?.texts ?? []), dl = canLetter ? draft.lettering : null;
+  const rectIn = (x: PreviewDoc | null) => { const b = x && headBoxOf(x); return dl && x && b ? letteringRect(b, dl, x.w, x.h, dl.adjust) : null; };
+  const rect = rectIn(doc), artSrc = dl ? r2ImageUrl(dl.key, 1200) : null;
   const th = useDraftTheme(themes, draft), { brandTheme, festival, theme, themeWords } = th;
 
   const putPhotos = (add: Record<string, JobPhoto>) => {
@@ -101,7 +108,13 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
   const send = async () => {
     if (missing.length) { toast.warning(t(`ใส่รูปช่อง ${missing.map((s) => s.n).join(", ")} ก่อน`, `Add photo ${missing.map((s) => s.n).join(", ")} first`)); setSlot(missing[0].n); return; }
     setBusy("send");
-    const body = { template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
+    let lettering: Pick<JobLettering, "id" | "adjust" | "rect"> | null = null;
+    if (dl) {
+      const r = rectIn(await loadDoc(tpl.id, size).catch(() => null));
+      if (!r) { setBusy(null); toast.error(t("หาตำแหน่งหัวเรื่องของแบบไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the headline position. Try again, or remove the lettering")); return; }
+      lettering = { id: dl.id, adjust: dl.adjust, rect: r };
+    }
+    const body = { lettering, template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
     try {
       if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
       else {
@@ -115,7 +128,7 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
   };
 
   if (!size) return <ListDetailBody><p className="text-sm text-slate-500">{t("เทมเพลตนี้ยังไม่มีไฟล์", "This template has no files yet")}</p></ListDetailBody>;
-  const main = size.texts.filter((x) => /หัวเรื่อง|คำกลาง|ตัวอักษรสติกเกอร์|คอลเลกชัน|^อักษรจีน$|ราคา$/.test(x.label)), rest = size.texts.filter((x) => !main.includes(x));
+  const main = size.texts.filter((x) => !(dl && isHeadText(x.id)) && /หัวเรื่อง|คำกลาง|ตัวอักษรสติกเกอร์|คอลเลกชัน|^อักษรจีน$|ราคา$/.test(x.label)), rest = size.texts.filter((x) => !main.includes(x) && !(dl && isHeadText(x.id)));
   const field = (x: (typeof size.texts)[number]) => {
     const v = draft.words[x.id] ?? x.text, on = (val: string) => { const words = { ...draft.words }; if (!val.trim() || val === x.text) delete words[x.id]; else words[x.id] = val; set({ words }); };
     return (
@@ -130,7 +143,7 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
         <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => onDraft(newDraft(tpl))} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
 
         <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k, words: reshapeWords(tpl.sizes.find((s) => s.key === k)?.texts ?? [], draft.words) })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
-        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} />
+        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={dl && rect && artSrc ? { src: artSrc, rect, front: dl.adjust.front } : null} />
 
         {can.edit && themes.length > 0 && <ThemePick th={th} draft={draft} set={set} />}
 
@@ -176,6 +189,7 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
           <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("2. เลือกคำ", "2. Choose the words")}</h3>
             {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { set({ words: {} }); toast.undo(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), () => set({ words: draft.words })); }}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
           <WordBank texts={size.texts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const words = { ...draft.words, ...w }; for (const x of size.texts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: draft.title || title }); }} />
+          {(canLetter || draft.lettering) && <LetteringSection value={draft.lettering} usable={canLetter} onChange={(lettering) => set({ lettering })} />}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{main.map(field)}</div>
           {rest.length > 0 && <button type="button" className="text-[13px] text-violet-700 hover:underline" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? t("ซ่อนคำเล็ก ๆ", "Hide small text") : t(`แก้คำเล็ก ๆ อีก ${rest.length} จุด`, `Edit ${rest.length} smaller texts`)}</button>}
           {more && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{rest.map(field)}</div>}

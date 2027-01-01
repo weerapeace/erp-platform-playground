@@ -181,6 +181,11 @@ export function StudioProjects() {
               </Link>
             )}
             {!trash && (
+              <Link href="/tasks/studio/lettering" className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-sm text-violet-700 hover:bg-violet-100">
+                <Icon name="typography" /> {t("ตัวหนังสือแต่งแบนเนอร์", "Banner lettering")}
+              </Link>
+            )}
+            {!trash && (
               <Link href="/tasks/studio/fonts" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
                 <Icon name="typography" /> {t("คลังฟอนต์", "Font library")}
               </Link>
