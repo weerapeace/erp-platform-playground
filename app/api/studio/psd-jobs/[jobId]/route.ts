@@ -15,10 +15,10 @@ import { isSafeR2Key } from "@/lib/r2";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, type PsAction, type PsJobStatus } from "@/lib/creative-studio-ps";
-import { ALBUM_MAX, PSD_JOBS_TABLE, albumPage, canEditJob, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
+import { ALBUM_MAX, PSD_JOBS_TABLE, albumPage, canEditJob, canPutLettering, headPage, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
 import { toneCurves } from "@/lib/studio-themes";
 import { resolveJobTheme } from "@/lib/studio-themes-server";
-import { hasHead, isHeadText, jobLetteringFrom } from "@/lib/studio-lettering";
+import { EDGE_COLORS, EDGE_SIZE, isHeadText, jobLetteringFrom } from "@/lib/studio-lettering";
 import { resolveJobLettering } from "@/lib/studio-lettering-server";
 import { loadPsdJobs, loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
 
@@ -41,6 +41,9 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   if (!job) return bad("ไม่พบงานนี้", 404);
   const tpl = (await loadPsdTemplates(supabaseAdmin(), { ids: [job.template_id] }))[0], size = tpl?.sizes.find((s) => s.key === job.size_key);
   if (!tpl || !size) return bad("ไม่พบเทมเพลตของงานนี้", 404);
+  // ตัวหนังสือแต่ง: แผงวาง PNG ตามสัดส่วนนี้ แล้วซ่อนชั้นคำใน hide · อัลบั้ม = เฉพาะแผ่นแรกที่มีหัวเรื่อง
+  const jl = job.lettering, cover = jl && job.pages && size.pages ? headPage(job.pages, size.pages) : null;
+  const letterFor = (texts: { id: string }[]) => jl && { url: r2ImageUrl(jl.key, 4000), name: jl.label, rect: jl.rect, front: jl.adjust.front, edge: jl.adjust.edge && { color: EDGE_COLORS[jl.adjust.edge], size: EDGE_SIZE }, hide: texts.filter((x) => isHeadText(x.id)).map((x) => x.id) };
   const spec = {
     v: 1, name: `${job.title} ${size.label.replace(/:/g, "x")}`, template: { code: tpl.code, version: tpl.version_no, size: size.key, file_id: size.psd_file_id, bytes: size.psd_bytes, url: psdDownloadHref(size.psd_file_id, tpl.code) },
     album: job.pages && size.pages ? {
@@ -49,12 +52,11 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
         const type = size.pages?.find((p) => p.key === page);
         if (!type) return null;
         const d = albumPage(uid, type, job);
-        return { uid, file_id: type.psd_file_id, bytes: type.psd_bytes, url: psdDownloadHref(type.psd_file_id, `${tpl.code} ${type.key}`), words: d.words, photos: Object.fromEntries(Object.entries(d.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), cuts: Object.fromEntries(Object.entries(d.photos).map(([n, p]) => [n, { blur: p.blur ?? null, zoom: p.zoom ?? 100 }])) };
+        return { uid, lettering: uid === cover ? letterFor(type.texts) : null, file_id: type.psd_file_id, bytes: type.psd_bytes, url: psdDownloadHref(type.psd_file_id, `${tpl.code} ${type.key}`), words: d.words, photos: Object.fromEntries(Object.entries(d.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), cuts: Object.fromEntries(Object.entries(d.photos).map(([n, p]) => [n, { blur: p.blur ?? null, zoom: p.zoom ?? 100 }])) };
       }),
     } : null,
     photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color ?? job.theme?.colors.main ?? null,
-    // ตัวหนังสือแต่ง: แผงวาง PNG ตามสัดส่วนนี้ แล้วซ่อนชั้นคำใน hide
-    lettering: job.lettering && { url: r2ImageUrl(job.lettering.key, 4000), name: job.lettering.label, rect: job.lettering.rect, front: job.lettering.adjust.front, hide: size.texts.filter((x) => isHeadText(x.id)).map((x) => x.id) },
+    lettering: job.pages ? null : letterFor(size.texts),
     // ช่องในฉาก 3 มิติ: แผงปรับแสงรูปให้เข้าสีฉากนี้ก่อนวาง
     lit: size.slots.some((x) => x.lit) ? { color: job.color ?? job.theme?.colors.main ?? size.color, slots: Object.fromEntries(size.slots.flatMap((x) => (x.lit ? [[x.n, x.lit]] : []))) } : null,
     theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) },
@@ -84,7 +86,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     if (!th.ok) return bad(th.error);
     const had = jobLetteringFrom(before.lettering), lt = await resolveJobLettering(admin, body.lettering, had).catch(() => ({ ok: false as const, error: "โหลดตัวหนังสือแต่งไม่สำเร็จ กรุณาลองใหม่" }));
     if (!lt.ok) return bad(lt.error);
-    if (lt.lettering && !hasHead(tpl.sizes.find((z) => z.key === r.input.size_key)?.texts ?? [])) return bad("แบบนี้ไม่มีหัวเรื่องให้แทน เอาตัวหนังสือแต่งออกก่อน");
+    if (lt.lettering && !canPutLettering(tpl.sizes.find((z) => z.key === r.input.size_key), r.input.pages)) return bad("แบบนี้ไม่มีหัวเรื่องให้แทน เอาตัวหนังสือแต่งออกก่อน");
     Object.assign(patch, r.input, { theme: th.theme }, lt.lettering || had ? { lettering: lt.lettering } : {}, { status: "queued", error: null });
   } else {
     if (!ACTIONS.includes(action as PsAction)) return bad("ไม่รู้จักคำสั่งนี้");

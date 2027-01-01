@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { PreviewDoc, TplSize } from "@/lib/studio-psd-templates";
 import type { AppliedTheme } from "@/lib/studio-themes";
+import type { Legibility } from "@/lib/studio-legibility";
 import { renderPreview, type RenderInput } from "./preview-render";
 
 const docs = new Map<string, Promise<PreviewDoc>>();
@@ -21,8 +22,8 @@ export function loadDoc(id: string, size: Pick<TplSize, "key" | "preview_key">, 
   return p;
 }
 
-export function TemplatePreview({ templateId, size, photos, words, color, theme = null, lettering = null, className = "" }: {
-  lettering?: RenderInput["lettering"];
+export function TemplatePreview({ templateId, size, photos, words, color, theme = null, lettering = null, onLook, small = false, className = "" }: {
+  lettering?: RenderInput["lettering"]; /** ตัวหนังสือแต่งอ่านออกไหม (หลังวาดเสร็จทุกครั้ง) */ onLook?: (x: Legibility | null) => void; /** รูปย่อ ไม่มีข้อความใต้ภาพ */ small?: boolean;
   templateId: string; size: TplSize; photos: Record<string, string>; words: Record<string, string>; color: string | null; theme?: AppliedTheme | null; className?: string;
 }) {
   const t = useT();
@@ -39,8 +40,9 @@ export function TemplatePreview({ templateId, size, photos, words, color, theme 
       try {
         const doc = await loadDoc(templateId, size);
         if (me !== run.current || !ref.current) return;
-        const b = await renderPreview(ref.current, doc, { photos, words, color, defaultColor: size.color, theme, lettering }, () => me === run.current);
-        if (me === run.current) { setBad(b); setState("ok"); }
+        let look: Legibility | null = null;
+        const b = await renderPreview(ref.current, doc, { photos, words, color, defaultColor: size.color, theme, lettering, onLook: onLook && ((x) => { look = x; }) }, () => me === run.current);
+        if (me === run.current) { onLook?.(look); setBad(b); setState("ok"); }
       } catch { if (me === run.current) setState("error"); }
     }, 220);
     return () => { clearTimeout(timer); run.current++; };
@@ -56,13 +58,13 @@ export function TemplatePreview({ templateId, size, photos, words, color, theme 
           <img src={r2ImageUrl(size.cover_key, 800) ?? ""} alt="" className="absolute inset-0 h-full w-full object-contain" />
         )}
         <canvas ref={ref} width={1} height={1} aria-label={t("ภาพตัวอย่าง", "Preview")} className={`absolute inset-0 h-full w-full object-contain ${state === "error" ? "hidden" : ""}`} />
-        {state === "loading" && <span className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-[11px] text-slate-600">{t("กำลังวาดตัวอย่าง…", "Drawing preview…")}</span>}
+        {state === "loading" && !small && <span className="absolute right-2 top-2 rounded-full bg-white/90 px-2 py-0.5 text-[11px] text-slate-600">{t("กำลังวาดตัวอย่าง…", "Drawing preview…")}</span>}
       </div>
-      <p className="mt-1 text-center text-[11px] text-slate-400">
+      {!small && <p className="mt-1 text-center text-[11px] text-slate-400">
         {state === "error" ? t("วาดตัวอย่างไม่ได้ตอนนี้ ภาพนี้คือแบบต้นฉบับ ส่งงานได้ตามปกติ", "Can't draw the preview right now. This is the original design; you can still send the job.")
           : bad.length ? t(`โหลดรูป ${bad.join(", ")} ไม่ได้ เลือกรูปใหม่`, `Photo ${bad.join(", ")} could not be loaded. Pick another one.`)
           : t("ตัวอย่างใกล้เคียง สีจริงดูใน Photoshop", "Close preview. Final colours are in Photoshop.")}
-      </p>
+      </p>}
     </div>
   );
 }

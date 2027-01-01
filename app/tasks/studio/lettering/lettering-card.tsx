@@ -3,13 +3,14 @@
 /** 🔤 การ์ดตัวหนังสือ 1 ชิ้น (พื้นลายให้เห็นว่าโปร่งใส + สีพื้นตามสีตัวหนังสือ) — ใช้ในหน้าตัวหนังสือและป๊อปเลือกในเทมเพลต */
 import type { ReactNode } from "react";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { artStyle } from "@/lib/studio-lettering-styles";
 import { backdropFor, letteringWords, type Lettering } from "@/lib/studio-lettering";
 
 export function LetteringCard({ x, active = false, onPick, badge, children }: { x: Lettering; active?: boolean; onPick?: () => void; badge?: ReactNode; children?: ReactNode }) {
   const dark = x.color ? backdropFor(x.color) === "red" : false;
   const pic = (
     <>
-      <span className="flex h-28 items-center justify-center p-3" style={{ background: dark ? "#8f1218" : "#f3eadb" }}>
+      <span className="flex h-28 items-center justify-center p-3" style={{ background: artStyle(x.style_key)?.back ?? (dark ? "#8f1218" : "#f3eadb") }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={r2ImageUrl(x.r2_key, 480) ?? ""} alt="" loading="lazy" className="max-h-full max-w-full object-contain" />
       </span>

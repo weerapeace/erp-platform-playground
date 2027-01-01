@@ -16,7 +16,7 @@ export async function loadLetterings(admin: SupabaseClient, opts: { ids?: string
   const rows = (data ?? []) as Row[], who = [...new Set(rows.flatMap((r) => [r.created_by, r.checked_by]).filter((x): x is string => typeof x === "string"))], names = new Map<string, string>();
   if (who.length) for (const u of ((await admin.from("user_profiles").select("id, display_name, username").in("id", who)).data ?? []) as Row[]) names.set(String(u.id), str(u.display_name) || str(u.username) || "");
   return rows.map((r) => ({
-    id: String(r.id), kind: r.kind === "ai" ? "ai" : "typed", line1: String(r.line1 ?? ""), line2: String(r.line2 ?? ""), style_key: str(r.style_key), color: str(r.color),
+    id: String(r.id), kind: r.kind === "ai" ? "ai" : "typed", line1: String(r.line1 ?? ""), line2: String(r.line2 ?? ""), style_key: str(r.style_key), color: str(r.color), decor: str(r.decor),
     r2_key: String(r.r2_key), width: Number(r.width) || 1, height: Number(r.height) || 1, prompt: str(r.prompt),
     asset_id: str(r.asset_id), checked_at: str(r.checked_at), checked_by_name: names.get(String(r.checked_by)) ?? null, created_by_name: names.get(String(r.created_by)) ?? null,
     created_at: String(r.created_at), updated_at: String(r.updated_at), deleted_at: str(r.deleted_at),

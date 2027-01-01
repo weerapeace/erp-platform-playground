@@ -6,7 +6,8 @@
 import { matchCut, type SceneLit } from "@/lib/photo-harmonize";
 import { uploadFontFamily } from "@/lib/gift-card-design";
 import { applyTone, colorRole, fontRole, googleCss, hasTone, sceneInk, type AppliedTheme, type ThemeFont } from "@/lib/studio-themes";
-import { headBox, isHeadText, type Rect01 } from "@/lib/studio-lettering";
+import { EDGE_COLORS, EDGE_SIZE, headBox, isHeadText, type Edge, type Rect01 } from "@/lib/studio-lettering";
+import { legibility, type Legibility } from "@/lib/studio-legibility";
 import { coverRect, type PreviewDoc, type PvPart, type PvText } from "@/lib/studio-psd-templates";
 
 const imgs = new Map<string, Promise<HTMLImageElement>>();
@@ -152,13 +153,30 @@ function softDraw(g: CanvasRenderingContext2D, c: HTMLCanvasElement, r: number) 
 export type CutInput = { blur?: number; zoom?: number };
 /** ชั้นเดียวของแผ่นอัลบั้ม: z = พื้น/คน/ตัวหนังสือ · pad = เนื้อที่เผื่อซ้ายขวาให้คนล้นไปแผ่นข้าง ๆ (พิกเซลของภาพตัวอย่าง) */
 export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
-export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean } | null };
+export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean; edge?: Edge | null } | null; /** ตัวหนังสือแต่งอ่านออกไหมบนพื้นจริงใต้มัน */ onLook?: (x: Legibility | null) => void };
+/** ตัวหนังสือแต่งพร้อมขอบ (ถ้าเลือก) บนผืนขนาดเท่าแผ่น · ขอบหนาเท่ากับที่แผงใส่ใน Photoshop */
+function letterSheet(art: HTMLImageElement, l: NonNullable<RenderInput["lettering"]>, W: number, H: number): HTMLCanvasElement {
+  const [c, g] = canvas(W, H), at = [l.rect.x * W, l.rect.y * H, l.rect.w * W, l.rect.h * H] as const; g.imageSmoothingQuality = "high";
+  if (l.edge) {
+    const [s, k] = canvas(W, H), r = EDGE_SIZE * Math.min(W, H); k.drawImage(art, ...at); k.globalCompositeOperation = "source-in"; k.fillStyle = EDGE_COLORS[l.edge]; k.fillRect(0, 0, W, H);
+    for (const q of [r, r / 2]) for (let i = 0; i < 24; i++) g.drawImage(s, Math.cos((i * Math.PI) / 12) * q, Math.sin((i * Math.PI) / 12) * q);
+  }
+  g.drawImage(art, ...at);
+  return c;
+}
+/** ย่อเฉพาะกรอบตัวหนังสือของทั้งสองผืน (ขนาดเท่ากัน) มาเทียบสี */
+export function lookAt(art: HTMLCanvasElement, bg: HTMLCanvasElement, r: Rect01): Legibility | null {
+  const W = art.width, H = art.height, x = Math.max(0, r.x * W), y = Math.max(0, r.y * H), w = Math.min(W, (r.x + r.w) * W) - x, h = Math.min(H, (r.y + r.h) * H) - y;
+  if (w < 4 || h < 4) return null;
+  const k = Math.min(1, 200 / Math.max(w, h)), px = (c: HTMLCanvasElement) => { const [o, g] = canvas(w * k, h * k); g.imageSmoothingQuality = "high"; g.drawImage(c, x, y, w, h, 0, 0, o.width, o.height); return g.getImageData(0, 0, o.width, o.height); };
+  return legibility(px(art), px(bg));
+}
 /** กรอบหัวเรื่องเดิมของแบบ (พิกเซลของภาพตัวอย่าง) · ไม่มีหัวเรื่อง = null */
 export const headBoxOf = (doc: PreviewDoc) => headBox(doc.layers.flatMap((l) => (l.t === "art" && l.text && /หัวเรื่อง/.test(l.text.id) ? [l.text.box] : [])), doc.h);
 
 /** วาดลงผืนผ้าใบ out · เรียกซ้ำได้ (ส่ง alive = false เมื่อมีรอบใหม่) · คืนเลขช่องรูปที่โหลดไม่ได้ */
 export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: RenderInput, alive: () => boolean, only?: RenderLayerOnly): Promise<string[]> {
-  const base = only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, lt = only ? null : v.lettering ?? null;
+  const base = only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, lt = only && only.z !== "text" ? null : v.lettering ?? null;
   const isHead = (l: PreviewDoc["layers"][number]) => isHeadText((l.t === "art" ? l.text?.id : l.mask?.text?.id) ?? "");
   // ตัวหนังสือแต่งอยู่ชั้นเดียวกับหัวเรื่องบนสุด (หรือหน้าสุดถ้าเลือก) — กติกาเดียวกับ isgLettering ใน host.jsx
   const topHead = base.reduce((m, l, i) => (l.t === "art" && /หัวเรื่อง/.test(l.text?.id ?? "") ? i : m), -1), under = lt && !lt.front && topHead >= 0 ? base.slice(0, topHead).filter((l) => !isHead(l)).length : null;
@@ -188,7 +206,7 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   const art = lt ? await loadImg(lt.src) : null;
   if (!alive()) return bad;
   const [buf, g] = canvas(full, doc.h);
-  const putArt = () => { if (!art || !lt) return; g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.imageSmoothingQuality = "high"; g.drawImage(art, lt.rect.x * doc.w, lt.rect.y * doc.h, lt.rect.w * doc.w, lt.rect.h * doc.h); };
+  const putArt = () => { if (!art || !lt) return; const s = letterSheet(art, lt, doc.w, doc.h); if (!only) v.onLook?.(lookAt(s, buf, lt.rect)); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.drawImage(s, 0, 0); };
   if (!only) { g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h); }
   const graded = new Map<string, HTMLCanvasElement>(), placed = new Map<string, HTMLCanvasElement>();
   const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, wordOf(p.text as PvText), "#000", true, fontFor(p.text as PvText), trackFor(p.text as PvText)); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };

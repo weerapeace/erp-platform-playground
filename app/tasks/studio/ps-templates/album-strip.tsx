@@ -12,14 +12,17 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import type { JobPage, TplPage, TplSize } from "@/lib/studio-psd-templates";
 import { albumPage, photoId, type JobPhoto } from "@/lib/studio-psd-templates";
 import type { AppliedTheme } from "@/lib/studio-themes";
-import { renderPreview, type CutInput } from "./preview-render";
+import type { Rect01, Edge } from "@/lib/studio-lettering";
+import type { Legibility } from "@/lib/studio-legibility";
+import { lookAt, renderPreview, type CutInput } from "./preview-render";
 import { loadDoc } from "./template-preview";
 
 type Parts = { bg: HTMLCanvasElement; people: HTMLCanvasElement; text: HTMLCanvasElement; w: number; h: number; pad: number; bad: string[] };
 const SCALE = 0.7, PAD = 0.6;   // ย่อชิ้นที่จำไว้ (ประหยัดหน่วยความจำมือถือ) · เผื่อข้างละ 0.6 แผ่นให้คนล้น
 const shrink = (c: HTMLCanvasElement) => { const o = document.createElement("canvas"); o.width = Math.round(c.width * SCALE); o.height = Math.round(c.height * SCALE); o.getContext("2d")?.drawImage(c, 0, 0, o.width, o.height); return o; };
 
-export function AlbumStrip({ templateId, size, pages, photos, words, color, theme, activeUid, onActive, canvasRef, height }: {
+export function AlbumStrip({ templateId, size, pages, photos, words, color, theme, activeUid, onActive, canvasRef, height, cover = null, onLook }: {
+  /** ตัวหนังสือแต่งบนแผ่นที่มีหัวเรื่อง (ปก) */ cover?: { uid: string; src: string; rect: Rect01; edge: Edge | null } | null; onLook?: (x: Legibility | null) => void;
   templateId: string; size: TplSize; pages: JobPage[]; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null;
   activeUid: string; onActive: (uid: string) => void; canvasRef: React.RefObject<HTMLCanvasElement | null>; height: number;
 }) {
@@ -31,7 +34,7 @@ export function AlbumStrip({ templateId, size, pages, photos, words, color, them
   const [bad, setBad] = useState<string[]>([]);
   const pw = (height * size.w) / size.h;
   const types = size.pages ?? [];
-  const sigOf = (p: JobPage, type: TplPage) => JSON.stringify([type.preview_key, albumPage(p.uid, type, { photos, words }), color, theme]);
+  const sigOf = (p: JobPage, type: TplPage) => JSON.stringify([type.preview_key, albumPage(p.uid, type, { photos, words }), color, theme, cover?.uid === p.uid ? cover : null]);
   const sig = JSON.stringify([templateId, size.key, pages.map((p) => { const type = types.find((x) => x.key === p.page); return [p.uid, type ? sigOf(p, type) : null]; })]);
 
   useEffect(() => {
@@ -51,7 +54,7 @@ export function AlbumStrip({ templateId, size, pages, photos, words, color, them
             const urls = Object.fromEntries(Object.entries(d.photos).map(([n, x]) => [n, r2ImageUrl(x.key, 1200) ?? ""])), cuts: Record<string, CutInput> = Object.fromEntries(Object.entries(d.photos).map(([n, x]) => [n, { blur: x.blur, zoom: x.zoom }]));
             const draw = async (z: "bg" | "people" | "text") => {
               const c = document.createElement("canvas"), pad = z === "people" ? Math.round(doc.w * PAD) : 0;
-              const b = await renderPreview(c, doc, { photos: urls, words: d.words, color, defaultColor: type.color, theme, cuts }, alive, { z, pad });
+              const b = await renderPreview(c, doc, { photos: urls, words: d.words, color, defaultColor: type.color, theme, cuts, lettering: cover?.uid === p.uid ? { ...cover, front: false } : null }, alive, { z, pad });
               return { c: shrink(c), b, pad };
             };
             const bg = await draw("bg"), people = await draw("people"), text = await draw("text");
@@ -70,6 +73,12 @@ export function AlbumStrip({ templateId, size, pages, photos, words, color, them
         if (!g) throw new Error("canvas");
         done.forEach((x, i) => g.drawImage(x.bg, i * W, 0, W, H));
         for (let i = done.length - 1; i >= 0; i--) g.drawImage(done[i].people, i * W - done[i].pad, 0);
+        const at = cover ? pages.findIndex((p) => p.uid === cover.uid) : -1;
+        if (cover && at >= 0) {
+          // พื้นใต้ตัวหนังสือ = พื้น + คน ของแผ่นปกก่อนวางคำ
+          const b = document.createElement("canvas"); b.width = W; b.height = H; b.getContext("2d")?.drawImage(out, at * W, 0, W, H, 0, 0, W, H);
+          onLook?.(lookAt(done[at].text, b, cover.rect));
+        } else onLook?.(null);
         done.forEach((x, i) => g.drawImage(x.text, i * W, 0, W, H));
         setBad(done.flatMap((x, i) => x.bad.map((n) => `${i + 1}.${n}`)));
         setState("ok");

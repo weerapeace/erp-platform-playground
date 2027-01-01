@@ -14,16 +14,17 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
-import { psdDownloadHref, type JobPhoto, type PreviewDoc, type PsdJob, type PsdTemplate } from "@/lib/studio-psd-templates";
+import { psdDownloadHref, type JobPhoto, type PsdJob, type PsdTemplate, startSizes } from "@/lib/studio-psd-templates";
 import type { StudioTheme } from "@/lib/studio-themes";
-import { hasHead, isHeadText, letteringRect, type JobLettering } from "@/lib/studio-lettering";
-import { reshapeWords } from "@/lib/studio-tpl-words";
+import { isHeadText } from "@/lib/studio-lettering";
+import type { Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
 import { cutOut, hasAlpha } from "./cut-photo";
 import { BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
 import { LetteringSection } from "./lettering-section";
-import { headBoxOf } from "./preview-render";
-import { TemplatePreview, loadDoc } from "./template-preview";
+import { SendSizes } from "./send-sizes";
+import { letteringFor, useLook, wordsFor } from "./size-look";
+import { TemplatePreview } from "./template-preview";
 import { WordBank } from "./word-bank";
 import type { TplCan } from "./use-ps-templates";
 
@@ -45,18 +46,11 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
   const cur = useRef(draft); cur.current = draft;
   const set = (p: Partial<Draft>) => { const d = { ...cur.current, ...p }; cur.current = d; onDraft(d); };
   // ช่องไดคัต (ต้องใช้รูปพื้นใส) + สีฉากแนะนำ มากับไฟล์ตัวอย่างของแบบ
-  const [doc, setDoc] = useState<PreviewDoc | null>(null);
-  useEffect(() => {
-    let on = true; setDoc(null);
-    if (size?.preview_key) loadDoc(tpl.id, size).then((d) => { if (on) setDoc(d); }, () => {});
-    return () => { on = false; };
-  }, [tpl.id, size]);
+  const { doc, canLetter, dl, lettering } = useLook(tpl.id, size, draft);
+  const [look, setLook] = useState<Legibility | null>(null);
+  const picked = draft.jobId ? [size.key] : (draft.send ?? startSizes(tpl.sizes)).filter((k) => tpl.sizes.some((s) => s.key === k)), sending = tpl.sizes.filter((s) => picked.includes(s.key));
   const cutSlots = useMemo(() => new Set((doc?.layers ?? []).flatMap((l) => (l.t === "photo" && l.cut != null ? [l.slot] : []))), [doc]);
   useEffect(() => { setSlot("1"); setMore(false); }, [tpl.id]);
-  // ตัวหนังสือแต่งแทนหัวเรื่อง: ตำแหน่งคิดจากกรอบหัวเรื่องของขนาดที่เลือก ใช้ตัวเลขเดียวกันทั้งตัวอย่างและ Photoshop
-  const canLetter = hasHead(size?.texts ?? []), dl = canLetter ? draft.lettering : null;
-  const rectIn = (x: PreviewDoc | null) => { const b = x && headBoxOf(x); return dl && x && b ? letteringRect(b, dl, x.w, x.h, dl.adjust) : null; };
-  const rect = rectIn(doc), artSrc = dl ? r2ImageUrl(dl.key, 1200) : null;
   const th = useDraftTheme(themes, draft), { brandTheme, festival, theme, themeWords } = th;
 
   const putPhotos = (add: Record<string, JobPhoto>) => {
@@ -105,22 +99,22 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
 
   const urls = useMemo(() => Object.fromEntries(Object.entries(draft.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 1200) ?? ""])), [draft.photos]);
   const missing = size?.slots.filter((s) => !draft.photos[s.n]) ?? [];
+  const openSize = (k: string) => { const z = tpl.sizes.find((s) => s.key === k); if (z) set({ size_key: k, words: wordsFor(z, draft.words) }); };
   const send = async () => {
+    if (!sending.length) { toast.warning(t("ติ๊กขนาดที่จะส่งอย่างน้อย 1 ขนาด", "Tick at least one size to send")); return; }
+    const lack = sending.find((z) => z.slots.some((s) => !draft.photos[s.n]));
+    if (lack && !missing.length) { toast.warning(t(`ขนาด ${lack.label} ยังขาดรูป`, `${lack.label} still needs a photo`)); openSize(lack.key); return; }
     if (missing.length) { toast.warning(t(`ใส่รูปช่อง ${missing.map((s) => s.n).join(", ")} ก่อน`, `Add photo ${missing.map((s) => s.n).join(", ")} first`)); setSlot(missing[0].n); return; }
     setBusy("send");
-    let lettering: Pick<JobLettering, "id" | "adjust" | "rect"> | null = null;
-    if (dl) {
-      const r = rectIn(await loadDoc(tpl.id, size).catch(() => null));
-      if (!r) { setBusy(null); toast.error(t("หาตำแหน่งหัวเรื่องของแบบไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the headline position. Try again, or remove the lettering")); return; }
-      lettering = { id: dl.id, adjust: dl.adjust, rect: r };
-    }
-    const body = { lettering, template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
+    const each = await Promise.all(sending.map(async (z) => ({ size_key: z.key, words: wordsFor(z, draft.words), lettering: await letteringFor(tpl.id, z, draft) })));
+    if (each.some((x) => x.lettering === false)) { setBusy(null); toast.error(t("หาตำแหน่งหัวเรื่องของแบบไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the headline position. Try again, or remove the lettering")); return; }
+    const body = { template_id: tpl.id, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
     try {
-      if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
+      if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body, ...each[0] }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
       else {
-        const j = await studioWrite<{ data: PsdJob }>("/api/studio/psd-jobs", "POST", body);
-        toast.undo(phone ? t("ส่งไปรอที่คอมแล้ว เปิดแผง ISG Studio ใน Photoshop", "Sent. Open the ISG Studio panel in Photoshop on your computer") : t("ส่งแล้ว เปิดแผง ISG Studio ใน Photoshop แล้วกด \"ใส่รูปให้\"", "Sent. Open the ISG Studio panel in Photoshop and press \"ใส่รูปให้\""),
-          async () => { await studioWrite(`/api/studio/psd-jobs/${j.data.id}`, "PATCH", { action: "cancel" }); onSent(); });
+        const j = await studioWrite<{ data: PsdJob[] }>("/api/studio/psd-jobs", "POST", { ...body, sizes: each }), n = j.data.length;
+        toast.undo(phone ? t(`ส่งไปรอที่คอมแล้ว ${n} ขนาด เปิดแผง ISG Studio ใน Photoshop`, `${n} size(s) sent. Open the ISG Studio panel in Photoshop on your computer`) : t(`ส่งแล้ว ${n} ขนาด เปิดแผง ISG Studio ใน Photoshop แล้วกด "ใส่รูปให้"`, `${n} size(s) sent. Open the ISG Studio panel in Photoshop and press "ใส่รูปให้"`),
+          async () => { const r = await Promise.allSettled(j.data.map((x) => studioWrite(`/api/studio/psd-jobs/${x.id}`, "PATCH", { action: "cancel" }))), left = r.filter((x) => x.status === "rejected").length; if (left) toast.error(t(`ยกเลิกไม่ได้ ${left} ขนาด ดูที่แท็บ "งานที่ส่งไป"`, `${left} size(s) couldn't be cancelled. See "Sent jobs"`)); onSent(); });
       }
       onDraft({ ...draft, jobId: null });
       onSent();
@@ -142,8 +136,8 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
       <ListDetailBody className="space-y-4 p-3">
         <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => onDraft(newDraft(tpl))} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
 
-        <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k, words: reshapeWords(tpl.sizes.find((s) => s.key === k)?.texts ?? [], draft.words) })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
-        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={dl && rect && artSrc ? { src: artSrc, rect, front: dl.adjust.front } : null} />
+        <Choice use="one" value={size.key} onChange={openSize} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
+        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={lettering} onLook={setLook} />
 
         {can.edit && themes.length > 0 && <ThemePick th={th} draft={draft} set={set} />}
 
@@ -189,7 +183,7 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
           <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("2. เลือกคำ", "2. Choose the words")}</h3>
             {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { set({ words: {} }); toast.undo(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), () => set({ words: draft.words })); }}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
           <WordBank texts={size.texts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const words = { ...draft.words, ...w }; for (const x of size.texts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: draft.title || title }); }} />
-          {(canLetter || draft.lettering) && <LetteringSection value={draft.lettering} usable={canLetter} onChange={(lettering) => set({ lettering })} />}
+          {(canLetter || draft.lettering) && <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onChange={(lettering) => set({ lettering })} />}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{main.map(field)}</div>
           {rest.length > 0 && <button type="button" className="text-[13px] text-violet-700 hover:underline" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? t("ซ่อนคำเล็ก ๆ", "Hide small text") : t(`แก้คำเล็ก ๆ อีก ${rest.length} จุด`, `Edit ${rest.length} smaller texts`)}</button>}
           {more && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{rest.map(field)}</div>}
@@ -197,13 +191,15 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
 
         {can.edit && <ColorPick draft={draft} set={set} theme={th.theme} base={size.color} scenes={doc?.scenes} />}
 
+        {can.edit && !draft.jobId && tpl.sizes.length > 1 && <SendSizes tpl={tpl} draft={draft} photos={urls} theme={theme} active={size.key} picked={picked} onPicked={(send) => set({ send })} onOpen={openSize} />}
+
         {can.edit && <JobFields tpl={tpl} draft={draft} set={set} projects={projects} />}
       </ListDetailBody>
       <ListDetailFooter>
         <div className="flex flex-wrap items-center gap-2">
           <a className={BTN} href={psdDownloadHref(size.psd_file_id, `${tpl.code} ${size.key}`)} title={t("โหลดจาก Google Drive มีรูปนางแบบใส่มาให้ดูเป็นตัวอย่าง", "Downloads from Google Drive, with the model photo already in place")}><Icon name="download" /> {t("โหลด PSD", "Download PSD")}{size.psd_bytes ? <span className="text-[11px] text-slate-400">{Math.round(size.psd_bytes / 1048576)} MB</span> : null}</a>
           {can.edit && <button type="button" disabled={!!busy} onClick={() => void send()} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-violet-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
-            <Icon name="send" /> {busy === "send" ? t("กำลังส่ง…", "Sending…") : draft.jobId ? t("บันทึกงานที่แก้", "Save changes") : phone ? t("ส่งไปรอที่คอม", "Send to my computer") : t("ส่งไป Photoshop", "Send to Photoshop")}
+            <Icon name="send" /> {busy === "send" ? t("กำลังส่ง…", "Sending…") : draft.jobId ? t("บันทึกงานที่แก้", "Save changes") : sending.length > 1 ? (phone ? t(`ส่ง ${sending.length} ขนาดไปรอที่คอม`, `Send ${sending.length} sizes to my computer`) : t(`ส่ง ${sending.length} ขนาดเข้า Photoshop`, `Send ${sending.length} sizes to Photoshop`)) : phone ? t("ส่งไปรอที่คอม", "Send to my computer") : t("ส่งไป Photoshop", "Send to Photoshop")}
           </button>}
         </div>
       </ListDetailFooter>

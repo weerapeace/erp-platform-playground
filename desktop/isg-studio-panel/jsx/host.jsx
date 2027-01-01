@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "9"; }
+function isgVersion() { return "10"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -527,6 +527,18 @@ var TP=(function(){
  return {putCut:putCut,motion:motion,check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
 /** ตัวหนังสือแต่ง (PNG พื้นใสจากเว็บ) แทนหัวเรื่อง: วางเหนือหัวเรื่องบนสุด (หรือหน้าสุด) ตามสัดส่วนที่เว็บคำนวณ แล้วซ่อนคำเดิมไว้ (ไม่ลบ)
     l = { path, name, rect: {x,y,w,h} 0–1 ของแผ่น, front, hide: [ชื่อเลเยอร์] } · คืนข้อความเตือน หรือ null */
+/** ขอบรอบเลเยอร์ (ใช้กับตัวหนังสือแต่งที่จมกับพื้น) — เป็นสไตล์เลเยอร์ ปรับหรือปิดทีหลังได้ */
+function isgStroke(doc, layer, size, hex) {
+  doc.activeLayer = layer;
+  var d = new ActionDescriptor(), r = new ActionReference(), fx = new ActionDescriptor(), s = new ActionDescriptor(), c = new ActionDescriptor();
+  r.putProperty(cid("Prpr"), cid("Lefx")); r.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), r);
+  fx.putUnitDouble(cid("Scl "), cid("#Prc"), 100);
+  s.putBoolean(cid("enab"), true); s.putEnumerated(cid("Styl"), cid("FStl"), cid("OutF")); s.putEnumerated(cid("PntT"), cid("FrFl"), cid("SClr")); s.putEnumerated(cid("Md  "), cid("BlnM"), cid("Nrml"));
+  s.putUnitDouble(cid("Opct"), cid("#Prc"), 100); s.putUnitDouble(cid("Sz  "), cid("#Pxl"), Math.max(1, Math.round(size)));
+  c.putDouble(cid("Rd  "), parseInt(hex.substr(1, 2), 16)); c.putDouble(cid("Grn "), parseInt(hex.substr(3, 2), 16)); c.putDouble(cid("Bl  "), parseInt(hex.substr(5, 2), 16));
+  s.putObject(cid("Clr "), cid("RGBC"), c); fx.putObject(cid("FrFX"), cid("FrFX"), s); d.putObject(cid("T   "), cid("Lefx"), fx);
+  executeAction(cid("setd"), d, DialogModes.NO);
+}
 function isgLettering(doc, texts, l) {
   var i, k, top = null, hide = [];
   for (i = 0; i < texts.length; i++) for (k = 0; k < l.hide.length; k++) if (texts[i].name === l.hide[k]) { hide.push(texts[i]); if (!top && /หัวเรื่อง/.test(texts[i].name)) top = texts[i]; }
@@ -537,6 +549,7 @@ function isgLettering(doc, texts, l) {
   if (l.front) art.move(doc, ElementPlacement.PLACEATBEGINNING); else art.move(top, ElementPlacement.PLACEBEFORE);
   isgFit(art, r.x * W, r.y * H, r.w * W, r.h * H, "contain", false);
   art.name = "ตัวหนังสือแต่ง · " + l.name;
+  if (l.edge) isgStroke(doc, art, l.edge.size * Math.min(W, H), l.edge.color);
   for (i = 0; i < hide.length; i++) hide[i].visible = false;
   return null;
 }
@@ -591,6 +604,7 @@ function isgAlbum(job, outPath) {
       var r = TP.scan(pg);
       add(warn, TP.applyNamed(pg, r, { words: p.words || {}, color: job.color, theme: job.theme || null, files: p.photos || {}, cuts: p.cuts || {} }));
       add(missing, TP.fonts(r));
+      if (p.lettering) { var lw = isgLettering(pg, r.texts, p.lettering); if (lw) add(warn, [lw]); }
       /* แบบแผ่นเดียวกันใช้ซ้ำได้: แยกไฟล์ฝังให้เป็นคนละชิ้น ไม่งั้นแก้แผ่นหนึ่งแล้วอีกแผ่นเปลี่ยนตาม */
       for (k in r.slots) { if (!r.slots[k] || !r.slots[k].id) continue; var so = r.slots[k], nm = so.name; byId(so.id); executeAction(sid("placedLayerMakeCopy"), undefined, DialogModes.NO); pg.activeLayer.name = nm; so.remove(); }
       for (g = 2; g >= 0; g--) {

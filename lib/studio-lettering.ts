@@ -6,6 +6,7 @@
 // ============================================================
 import { isUuid } from "@/lib/creative-studio";
 import { typeStyle } from "@/lib/creative-studio-type";
+import { artStyle, cleanDecor } from "@/lib/studio-lettering-styles";
 
 export const LETTERINGS_TABLE = "studio_letterings";
 export const LETTERING_R2_PREFIX = "studio/lettering/";
@@ -13,7 +14,7 @@ export const LINE_MAX = 24;
 
 // ─── สไตล์ที่พิมพ์คำเองได้ ───
 export type LetteringStyleKey = "brush" | "duo" | "mix" | "fine";
-export type FontRoleKey = "brush" | "wide" | "sign" | "heavy" | "lilt" | "fine";
+export type FontRoleKey = "brush" | "wide" | "sign" | "heavy" | "lilt" | "fine" | "neon" | "round" | "comic" | "retro" | "serif" | "hand" | "sign2";
 /** w1/w2 = กว้างสุดของบรรทัด (ส่วนของกรอบ) · tilt = เอียง (เรเดียน) · gap = ช่องไฟระหว่างบรรทัด (ส่วนของความสูงกรอบ) */
 export type LetteringStyle = { key: LetteringStyleKey; th: string; en: string; r1: FontRoleKey; r2: FontRoleKey; w1: number; w2: number; tilt: number; gap: number; split: boolean; dry: boolean; lean2: number };
 export const LETTERING_STYLES: LetteringStyle[] = [
@@ -31,6 +32,13 @@ export const ROLE_FONTS: Record<FontRoleKey, [string, number][]> = {
   heavy: [["Anton", 400], ["Kanit", 900], ["Noto Serif SC", 900]],
   lilt: [["Mr Dafoe", 400], ["Sriracha", 400], ["Ma Shan Zheng", 400]],
   fine: [["Pinyon Script", 400], ["Srisakdi", 700], ["Noto Serif SC", 900]],
+  neon: [["Tilt Neon", 400], ["Mitr", 400], ["Noto Serif SC", 900]],
+  round: [["Bagel Fat One", 400], ["Mali", 700], ["Noto Serif SC", 900]],
+  comic: [["Bangers", 400], ["Kanit", 900], ["Noto Serif SC", 900]],
+  retro: [["Shrikhand", 400], ["Chonburi", 400], ["Noto Serif SC", 900]],
+  serif: [["Playfair Display", 900], ["Noto Serif Thai", 900], ["Noto Serif SC", 900]],
+  hand: [["Caveat Brush", 400], ["Sriracha", 400], ["Ma Shan Zheng", 400]],
+  sign2: [["Mr Dafoe", 400], ["Charmonman", 700], ["Ma Shan Zheng", 400]],
 };
 export const fontFor = (role: FontRoleKey, text: string): [string, number] => ROLE_FONTS[role][/[\u0e00-\u0e7f]/.test(text) ? 1 : /[\u3400-\u9fff]/.test(text) ? 2 : 0];
 export const LETTERING_CSS = `https://fonts.googleapis.com/css2?${[...new Map(Object.values(ROLE_FONTS).flat().map((f) => [f[0], f] as const)).values()]
@@ -73,7 +81,7 @@ export function layoutLettering(st: LetteringStyle, line1: string, line2: string
 
 // ─── รายการที่เก็บไว้ ───
 export type Lettering = {
-  id: string; kind: "typed" | "ai"; line1: string; line2: string; style_key: string | null; color: string | null;
+  id: string; kind: "typed" | "ai"; line1: string; line2: string; style_key: string | null; color: string | null; /** รูปประกอบ (ชื่อชุด หรือ pic:<รูปของทีม>) */ decor: string | null;
   r2_key: string; width: number; height: number; prompt: string | null;
   asset_id: string | null; checked_at: string | null; checked_by_name: string | null; created_by_name: string | null;
   created_at: string; updated_at: string; deleted_at: string | null;
@@ -92,11 +100,11 @@ export function canLettering(x: Pick<Lettering, "kind" | "checked_at" | "deleted
 }
 
 const line = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, LINE_MAX) : "");
-export type LetteringInput = { line1: string; line2: string; style_key: string; color: string };
+export type LetteringInput = { line1: string; line2: string; style_key: string; color: string; decor: string | null };
 export function cleanLettering(body: Record<string, unknown>): { ok: true; input: LetteringInput } | { ok: false; error: string } {
   const line1 = line(body.line1), line2 = line(body.line2);
   if (!line1 && !line2) return { ok: false, error: "พิมพ์คำอย่างน้อย 1 บรรทัดก่อน" };
-  return { ok: true, input: { line1, line2, style_key: letteringStyle(body.style_key).key, color: cleanLetteringColor(body.color) } };
+  return { ok: true, input: { line1, line2, style_key: artStyle(body.style_key)?.key ?? letteringStyle(body.style_key).key, color: cleanLetteringColor(body.color), decor: cleanDecor(body.decor) } };
 }
 /** คำ + สไตล์ของรูปที่ AI วาด (สไตล์ชุดเดียวกับตัวหนังสือศิลป์ในโปรเจกต์) */
 export function cleanHero(body: Record<string, unknown>): { ok: true; input: { line1: string; line2: string; style_key: string | null } } | { ok: false; error: string } {
@@ -127,9 +135,13 @@ export function headBox(boxes: readonly Box[], H: number): Box | null {
   else { const c = (y0 + y1) / 2, h = Math.min(want, H * 0.96); y0 = Math.min(Math.max(H * 0.02, c - h / 2), H * 0.98 - h); y1 = y0 + h; }
   return [x0, y0, w, y1 - y0];
 }
-/** ปรับจากหน้าเว็บ: size 30–400 % · x/y เลื่อน −100–100 % ของแผ่น · front = อยู่หน้ารูป */
-export type LetteringAdjust = { size: number; x: number; y: number; front: boolean };
-export const NO_ADJUST: LetteringAdjust = { size: 100, x: 0, y: 0, front: false };
+/** ขอบให้อ่านชัด: หนาเท่านี้ของด้านสั้นของแผ่น · เว็บกับ Photoshop ใช้เลขเดียวกัน */
+export type Edge = "light" | "dark";
+export const EDGE_SIZE = 0.007;
+export const EDGE_COLORS: Record<Edge, string> = { light: "#fff6e3", dark: "#2a0d0d" };
+/** ปรับจากหน้าเว็บ: size 30–400 % · x/y เลื่อน −100–100 % ของแผ่น · front = อยู่หน้ารูป · edge = ขอบให้อ่านชัด */
+export type LetteringAdjust = { size: number; x: number; y: number; front: boolean; edge: Edge | null };
+export const NO_ADJUST: LetteringAdjust = { size: 100, x: 0, y: 0, front: false, edge: null };
 /** สัดส่วนของแผ่น 0–1 (ล้นขอบได้) — ใช้ตัวเลขชุดเดียวกันทั้งภาพตัวอย่างและ Photoshop */
 export type Rect01 = { x: number; y: number; w: number; h: number };
 export function letteringRect(box: Box, art: { width: number; height: number }, W: number, H: number, adj: LetteringAdjust): Rect01 {
@@ -143,7 +155,7 @@ export type JobLettering = { id: string; key: string; label: string; width: numb
 const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 export function cleanAdjust(v: unknown): LetteringAdjust {
   const a = (v ?? {}) as Record<string, unknown>;
-  return { size: Math.round(n(a.size, 30, 400, 100)), x: Math.round(n(a.x, -100, 100, 0)), y: Math.round(n(a.y, -100, 100, 0)), front: a.front === true };
+  return { size: Math.round(n(a.size, 30, 400, 100)), x: Math.round(n(a.x, -100, 100, 0)), y: Math.round(n(a.y, -100, 100, 0)), front: a.front === true, edge: a.edge === "light" || a.edge === "dark" ? a.edge : null };
 }
 /** ค่าที่หน้าเว็บส่งมากับงาน · null = ไม่ใช้ตัวหนังสือแต่ง · false = ข้อมูลผิด (ที่อยู่ไฟล์ไม่รับจากเบราว์เซอร์ — เซิร์ฟเวอร์หาจาก id เอง) */
 export function cleanJobLettering(v: unknown): { id: string; adjust: LetteringAdjust; rect: Rect01 } | null | false {

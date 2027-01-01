@@ -66,7 +66,7 @@ export async function loadPsdJobs(admin: SupabaseClient, opts: { ids?: string[];
       pages: Array.isArray(r.pages) ? (r.pages as JobPage[]) : null, page_pngs: (Array.isArray(r.page_pngs) ? (r.page_pngs as Row[]) : []).map((x) => str(x?.key)).filter((x): x is string => !!x),
       status: isPsJobStatus(r.status) ? r.status : "queued", requested_by: str(r.requested_by), requested_by_name: u.get(String(r.requested_by)) ?? null,
       claimed_at: str(r.claimed_at), machine: str(r.machine), psd_file_id: str(r.psd_file_id), psd_link: str(r.psd_link), psd_bytes: r.psd_bytes == null ? null : Number(r.psd_bytes),
-      png_url: str(r.png_url), png_at: str(r.png_at), fonts_missing: cleanFontList(r.fonts_missing), error: str(r.error), created_at: String(r.created_at), deleted_at: str(r.deleted_at),
+      png_url: str(r.png_url), png_at: str(r.png_at), fonts_missing: cleanFontList(r.fonts_missing), error: str(r.error), created_at: String(r.created_at), deleted_at: str(r.deleted_at), batch_id: str(r.batch_id),
     };
   });
 }

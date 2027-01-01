@@ -62,7 +62,7 @@ function PsTemplatesPage() {
   const tpl = api.rows.find((r) => r.id === active) ?? null;
   // ร่างเปล่าต้องนิ่งระหว่างวาดหน้า (อัลบั้มสุ่มรหัสแผ่นให้)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const blank = useMemo(() => (tpl ? { ...newDraft(tpl), lettering: tpl.kind === "single" && hasHead(tpl.sizes[0]?.texts ?? []) ? art : null } : null), [tpl?.id, art]);
+  const blank = useMemo(() => (tpl ? { ...newDraft(tpl), lettering: (tpl.kind === "album" ? (tpl.sizes[0]?.pages ?? []) : tpl.sizes.slice(0, 1)).some((x) => hasHead(x.texts)) ? art : null } : null), [tpl?.id, art]);
   const Detail = tpl?.kind === "album" ? AlbumDetail : TemplateDetail;
   const act = async (fn: () => Promise<void>) => { try { await fn(); await api.reload(); } catch (e) { toast.error((e as Error).message); } };
   const patch = (id: string, action: string) => studioWrite<{ replaced?: string[] }>(`/api/studio/psd-templates/${id}`, "PATCH", { action });

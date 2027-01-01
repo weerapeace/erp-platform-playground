@@ -6,7 +6,7 @@
 // ============================================================
 import { isUuid } from "@/lib/creative-studio";
 import type { PsJobStatus } from "@/lib/creative-studio-ps";
-import type { JobLettering } from "@/lib/studio-lettering";
+import { hasHead, type JobLettering } from "@/lib/studio-lettering";
 import type { AppliedTheme } from "@/lib/studio-themes";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
@@ -45,7 +45,7 @@ export type PsdJob = {
   title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering: JobLettering | null; pages: JobPage[] | null; page_pngs: string[];
   status: PsJobStatus; requested_by: string | null; requested_by_name: string | null; claimed_at: string | null; machine: string | null;
   psd_file_id: string | null; psd_link: string | null; psd_bytes: number | null; png_url: string | null; png_at: string | null;
-  fonts_missing: string[]; error: string | null; created_at: string; deleted_at: string | null;
+  fonts_missing: string[]; error: string | null; created_at: string; deleted_at: string | null; /** ส่งหลายขนาดพร้อมกัน = เลขเดียวกัน */ batch_id: string | null;
 };
 
 // ─── ภาพตัวอย่าง (ชิ้นส่วนจาก PSD · หน่วย = พิกเซลของภาพตัวอย่าง) ───
@@ -216,4 +216,14 @@ export function psdDownloadHref(fileId: string, name: string): string {
 export function coverRect(iw: number, ih: number, w: number, h: number): { sx: number; sy: number; sw: number; sh: number } {
   const k = Math.min(iw / w, ih / h), sw = w * k, sh = h * k;
   return { sx: (iw - sw) / 2, sy: (ih - sh) / 2, sw, sh };
+}
+
+// ─── ตัวหนังสือแต่งแทนหัวเรื่อง ───
+/** แผ่นของอัลบั้มที่จะใส่ตัวหนังสือแต่ง = แผ่นแรกที่มีหัวเรื่อง (ปก) · ไม่มี = null */
+export const headPage = (pages: readonly JobPage[], types: readonly Pick<TplPage, "key" | "texts">[]): string | null => pages.find((p) => hasHead(types.find((x) => x.key === p.page)?.texts ?? []))?.uid ?? null;
+export const canPutLettering = (size: Pick<TplSize, "texts" | "pages"> | undefined, pages: readonly JobPage[] | null): boolean => !!size && (size.pages ? !!headPage(pages ?? [], size.pages) : hasHead(size.texts));
+/** ขนาดที่ติ๊กไว้ให้ตอนส่งหลายขนาด: แนวตั้ง 1 · จัตุรัส · แนวนอน 16:9 (สตอรี่/3:2 ติ๊กเพิ่มเอง) */
+export function startSizes(sizes: readonly Pick<TplSize, "key">[]): string[] {
+  const has = (k: string) => sizes.some((s) => s.key === k), pick = [["4x5", "3x4"].find(has), "1x1", "16x9"].filter((k): k is string => !!k && has(k));
+  return pick.length ? pick : sizes.slice(0, 1).map((s) => s.key);
 }

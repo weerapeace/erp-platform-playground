@@ -17,11 +17,14 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { addPage, changePage, copyPage, dropTargets, movePage, removePage, slotsOf, swapPhotos, type Album } from "@/lib/studio-album";
-import { ALBUM_MAX, ALBUM_MIN, isSharedText, photoId, psdDownloadHref, wordId, type JobPhoto, type PreviewDoc, type PsdJob, type PsdTemplate, type TplText } from "@/lib/studio-psd-templates";
+import { ALBUM_MAX, ALBUM_MIN, headPage as coverOf, isSharedText, photoId, psdDownloadHref, wordId, type JobPhoto, type PreviewDoc, type PsdJob, type PsdTemplate, type TplText } from "@/lib/studio-psd-templates";
 import type { StudioTheme } from "@/lib/studio-themes";
+import type { Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
 import { AlbumStrip } from "./album-strip";
-import { BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
+import { LetteringSection } from "./lettering-section";
+import { lookOf, rectFor } from "./size-look";
+import { adjustFor, BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
 import { cutOut, hasAlpha } from "./cut-photo";
 import { loadDoc } from "./template-preview";
 import type { TplCan } from "./use-ps-templates";
@@ -70,6 +73,18 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
       .then((r) => { if (on) setBlurs(Object.fromEntries(r.flat())); });
     return () => { on = false; };
   }, [tpl.id, size, types]);
+
+  // ตัวหนังสือแต่งแทนหัวเรื่องหน้าปก (แผ่นแรกที่มีหัวเรื่อง) · แผ่นอื่นใช้คำเดิม
+  const coverUid = coverOf(pages, types), coverType = types.find((x) => x.key === pages.find((p) => p.uid === coverUid)?.page);
+  const [coverDoc, setCoverDoc] = useState<PreviewDoc | null>(null), [look, setLook] = useState<Legibility | null>(null);
+  const coverOn = !!draft.lettering;
+  useEffect(() => {
+    let on = true; setCoverDoc(null);
+    if (coverOn && size && coverType?.preview_key) loadDoc(tpl.id, { key: size.key, preview_key: coverType.preview_key }, coverType.key).then((d) => { if (on) setCoverDoc(d); }, () => {});
+    return () => { on = false; };
+  }, [tpl.id, size, coverType, coverOn]);
+  const coverRect = size ? rectFor(coverDoc, draft.lettering, size.key) : null;
+  const cover = coverUid && coverRect && draft.lettering && size ? { uid: coverUid, src: lookOf(draft.lettering, coverRect, size.key).src, rect: coverRect, edge: adjustFor(draft.lettering, size.key).edge } : null;
 
   const choose = (id: string) => { setSlot(id); setActive(id.split(":")[0]); };
   const pickPage = (uid: string) => { setActive(uid); setPick(null); if (!sel?.startsWith(`${uid}:`)) setSlot(slots.find((s) => s.uid === uid && !draft.photos[s.id])?.id ?? slots.find((s) => s.uid === uid)?.id ?? null); };
@@ -128,8 +143,10 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
 
   const send = async () => {
     if (empty.length) { toast.warning(t(`ยังขาดรูป ${empty.length} ช่อง: ${empty.slice(0, 3).map((s) => slotName(s.id)).join(", ")}`, `${empty.length} photo(s) missing: ${empty.slice(0, 3).map((s) => slotName(s.id)).join(", ")}`)); choose(empty[0].id); return; }
+    const dl = coverUid ? draft.lettering : null;
+    if (dl && !coverRect) { toast.error(t("หาตำแหน่งหัวเรื่องหน้าปกไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the cover headline position. Try again, or remove the lettering")); return; }
     setBusy("send");
-    const body = { template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, pages, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: th.brandTheme?.id ?? null, festival_id: th.festival?.id ?? null };
+    const body = { lettering: dl && coverRect ? { id: dl.id, adjust: adjustFor(dl, size.key), rect: coverRect } : null, template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, pages, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: th.brandTheme?.id ?? null, festival_id: th.festival?.id ?? null };
     try {
       if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
       else {
@@ -157,7 +174,7 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
           <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
           <button type="button" className={`${BTN} ml-auto`} onClick={() => setPost(true)}><Icon name="eye" /> {t("ดูแบบโพสต์จริง", "See it as a post")}</button>
         </div>
-        <AlbumStrip templateId={tpl.id} size={size} pages={pages} photos={draft.photos} words={draft.words} color={draft.color} theme={theme} activeUid={active.uid} onActive={pickPage} canvasRef={strip} height={phone ? 260 : 360} />
+        <AlbumStrip templateId={tpl.id} size={size} pages={pages} photos={draft.photos} words={draft.words} color={draft.color} theme={theme} activeUid={active.uid} onActive={pickPage} canvasRef={strip} height={phone ? 260 : 360} cover={cover} onLook={setLook} />
 
         {can.edit && <section className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -233,6 +250,7 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
           <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("2. เลือกคำ", "2. Choose the words")}</h3>
             {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => undoable(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), { ...album(), words: {} })}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
           {headPage && <WordBank texts={headTexts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const before = { words: draft.words, title: draft.title }; set({ words: setWords(headPage.uid, headTexts, w), title: draft.title || title }); setActive(headPage.uid); toast.undo(t("ใส่คำลงหน้าปกแล้ว", "Words added to the cover"), () => set(before)); }} />}
+          {(coverUid || draft.lettering) && <LetteringSection album value={draft.lettering} usable={!!coverUid} size={size.key} look={look} onChange={(lettering) => { set({ lettering }); if (coverUid) setActive(coverUid); }} />}
           {own.length > 0 && <><div className="text-[12px] font-medium text-slate-600">{t(`คำในแผ่น ${at + 1}`, `Words on page ${at + 1}`)}</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{own.map(field)}</div></>}
           {shared.length > 0 && <><div className="text-[12px] font-medium text-slate-600">{t("คำที่ใช้ทุกแผ่น", "Words on every page")}</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{shared.map(field)}</div></>}
         </section>}

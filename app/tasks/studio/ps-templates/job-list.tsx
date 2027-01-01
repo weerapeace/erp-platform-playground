@@ -29,6 +29,13 @@ export function TplJobList({ canEdit, canManage, onUse }: { canEdit: boolean; ca
   const run = async (j: PsdJob, fn: () => Promise<void>) => { setBusy(j.id); try { await fn(); await api.reload(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); } };
   const patch = (j: PsdJob, action: string) => studioWrite(`/api/studio/psd-jobs/${j.id}`, "PATCH", { action });
   const cancel = (j: PsdJob) => run(j, async () => { await patch(j, "cancel"); toast.undo(t("ยกเลิกแล้ว", "Cancelled"), async () => { await patch(j, "requeue"); void api.reload(); }); });
+  /** งานที่ส่งพร้อมกันหลายขนาดและยังยกเลิกได้ */
+  const mates = (j: PsdJob) => (j.batch_id ? api.jobs.filter((x) => x.batch_id === j.batch_id && (x.status === "queued" || x.status === "building")) : []);
+  const cancelAll = (j: PsdJob) => run(j, async () => {
+    const list = mates(j), r = await Promise.allSettled(list.map((x) => patch(x, "cancel"))), ok = list.filter((_, i) => r[i].status === "fulfilled"), left = list.length - ok.length;
+    if (ok.length) toast.undo(t(`ยกเลิกทั้งชุดแล้ว ${ok.length} ขนาด`, `${ok.length} size(s) cancelled`), async () => { const b = await Promise.allSettled(ok.map((x) => patch(x, "requeue"))); if (b.some((x) => x.status === "rejected")) toast.error(t("ส่งกลับเข้าคิวได้ไม่ครบ กด \"ส่งใหม่\" ที่งานนั้น", "Some jobs weren't queued again. Press \"Resend\" on them")); void api.reload(); });
+    if (left) toast.error(t(`ยกเลิกไม่ได้ ${left} ขนาด`, `${left} size(s) couldn't be cancelled`));
+  });
   const remove = (j: PsdJob) => run(j, async () => { await studioWrite(`/api/studio/psd-jobs/${j.id}`, "DELETE"); toast.undo(t("ย้ายเข้าถังขยะแล้ว", "Moved to trash"), async () => { await patch(j, "restore"); void api.reload(); }); });
   const when = (iso: string) => new Date(iso).toLocaleString(t("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -51,7 +58,7 @@ export function TplJobList({ canEdit, canManage, onUse }: { canEdit: boolean; ca
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={r2ImageUrl(j.png_url ?? first?.key, 160) ?? ""} alt="" className="h-16 w-12 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
                   <div className="min-w-0 flex-1 basis-56">
-                    <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-slate-800">{j.title}</span><ToneChip tone={st.tone}>{t(st.th, STATUS_EN[j.status])}</ToneChip></div>
+                    <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-slate-800">{j.title}</span><ToneChip tone={st.tone}>{t(st.th, STATUS_EN[j.status])}</ToneChip>{j.batch_id && <span className="text-[12px] text-slate-500">{t("ส่งพร้อมกันหลายขนาด", "Sent with other sizes")}</span>}</div>
                     <div className="text-[12px] text-slate-500">{t(j.template_name, j.template_name_en || j.template_name)} · {j.size_label}{j.pages ? t(` · ${j.pages.length} แผ่น`, ` · ${j.pages.length} pages`) : ""}{j.project_name ? ` · ${j.project_name}` : ""}</div>
                     <div className="text-[12px] text-slate-500">{t("ส่ง", "Sent")} {when(j.created_at)}{j.requested_by_name ? ` · ${j.requested_by_name}` : ""}{j.machine && j.status !== "queued" ? ` · ${j.machine}` : ""}</div>
                     {j.error && <div className="text-[12px] text-rose-600">{j.error}</div>}
@@ -68,6 +75,7 @@ export function TplJobList({ canEdit, canManage, onUse }: { canEdit: boolean; ca
                       {canEditJob(j.status) && <button type="button" className={BTN} disabled={off} onClick={() => onUse(j, "edit")}><Icon name="edit" /> {t("แก้", "Edit")}</button>}
                       <button type="button" className={BTN} disabled={off} onClick={() => onUse(j, "copy")}>{t("ทำซ้ำ", "Duplicate")}</button>
                       {(j.status === "queued" || j.status === "building") && <button type="button" className={BTN} disabled={off} onClick={() => void cancel(j)}>{t("ยกเลิก", "Cancel")}</button>}
+                      {(j.status === "queued" || j.status === "building") && mates(j).length > 1 && <button type="button" className={BTN} disabled={off} onClick={() => void cancelAll(j)}>{t(`ยกเลิกทั้งชุด (${mates(j).length})`, `Cancel the set (${mates(j).length})`)}</button>}
                       {(j.status === "failed" || j.status === "cancelled") && <button type="button" className={BTN} disabled={off} onClick={() => void run(j, async () => { await patch(j, "requeue"); toast.success(t("ส่งเข้าคิวใหม่แล้ว", "Queued again")); })}>{t("ส่งใหม่", "Resend")}</button>}
                       <button type="button" className={`${BTN} text-rose-600`} disabled={off} aria-label={t("ลบ", "Delete")} title={t("ลบเข้าถังขยะ (ไฟล์ใน Drive ยังอยู่)", "Move to trash (the Drive file is kept)")} onClick={() => void remove(j)}><Icon name="trash" /></button>
                     </>}

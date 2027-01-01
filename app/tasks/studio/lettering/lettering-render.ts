@@ -2,11 +2,20 @@
  * 🔤 วาดตัวหนังสือแต่งแบนเนอร์ในเบราว์เซอร์ (พื้นใส) — กติกาจัดบรรทัด/ฟอนต์/สี อยู่ที่ lib/studio-lettering.ts
  *   วัดจากขอบหมึกจริงของตัวอักษร สระและวรรณยุกต์ไทยจึงไม่ชนบรรทัดอื่น · รอยพู่กันใช้เลขสุ่มชุดเดิมเสมอ วาดใหม่กี่ครั้งก็เหมือนเดิม
  */
-import { GOLD, GOLD_STOPS, LETTERING_CSS, fontFor, layoutLettering, letteringStyle, type FontRoleKey, type Ink, isGreen, keyGreen } from "@/lib/studio-lettering";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { ART_ROLES, artStyle, decorPic } from "@/lib/studio-lettering-styles";
+import { drawArt, withDecor } from "./lettering-art";
+import { GOLD, GOLD_STOPS, LETTERING_CSS, colorHex, fontFor, layoutLettering, letteringStyle, type FontRoleKey, type Ink, isGreen, keyGreen } from "@/lib/studio-lettering";
 
-export type LetteringDraft = { line1: string; line2: string; style_key: string; color: string };
+export type LetteringDraft = { line1: string; line2: string; style_key: string; color: string; decor: string | null };
 const cssFont = (role: FontRoleKey, text: string, size: number) => { const [f, w] = fontFor(role, text); return `${w} ${size}px "${f}"`; };
 
+const pics = new Map<string, HTMLImageElement>();
+/** รูปของทีมที่ใช้เป็นรูปประกอบ (โหลดก่อนวาด) */
+async function loadPic(key: string): Promise<boolean> {
+  if (pics.has(key)) return true;
+  return new Promise((ok) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => { pics.set(key, i); ok(true); }; i.onerror = () => ok(false); i.src = r2ImageUrl(key, 900) ?? ""; });
+}
 let css: Promise<void> | null = null;
 /** โหลดฟอนต์ที่คำนี้ใช้ · false = โหลดไม่ครบ (เน็ตมีปัญหา) ห้ามบันทึก เพราะจะได้ฟอนต์ผิด */
 export async function loadLetteringFonts(d: LetteringDraft): Promise<boolean> {
@@ -17,7 +26,10 @@ export async function loadLetteringFonts(d: LetteringDraft): Promise<boolean> {
   });
   try {
     await css;
-    const st = letteringStyle(d.style_key), want = [[st.r1, d.line1], [st.r2, d.line2], [st.r1, d.line2]] as const;
+    const st = letteringStyle(d.style_key), pic = decorPic(d.decor);
+    const want: [FontRoleKey, string][] = artStyle(d.style_key) ? (ART_ROLES[d.style_key] ?? ["heavy"]).flatMap((r): [FontRoleKey, string][] => [[r, d.line1], [r, d.line2]]) : [[st.r1, d.line1], [st.r2, d.line2], [st.r1, d.line2]];
+    if (d.decor === "coin") want.push(["heavy", "฿"]);
+    if (pic && !(await loadPic(pic))) return false;
     const got = await Promise.all(want.filter(([, t]) => t.trim()).map(([r, t]) => document.fonts.load(cssFont(r, t, 60), t)));
     return got.every((f) => f.length > 0);
   } catch { return false; }
@@ -32,8 +44,14 @@ function measure(text: string, role: FontRoleKey, size: number): Ink {
   return { l: m.actualBoundingBoxLeft, r: m.actualBoundingBoxRight, u: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent };
 }
 
-/** วาดในกรอบ W×H แล้วตัดขอบใสออก · ไม่มีคำ = null */
+/** วาดแล้วตัดขอบใสออก + รูปประกอบ · ไม่มีคำ = null */
 export function drawLettering(d: LetteringDraft, W = 1600, H = 940): HTMLCanvasElement | null {
+  const raw = artStyle(d.style_key) ? drawArt(d.style_key, d.line1, d.line2, colorHex(d.color), W) : drawClassic(d, W, H), art = raw && trim(raw);
+  if (!art || !d.decor) return art;
+  const pic = decorPic(d.decor);
+  return trim(withDecor(art, pic ? null : d.decor, pic ? pics.get(pic) : null));
+}
+function drawClassic(d: LetteringDraft, W: number, H: number): HTMLCanvasElement | null {
   const st = letteringStyle(d.style_key), { lines, total } = layoutLettering(st, d.line1, d.line2, W, H, measure);
   if (!lines.length) return null;
   const o = mk(W * 1.3, H * 1.5), c = ctx(o);
@@ -61,7 +79,7 @@ export function drawLettering(d: LetteringDraft, W = 1600, H = 940): HTMLCanvasE
   c.globalCompositeOperation = "source-in";
   if (d.color === GOLD) { const g = c.createLinearGradient(0, 0, o.width, o.height * 0.5); GOLD_STOPS.forEach((v, i) => g.addColorStop(i / (GOLD_STOPS.length - 1), v)); c.fillStyle = g; } else c.fillStyle = d.color;
   c.fillRect(0, 0, o.width, o.height);
-  return trim(o);
+  return o;
 }
 
 /** ตัดขอบใส (เหลือขอบ 2 พิกเซลกันขอบตัวอักษรแหว่ง) */
@@ -83,12 +101,19 @@ export async function heroPng(file: Blob): Promise<{ blob: Blob; clear: boolean 
   return { blob: await pngBlob(trim(c) ?? c), clear };
 }
 
+/** ไฟล์เต็มกว้างไม่เกิน 2000 พิกเซล (รูปประกอบทำให้ผืนใหญ่ขึ้น กันไฟล์เกิน 4 MB) */
+export function fitWidth(c: HTMLCanvasElement, max = 2000): HTMLCanvasElement {
+  const k = Math.min(1, max / Math.max(c.width, c.height)); if (k === 1) return c;
+  const o = mk(c.width * k, c.height * k), g = ctx(o); g.imageSmoothingQuality = "high"; g.drawImage(c, 0, 0, o.width, o.height); return o;
+}
+
+const STAGE: Record<string, string> = { red: "#a5141b", cream: "#f3eadb" };
 /** ฉากลองวาง: แท่นกับกระเป๋าเรียบ ๆ 720×900 ให้เห็นว่าตัวหนังสืออ่านออกไหม */
-export function drawStage(out: HTMLCanvasElement, art: CanvasImageSource & { width: number; height: number } | null, back: "red" | "cream") {
-  const x = ctx(out), red = back === "red"; out.width = 720; out.height = 900;
-  x.fillStyle = red ? "#a5141b" : "#f3eadb"; x.fillRect(0, 0, 720, 900);
-  x.fillStyle = red ? "#8d0e15" : "#e6d6bf"; x.fillRect(0, 690, 720, 210);
-  x.fillStyle = red ? "#b9262c" : "#d8c4a8"; x.beginPath(); x.ellipse(360, 770, 250, 46, 0, 0, 7); x.fill();
+export function drawStage(out: HTMLCanvasElement, art: CanvasImageSource & { width: number; height: number } | null, back: string) {
+  const x = ctx(out); out.width = 720; out.height = 900;
+  x.fillStyle = STAGE[back] ?? back; x.fillRect(0, 0, 720, 900);
+  x.fillStyle = "rgba(40,10,10,.13)"; x.fillRect(0, 690, 720, 210);
+  x.fillStyle = "rgba(255,255,255,.14)"; x.beginPath(); x.ellipse(360, 770, 250, 46, 0, 0, 7); x.fill();
   x.fillStyle = "#5a2c1b"; x.beginPath(); x.roundRect(240, 590, 240, 180, 18); x.fill();
   x.strokeStyle = "#5a2c1b"; x.lineWidth = 14; x.beginPath(); x.arc(360, 596, 66, Math.PI, 0); x.stroke();
   x.fillStyle = "#7a4028"; x.beginPath(); x.roundRect(240, 590, 240, 78, 18); x.fill(); x.fillStyle = "#d9b45f"; x.fillRect(344, 652, 32, 24);

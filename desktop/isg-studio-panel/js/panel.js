@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "9"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "10"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -99,6 +99,11 @@ async function templateFile(t) {
   return f;
 }
 /** อัลบั้ม: โหลด PSD ของแต่ละแบบแผ่น + รูปทุกช่อง → ข้อมูลให้ isgAlbum */
+/** ตัวหนังสือแต่ง: โหลดรูปลงเครื่องแล้วแปลงเป็นค่าที่ host.jsx ใช้ */
+async function letterArt(lt, dir, front) {
+  say("โหลดตัวหนังสือแต่ง…");
+  return { path: (await Erp.download(lt.url, dir, "lettering")).replace(/\\/g, "/"), name: lt.name, rect: lt.rect, front: front, edge: lt.edge || null, hide: lt.hide };
+}
 async function albumJob(spec, dir) {
   var out = { w: spec.album.w, h: spec.album.h, color: spec.color, theme: spec.theme || null, pages: [] }, total = 0, n = 0;
   spec.album.pages.forEach(function (p) { total += Object.keys(p.photos).length; });
@@ -108,7 +113,7 @@ async function albumJob(spec, dir) {
       say("โหลดรูป " + (++n) + "/" + total + "…");
       photos[keys[k]] = (await Erp.download(p.photos[keys[k]], dir, "p" + (i + 1) + "-photo" + keys[k])).replace(/\\/g, "/");
     }
-    out.pages.push({ tpl: tpl.replace(/\\/g, "/"), words: p.words, photos: photos, cuts: p.cuts });
+    out.pages.push({ tpl: tpl.replace(/\\/g, "/"), words: p.words, photos: photos, cuts: p.cuts, lettering: p.lettering ? await letterArt(p.lettering, dir, false) : null });
   }
   return out;
 }
@@ -149,11 +154,7 @@ async function buildTpl(id) {
       try { files[keys[i]] = await lightPhoto(files[keys[i]], spec.lit.color, spec.lit.slots[keys[i]]); } catch (e0) { litBad.push("รูป " + keys[i] + " ปรับแสงไม่ได้ ใช้รูปเดิม"); }
     }
     var art = null;
-    if (!album && spec.lettering) {
-      say("โหลดตัวหนังสือแต่ง…");
-      var lt = spec.lettering;
-      art = { path: (await Erp.download(lt.url, dir, "lettering")).replace(/\\/g, "/"), name: lt.name, rect: lt.rect, front: !!lt.front, hide: lt.hide };
-    }
+    if (!album && spec.lettering) art = await letterArt(spec.lettering, dir, !!spec.lettering.front);
     say(album ? "ใส่รูปและต่อแผ่น " + album.pages.length + " แผ่น… ใช้เวลาหลายนาที (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)" : "ใส่รูปลงแบบ… (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)");
     var outDir = path.join(OUT_ROOT, safeName(job.project_name || "งานจากเทมเพลต"));
     fs.mkdirSync(outDir, { recursive: true });
