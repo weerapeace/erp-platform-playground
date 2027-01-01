@@ -16,7 +16,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { tr } from "@/lib/lang";
 import {
-  descLines, duplicateLines, groupSkusByBase, isDuplicateLine, listingChecks, plainColor, priceSummary, realCustomSize, skuFlags,
+  descLines, duplicateLines, groupSkusByBase, hasImages, isDuplicateLine, listingChecks, plainColor, priceSummary, realCustomSize, skuFlags,
   type ListingCheck, type ListingSku, type QuickCheckParent,
 } from "@/lib/product-listing-checks";
 
@@ -53,7 +53,7 @@ function ParentSection({ p, multi, lang, onOpenParent, onViewImages }: {
     const imgBad = extraImgs ? extraImgs.have < extraImgs.total : f.images;
     return (
       <tr key={s.code} className="border-b border-slate-100 align-top">
-        <td className="py-1.5 pr-2">{codeCell}</td>
+        <td className="py-1.5 pr-2">{codeCell}{!extraImgs && s.shared_from && <span className="block text-[10px] text-slate-400">{tr(`ใช้รูปของ ${s.shared_from}`, `Uses photos of ${s.shared_from}`)}</span>}</td>
         <td className={`py-1.5 px-1.5 ${f.colorTh || f.colorEn ? flagCls : ""}`}>{th || <i className="text-slate-400">{tr("ว่าง", "empty")}</i>} / {en || <i className="text-slate-400">{tr("ว่าง", "empty")}</i>}</td>
         <td className={`py-1.5 px-1.5 text-right ${f.listPrice ? flagCls : ""}`}>{money(s.list_price)}</td>
         <td className={`py-1.5 px-1.5 text-right ${f.fakePrice ? flagCls : ""}`}>{money(s.fake_price)}</td>
@@ -161,7 +161,7 @@ function ParentSection({ p, multi, lang, onOpenParent, onViewImages }: {
                 </tr></thead>
                 <tbody>
                   {canGroup && grouped
-                    ? groups.map((g) => row(g.items[0], <>{g.base}{g.items.length > 1 && <span className="block text-[10px] text-slate-400">+{g.items.length - 1} {tr("แบบย่อย", "variants")}</span>}</>, { have: g.items.filter((x) => x.images > 0).length, total: g.items.length }))
+                    ? groups.map((g) => row(g.items[0], <>{g.base}{g.items.length > 1 && <span className="block text-[10px] text-slate-400">+{g.items.length - 1} {tr("แบบย่อย", "variants")}</span>}</>, { have: g.items.filter(hasImages).length, total: g.items.length }))
                     : p.skus.map((s) => row(s, s.code))}
                 </tbody>
               </table>

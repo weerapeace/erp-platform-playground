@@ -47,7 +47,7 @@ export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: strin
   { key: "warranty", label: "ข้อมูลรับประกัน", label_en: "Warranty", hint: "ช่องรับประกันของ Parent (ใส่ \"ไม่มีรับประกัน\" ก็นับว่าตั้งแล้ว)" },
   { key: "price", label: "ราคาขาย / ขีดฆ่า", label_en: "Prices", hint: "ทุก SKU มีราคาขาย และราคาขีดฆ่าสูงกว่าราคาขาย" },
   { key: "sku", label: "ตั้ง SKU", label_en: "SKUs", hint: "Parent มี SKU อย่างน้อย 1 ตัว" },
-  { key: "img", label: "รูปสินค้า", label_en: "Images", hint: "Parent มีรูป และทุก SKU มีรูป" },
+  { key: "img", label: "รูปสินค้า", label_en: "Images", hint: "Parent มีรูป และทุก SKU มีรูป (ไซซ์ที่ไม่มีรูป นับรูปตัวหลักสีเดียวกันแทน)" },
   { key: "size", label: "ขนาด / น้ำหนัก", label_en: "Size / weight", hint: "ใส่ขนาด (กว้าง×สูง×หนา) หรือเลือกคำอธิบายขนาด (เช่น ตารางไซส์เข็มขัด) และน้ำหนัก" },
   { key: "color", label: "ชื่อสีไทย/อังกฤษ", label_en: "Color names", hint: "ทุก SKU มีชื่อสีไทยและอังกฤษ ถูกภาษา" },
   { key: "platform", label: "ลงครบทุก Platform", label_en: "All platforms listed", hint: "ทุกร้านที่เลือกในงานลงสินค้าแล้ว" },
@@ -253,7 +253,9 @@ function rawReadiness(parents: ReadinessParent[], keys: ReadinessKey[], opts: { 
         if (!anyTarget) { if (!parents.some((p) => p.scope!.history!.skuImg.length)) fail(parents[0], "ยังไม่มี SKU ไหนถูกแก้รูปหลังเปิดงาน (ไม่ได้ระบุ SKU ที่แก้)"); }
         else for (const p of parents) {
           const done = new Set(p.scope!.history!.skuImg);
-          const left = p.skus.filter((s) => isTarget(p, s.code) && !done.has(String(s.code).toUpperCase().replace(/\s+/g, ""))).map((s) => s.code);
+          const edited = (c: string | null | undefined) => !!c && done.has(c.toUpperCase().replace(/\s+/g, ""));
+          // ไซซ์ที่ใช้รูปตัวหลัก → แก้รูปตัวหลักแล้ว = แก้แล้ว
+          const left = p.skus.filter((s) => isTarget(p, s.code) && !edited(s.code) && !edited(s.shared_from)).map((s) => s.code);
           if (left.length) fail(p, `รูปยังไม่ถูกแก้: ${left.slice(0, 6).join(", ")}${left.length > 6 ? ` +${left.length - 6}` : ""}`);
         }
       }

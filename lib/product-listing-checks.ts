@@ -20,6 +20,8 @@ export type ListingSku = {
   list_price: number | null;   // ราคาขาย
   fake_price: number | null;   // ราคาขีดฆ่า
   images: number;
+  /** ไซซ์นี้ไม่มีรูปของตัวเอง แต่ใช้รูปตัวหลักสีเดียวกัน (รหัสตัวหลัก) — มาจาก withSharedImages */
+  shared_from?: string | null;
 };
 export type ListingParent = {
   code: string;
@@ -79,8 +81,32 @@ export function skuFlags(s: ListingSku) {
     colorEn: !en || hasThai(en),             // ว่าง หรือเขียนเป็นไทย
     listPrice: !(Number(s.list_price) > 0),
     fakePrice: !(Number(s.fake_price) > 0) || Number(s.fake_price) <= Number(s.list_price),
-    images: s.images <= 0,
+    images: !hasImages(s),
   };
+}
+/** มีรูปของตัวเอง หรือใช้รูปตัวหลักสีเดียวกัน */
+export const hasImages = (s: Pick<ListingSku, "images" | "shared_from">) => s.images > 0 || !!s.shared_from;
+
+/** ไซซ์ท้ายรหัส: MGN407-02L · CTL098-01-S · LJRG02-01/53 (ไซซ์แหวน) → รหัสตัวหลัก · ไม่ใช่ไซซ์ = null */
+export function sizeBaseCode(code: string | null | undefined): string | null {
+  const c = normSkuCode(code);
+  return c.match(/^(.*\d)-?(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/)?.[1] ?? c.match(/^(.*-\d+)\/\d{2}$/)?.[1] ?? null;
+}
+const normSkuCode = (s: string | null | undefined) => String(s ?? "").toUpperCase().replace(/\s+/g, "");
+const colorKey = (s: string | null) => plainColor(s).replace(/\s*\/.*$/, "").trim().toLowerCase();
+
+/**
+ * ไซซ์ที่ไม่มีรูป → ใช้รูปตัวหลักสีเดียวกันแทน (เจ้าของเลือก 2027-01-01) — ไม่คัดลอกรูป แค่บอกว่าใช้ของใคร
+ * ชื่อสีต่างกัน หรือ ตัวหลักก็ไม่มีรูป = ยังนับว่าไม่มีรูป · ส่ง SKU ทั้งรุ่นเข้ามา (ก่อนกรองเฉพาะสีของงาน)
+ */
+export function withSharedImages<T extends ListingSku>(skus: T[]): T[] {
+  const byCode = new Map(skus.map((s) => [normSkuCode(s.code), s]));
+  return skus.map((s) => {
+    const base = s.images > 0 ? undefined : byCode.get(sizeBaseCode(s.code) ?? "");
+    if (!base || base.images <= 0) return s;
+    const a = colorKey(s.color_th), b = colorKey(base.color_th);
+    return a && b && a !== b ? s : { ...s, shared_from: base.code };
+  });
 }
 
 /** ขนาดที่พิมพ์เองที่มีความหมาย (ตัดค่าขยะจากระบบเก่า เช่น "None") */

@@ -22,7 +22,7 @@
 | color_en_empty / color_en_thai | ชื่อสีอังกฤษว่าง / เขียนเป็นไทย |
 | price_missing | ไม่มีราคาขาย |
 | fake_missing / fake_low | ไม่มีราคาขีดฆ่า / ขีดฆ่าไม่สูงกว่าราคาขาย |
-| parent_no_images / sku_no_images | Parent / SKU ไม่มีรูป |
+| parent_no_images / sku_no_images | Parent / SKU ไม่มีรูป (ไซซ์ที่ไม่มีรูปของตัวเอง นับรูปตัวหลักสีเดียวกันแทน เช่น MGN407-02L ใช้รูป MGN407-02 — `withSharedImages`) |
 
 ฟิลด์ที่ใช้: `parent_skus_v2.introduction · description · english_description · size_*_cm` · `skus_v2.color_th (สำรอง color_platform_th) · color_platform_en · list_price · fake_price`
 **ไม่รับต้นทุน (`standard_price`)** — แผงนี้คนทั่วไปเห็น

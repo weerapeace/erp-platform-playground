@@ -8,7 +8,7 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadTaskImages } from "@/lib/task-images-server";
-import { plainColor } from "@/lib/product-listing-checks";
+import { plainColor, withSharedImages } from "@/lib/product-listing-checks";
 import { memoTtl } from "@/lib/server-memo";
 import { cleanReadinessRules, matchTaskSkuCodes, readinessKeysFor, readinessModeFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessKey, type ReadinessParent, type ReadinessScope, type ReadinessSkips } from "@/lib/task-readiness";
 
@@ -44,7 +44,7 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
       ...(scopeOf?.get(p.id) ? { scope: scopeOf.get(p.id) } : {}),
       ...(skips ? { skips } : {}),
       parent_images: p.images.length, description_images: p.description.length, thumbs: p.images.slice(0, 6).map((x) => x.key),
-      skus: p.skus.map((s) => {
+      skus: withSharedImages(p.skus.map((s) => {
         const sr = sRow.get(s.id) ?? {};
         return {
           code: s.code,
@@ -53,7 +53,7 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
           list_price: num(sr.list_price), fake_price: num(sr.fake_price),
           images: s.images.length,
         };
-      }),
+      })),
     };
   });
   return { ok: true, parents };

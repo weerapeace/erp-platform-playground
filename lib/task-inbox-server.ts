@@ -12,7 +12,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { terminalStatusKeys } from "@/lib/creative-statuses-server";
 import { classifyTask, emptyInbox, sortInbox, todayBkk, type InboxGroup, type InboxItem, type InboxPayload } from "@/lib/task-inbox";
-import { listingChecks, plainColor, type ListingParent } from "@/lib/product-listing-checks";
+import { listingChecks, plainColor, withSharedImages, type ListingParent } from "@/lib/product-listing-checks";
 
 type Db = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
@@ -108,10 +108,10 @@ export async function loadTaskInbox(admin: Db, me: string, canApprove: boolean):
         size: l || h || th ? { length: l, height: h, thickness: th } : null,
         size_not_needed: p.size_not_needed === true, custom_size: s(p.custom_size), size_description_id: s(p.size_description_id),
         parent_images: cnt.get(`p:${pid}`) ?? 0, description_images: cnt.get(`d:${pid}`) ?? 0,
-        skus: skus.filter((x) => String(x.parent_sku_id) === pid).map((x) => ({
+        skus: withSharedImages(skus.filter((x) => String(x.parent_sku_id) === pid).map((x) => ({
           code: String(x.code ?? ""), color_th: s(x.color_th) ?? (plainColor(s(x.color_platform_th)) || null), color_en: s(x.color_platform_en),
           list_price: n(x.list_price), fake_price: n(x.fake_price), images: cnt.get(`s:${x.id}`) ?? 0,
-        })),
+        }))),
       };
       checksByParent.set(pid, listingChecks(lp).length);
     }

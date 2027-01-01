@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  cmNumbers, descLines, duplicateLines, groupSkusByBase, isDuplicateLine, listingChecks, plainColor, priceSummary, realCustomSize, skuFlags,
+  sizeBaseCode, withSharedImages, cmNumbers, descLines, duplicateLines, groupSkusByBase, isDuplicateLine, listingChecks, plainColor, priceSummary, realCustomSize, skuFlags,
   type ListingParent, type ListingSku,
 } from "@/lib/product-listing-checks";
 
@@ -26,6 +26,23 @@ describe("ตัวช่วยอ่านข้อความ", () => {
   it("plainColor ตัดรหัสท้ายชื่อ", () => {
     expect(plainColor("Black (01D)")).toBe("Black");
     expect(plainColor(null)).toBe("");
+  });
+});
+
+describe("ไซซ์ที่ไม่มีรูป ใช้รูปตัวหลักสีเดียวกัน", () => {
+  it("อ่านรหัสตัวหลัก", () => {
+    expect(["MGN407-02L", "mgn369-01xxl", "CTL098-01-S", "LJRG02-01/53", "MGN407-02", "WK42-01D", "BMG15-01/1", "D4#GUN"].map(sizeBaseCode))
+      .toEqual(["MGN407-02", "MGN369-01", "CTL098-01", "LJRG02-01", null, null, null, null]);
+  });
+  it("MGN407-02: L/M/S ไม่เตือนเรื่องรูป และจำนวนรูปของตัวเองไม่เปลี่ยน", () => {
+    const s = withSharedImages([sku("MGN407-02", "น้ำตาล", "Brown", 219, 390, 6), sku("MGN407-02L", "น้ำตาล / L", "Brown", 219, 390, 0)]);
+    expect(s[1]).toMatchObject({ images: 0, shared_from: "MGN407-02" });
+    expect(s[0].shared_from).toBeUndefined();
+    expect(keys(parent({ skus: s }))).toEqual([]);
+  });
+  it("ยังเตือน: ตัวหลักไม่มีรูป · คนละสี · ไม่มีตัวหลัก", () => {
+    const s = withSharedImages([sku("A-01", "ดำ", "Black", 1, 2, 0), sku("A-01L", "ดำ / L", "Black", 1, 2, 0), sku("A-02", "แดง", "Red", 1, 2, 3), sku("A-02L", "ขาว / L", "White", 1, 2, 0), sku("A-03M", "ฟ้า", "Blue", 1, 2, 0)]);
+    expect(s.filter((x) => skuFlags(x).images).map((x) => x.code)).toEqual(["A-01", "A-01L", "A-02L", "A-03M"]);
   });
 });
 
