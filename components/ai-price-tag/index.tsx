@@ -3,7 +3,7 @@
  * ป้ายราคาปุ่ม AI (ของกลาง · เจ้าของสั่ง 2026-12-14) — วางข้างทุกปุ่มที่กดให้ AI ทำผ่าน API
  *
  *   <AiPriceTag k="ai.avatar_part_name" />
- *       แอดมิน (admin.paid_services): ~฿0.06/ครั้ง · Sonnet 5.5 · เครดิต Claude  (ม่วง = เครดิต Claude · ส้ม = เงินบาท)
+ *       แอดมิน (admin.paid_services): ไอคอนเงินอย่างเดียว (เจ้าของสั่ง 2027-01-01) · กด = ~฿0.06/ครั้ง · Sonnet 5.5 · เครดิต Claude + ยอดเดือนนี้ (ม่วง = เครดิต Claude · ส้ม = เงินบาท)
  *                                     ชี้ (PC) / แตะ (มือถือ) = ยอดฟีเจอร์นี้เดือนนี้ + จำนวนครั้ง
  *       พนักงาน: ไม่เห็นเงิน — "ใช้ได้อีก N ครั้ง" เมื่อมีโควตา/งบแบบหยุด · ไม่มีขีดจำกัด = ไม่โชว์อะไร
  *       ผู้ดูแลปิดฟีเจอร์ = ป้าย "AI ปิดอยู่"
@@ -36,23 +36,23 @@ const inflight = new Set<string>();
 const queue = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-const idOf = (k: string, place?: string | null) => (place ? `${k}@@${place}` : k);
-const splitId = (id: string) => { const i = id.indexOf("@@"); return i < 0 ? { k: id, place: "" } : { k: id.slice(0, i), place: id.slice(i + 2) }; };
+const idOf = (k: string, place?: string | null, model?: string | null) => (place || model ? `${k}@@${place ?? ""}@@${model ?? ""}` : k);
+const splitId = (id: string) => { const [k, place = "", model = ""] = id.split("@@"); return { k, place, model }; };
 const ping = (id: string) => subs.get(id)?.forEach((f) => f());
 
 async function flush() {
   timer = null;
   const ids = [...queue]; queue.clear();
-  const byPlace = new Map<string, string[]>();
-  for (const id of ids) { const { k, place } = splitId(id); byPlace.set(place, [...(byPlace.get(place) ?? []), k]); }
-  await Promise.all([...byPlace.entries()].map(async ([place, keys]) => {
+  const groups = new Map<string, { place: string; model: string; keys: string[] }>();
+  for (const id of ids) { const { k, place, model } = splitId(id); const g = `${place}@@${model}`; const x = groups.get(g) ?? { place, model, keys: [] }; x.keys.push(k); groups.set(g, x); }
+  await Promise.all([...groups.values()].map(async ({ place, model, keys }) => {
     let data: Record<string, AiPriceInfo> = {};
     try {
-      const qs = new URLSearchParams({ keys: keys.join(",") }); if (place) qs.set("place", place);
+      const qs = new URLSearchParams({ keys: keys.join(",") }); if (place) qs.set("place", place); if (model) qs.set("model", model);
       const res = await apiFetch(`/api/ai/price?${qs}`);
       if (res.ok) data = ((await res.json()) as { data?: Record<string, AiPriceInfo> }).data ?? {};
     } catch { /* โหลดไม่ได้ = ไม่โชว์ป้าย (ปุ่มยังใช้ได้ตามปกติ) */ }
-    for (const k of keys) { const id = idOf(k, place); inflight.delete(id); cache.set(id, { at: Date.now(), info: data[k] ?? null }); ping(id); }
+    for (const k of keys) { const id = idOf(k, place, model); inflight.delete(id); cache.set(id, { at: Date.now(), info: data[k] ?? null }); ping(id); }
   }));
 }
 function want(id: string) {
@@ -67,8 +67,8 @@ export function invalidateAiPrice(k?: string) {
 }
 
 /** ข้อมูลป้ายของฟีเจอร์ (null = กำลังโหลด / โหลดไม่ได้) */
-export function useAiPrice(k: string, place?: string | null): AiPriceInfo | null {
-  const id = idOf(k, place);
+export function useAiPrice(k: string, place?: string | null, model?: string | null): AiPriceInfo | null {
+  const id = idOf(k, place, model);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
     const f = () => { bump(); want(id); };
@@ -79,9 +79,10 @@ export function useAiPrice(k: string, place?: string | null): AiPriceInfo | null
   return cache.get(id)?.info ?? null;
 }
 
-export function AiPriceTag({ k, place, times = 1, className = "" }: { k: string; place?: string | null; times?: number; className?: string }) {
+/** model = ราคาของรุ่นที่ผู้ใช้เลือกอยู่ (ไม่ส่ง = รุ่นที่ตั้งไว้) */
+export function AiPriceTag({ k, place, model: askModel, times = 1, className = "" }: { k: string; place?: string | null; model?: string | null; times?: number; className?: string }) {
   const t = useT();
-  const info = useAiPrice(k, place);
+  const info = useAiPrice(k, place, askModel);
   const [open, setOpen] = useState(false);
   if (!info) return null;
   const chip = "inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-4";
@@ -94,17 +95,21 @@ export function AiPriceTag({ k, place, times = 1, className = "" }: { k: string;
     const model = shortModelLabel(c.model);
     const credit = c.credit ? t("เครดิต Claude", "Claude credit") : "";
     const month = t(`เดือนนี้ ${c.month_calls.toLocaleString()} ครั้ง · ${formatAiThb(c.month_thb)}`, `This month: ${c.month_calls.toLocaleString()} runs · ${formatAiThb(c.month_thb)}`);
+    const line = `~${price}${each}${model && ` · ${model}`}${credit && ` · ${credit}`}`;
     const tip = [
+      line,
       t(`ราคาประมาณ${c.source === "history" ? " (เฉลี่ยจากที่ใช้จริง)" : " (ยังไม่เคยใช้ ประมาณจากทะเบียน)"}`, `Estimated price${c.source === "history" ? " (average of real runs)" : " (not used yet, estimated)"}`),
       month + (credit ? ` · ${credit}` : ""),
       t("ตั้งรุ่น/งบได้ที่ ศูนย์ AI ที่เสียเงิน", "Change model/budget in the paid AI center"),
     ].join("\n");
     const tone = c.credit ? "border-violet-200 bg-violet-50 text-violet-700" : toneClass("warning");
     return (
-      <button type="button" onClick={() => setOpen((v) => !v)} title={tip} aria-expanded={open} data-ai-price="cost"
-        className={`${chip} ${tone} hover:brightness-95 ${className}`}>
+      <button type="button" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }} title={tip} aria-expanded={open} data-ai-price="cost"
+        aria-label={open ? undefined : t("ดูราคา AI", "Show AI price")}
+        className={open ? `${chip} ${tone} text-left hover:brightness-95 ${className}`
+          : `inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 max-sm:h-9 max-sm:w-9 ${className}`}>
         <Icon name="coin" />
-        <span className="truncate">~{price}{each}{model && ` · ${model}`}{credit && ` · ${credit}`}{open && ` · ${month}`}</span>
+        {open && <span className="min-w-0 break-words">{line} · {month}</span>}
       </button>
     );
   }

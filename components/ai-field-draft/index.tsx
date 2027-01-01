@@ -10,9 +10,13 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { Spinner } from "@/components/spinner";
 import { useToast } from "@/components/toast";
-import { AiPriceTag, useAiCostNotice } from "@/components/ai-price-tag";
+import { AiPriceTag, useAiCostNotice, useAiPrice } from "@/components/ai-price-tag";
+import { Popover } from "@/components/popover";
 import { apiFetch } from "@/lib/api";
+import { ECONOMY_MODEL } from "@/lib/ai-caption-models";
+import { formatAiThb, shortModelLabel } from "@/lib/ai-price";
 import { tr } from "@/lib/lang";
+import { useUserPref } from "@/lib/use-user-pref";
 import { DRAFT_SETUP_KEY, normalizeSetup, templateFor } from "@/lib/ai-draft-setup";
 import { FALLBACK_POPUP_DEFAULTS, readMyPopupDefaults, type PartHow } from "@/lib/product-detail-draft";
 import { AI_FIELD_PARTS, draftFromResult, draftPatch, refinePart, type AiFieldDraft } from "@/lib/ai-field-draft";
@@ -28,8 +32,58 @@ const useSlot = (id: string) => useSyncExternalStore(subscribe, () => slotOf(id)
 
 type Common = { parentId: string; fieldKey: string; values: Record<string, unknown> };
 
+const SERVICE = "ai.product_detail";
+type Mode = "team" | "economy";
+const parseMode = (v: unknown): Mode | null => (v === "team" || v === "economy" ? v : null);
+
+/** รุ่นที่คนนี้เลือกไว้ (จำต่อคน · ทุกปุ่ม "AI คิด" ใช้ค่าเดียวกัน) — team = รุ่นที่ศูนย์ AI ตั้งไว้ · economy = Haiku เฉพาะครั้งที่กด ไม่เปลี่ยนค่าของทีม */
+function useMode() {
+  const [saved, setMode] = useUserPref<Mode>("ai_field_model", "team", parseMode);
+  const teamModel = useAiPrice(SERVICE)?.model ?? null;
+  const canPick = teamModel !== ECONOMY_MODEL;   // ทีมตั้งเป็นรุ่นประหยัดอยู่แล้ว = ไม่มีอะไรให้เลือก
+  const mode: Mode = canPick ? saved : "team";
+  const model = mode === "economy" ? ECONOMY_MODEL : undefined;
+  return { mode, setMode, canPick, model, name: shortModelLabel(model ?? teamModel).replace(/\s[\d.]+$/, "") };
+}
+
+function ModeMenu({ mode, pick }: { mode: Mode; pick: (m: Mode) => void }) {
+  const t = useT();
+  const team = useAiPrice(SERVICE);
+  const eco = useAiPrice(SERVICE, null, ECONOMY_MODEL);
+  const rows = [
+    { m: "team" as const, name: shortModelLabel(team?.model) || t("รุ่นของทีม", "Team model"), note: t("รุ่นที่ทีมตั้งไว้ เขียนละเอียดกว่า", "Team default, richer writing"), cost: team?.cost },
+    { m: "economy" as const, name: shortModelLabel(ECONOMY_MODEL), note: t("เร็ว ประหยัด", "Fast and cheap"), cost: eco?.cost },
+  ];
+  return (
+    <div role="group" aria-label={t("เลือกรุ่น AI", "Choose AI model")}>
+      {rows.map((r) => (
+        <button key={r.m} type="button" aria-pressed={mode === r.m} onClick={() => pick(r.m)}
+          className={`flex min-h-10 w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-slate-50 ${mode === r.m ? "bg-fuchsia-50 text-fuchsia-700" : "text-slate-700"}`}>
+          <span><span className="block font-medium">{r.name}</span><span className="block text-[11px] text-slate-500">{r.note}</span></span>
+          <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500">{r.cost && `~${formatAiThb(r.cost.per_call_thb)}`}{mode === r.m && <Icon name="check" />}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** ลูกศรเลือกรุ่น ต่อท้ายปุ่ม — คลิกในเมนูไม่ไปถึง <label>/แถวของช่อง */
+function ModePicker({ mode, setMode, disabled, className }: { mode: Mode; setMode: (m: Mode) => void; disabled: boolean; className: string }) {
+  const t = useT();
+  return (
+    <span className="inline-flex [&>div]:flex" onClick={(e) => e.stopPropagation()}>
+      <Popover width={250} panelClassName="w-[250px] p-1" trigger={(toggle, open) => (
+        <button type="button" disabled={disabled} aria-expanded={open} aria-label={t("เลือกรุ่น AI", "Choose AI model")} title={t("เลือกรุ่น AI", "Choose AI model")}
+          onClick={(e) => { e.preventDefault(); toggle(); }} className={className}><Icon name="chevron-down" /></button>
+      )}>
+        {(close) => <ModeMenu mode={mode} pick={(m) => { setMode(m); close(); }} />}
+      </Popover>
+    </span>
+  );
+}
+
 /** เรียก AI 1 ครั้ง — ไม่มี how = ร่างแรก (ดูรูป) · มี how = ปรับจากฉบับที่โชว์อยู่ (ไม่ส่งรูป) · คืน true เมื่อได้ผล */
-async function runAi({ parentId, fieldKey, values }: Common, opts: { how?: PartHow; hint?: string } = {}): Promise<boolean> {
+async function runAi({ parentId, fieldKey, values }: Common, opts: { how?: PartHow; hint?: string; model?: string } = {}): Promise<boolean> {
   const id = `${parentId}:${fieldKey}`;
   const cur = slotOf(id);
   if (cur.busy) return false;
@@ -48,7 +102,7 @@ async function runAi({ parentId, fieldKey, values }: Common, opts: { how?: PartH
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         parent_id: parentId, fields: [part], template: templateFor(setup, brandId) ?? undefined, style: defaults.style,
-        override: brandId ? { brand_id: brandId } : undefined, hint: opts.hint?.trim() || undefined,
+        override: brandId ? { brand_id: brandId } : undefined, hint: opts.hint?.trim() || undefined, model: opts.model,
         ...(opts.how && shown ? { part: refinePart(part, opts.how, shown, values) } : { examples: defaults.examples }),
       }),
     });
@@ -69,21 +123,26 @@ export function AiFieldButton(p: Common) {
   const t = useT();
   const id = `${p.parentId}:${p.fieldKey}`;
   const slot = useSlot(id);
-  const cost = useAiCostNotice("ai.product_detail");
+  const cost = useAiCostNotice(SERVICE);
+  const ai = useMode();
   return (
     <span className="ml-1.5 inline-flex flex-wrap items-center gap-1 align-middle font-normal not-italic">
+      <span className="inline-flex items-stretch">
       <button type="button" disabled={slot.busy || slot.open} data-ai-field={p.fieldKey}
         onClick={(e) => {
           e.preventDefault(); e.stopPropagation();
           if (slot.drafts.length) { setSlot(id, { open: true }); return; }   // มีผลที่คิดไว้แล้ว = เปิดดู ไม่เสียเงินซ้ำ
-          void runAi(p).then((ok) => { if (ok) void cost.notify(1, t("AI คิดให้แล้ว", "AI draft is ready")); });
+          void runAi(p, { model: ai.model }).then((ok) => { if (ok) void cost.notify(1, t("AI คิดให้แล้ว", "AI draft is ready")); });
         }}
         title={t("ให้ AI ดูรูปและข้อมูลที่บันทึกไว้ แล้วเขียนเฉพาะช่องนี้ (ไทย + อังกฤษ) · ยังไม่ทับของเดิมจนกดใช้", "AI looks at the images and saved data, then writes this field only (Thai + English). Nothing is replaced until you accept.")}
-        className="inline-flex items-center gap-1 rounded-full border border-fuchsia-300 bg-white px-2 py-0.5 text-[11px] font-medium text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50">
+        className={`inline-flex items-center gap-1 border border-fuchsia-300 h-6 bg-white px-2 text-[11px] font-medium text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50 max-sm:h-9 ${ai.canPick ? "rounded-l-full" : "rounded-full"}`}>
         {slot.busy ? <Spinner size={12} /> : <Icon value="✨" size={12} />}
-        {slot.busy ? t("กำลังคิด…", "Thinking…") : slot.drafts.length && !slot.open ? t("ดูที่ AI คิดไว้", "View AI draft") : t("AI คิด", "AI write")}
+        {slot.busy ? t("กำลังคิด…", "Thinking…") : slot.drafts.length && !slot.open ? t("ดูที่ AI คิดไว้", "View AI draft") : <>{t("AI คิด", "AI write")}{ai.name && ` · ${ai.name}`}</>}
       </button>
-      <AiPriceTag k="ai.product_detail" />
+      {ai.canPick && <ModePicker mode={ai.mode} setMode={ai.setMode} disabled={slot.busy}
+        className="h-6 rounded-r-full border border-l-0 border-fuchsia-300 bg-white px-1.5 text-[11px] text-fuchsia-700 hover:bg-fuchsia-50 disabled:opacity-50 max-sm:h-9 max-sm:px-3" />}
+      </span>
+      <AiPriceTag k="ai.product_detail" model={ai.model} />
     </span>
   );
 }
@@ -96,7 +155,8 @@ export function AiFieldPanel({ canWrite, savesNow, apply, ...p }: Common & {
   const toast = useToast();
   const id = `${p.parentId}:${p.fieldKey}`;
   const slot = useSlot(id);
-  const cost = useAiCostNotice("ai.product_detail");
+  const cost = useAiCostNotice(SERVICE);
+  const ai = useMode();
   const [hint, setHint] = useState("");
   const [saving, setSaving] = useState(false);
   if (!slot.open) return null;
@@ -104,7 +164,7 @@ export function AiFieldPanel({ canWrite, savesNow, apply, ...p }: Common & {
   const off = slot.busy || saving;
 
   const run = async (how?: PartHow) => {
-    if (await runAi(p, { how, hint })) { setHint(""); void cost.notify(1, t("AI คิดให้แล้ว", "AI draft is ready")); }
+    if (await runAi(p, { how, hint, model: ai.model })) { setHint(""); void cost.notify(1, t("AI คิดให้แล้ว", "AI draft is ready")); }
   };
   const use = async () => {
     const patch = draftPatch(p.fieldKey, draft, canWrite);
@@ -160,7 +220,8 @@ export function AiFieldPanel({ canWrite, savesNow, apply, ...p }: Common & {
           <button type="button" disabled={off} onClick={() => void use()} className="h-8 rounded-md bg-fuchsia-600 px-3 text-[12.5px] font-medium text-white hover:bg-fuchsia-700 disabled:opacity-50 max-sm:h-10 max-sm:flex-1 max-sm:basis-[45%]">
             {saving ? t("กำลังบันทึก…", "Saving…") : savesNow ? t("ใช้และบันทึก", "Use & save") : t("ใช้อันนี้", "Use this")}
           </button>
-          <button type="button" disabled={off} onClick={() => void run("redo")} className={btn}>{t("คิดใหม่", "Rewrite")}</button>
+          <button type="button" disabled={off} onClick={() => void run("redo")} className={btn}>{t("คิดใหม่", "Rewrite")}{ai.name && ` · ${ai.name}`}</button>
+          {ai.canPick && <ModePicker mode={ai.mode} setMode={ai.setMode} disabled={off} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-slate-600 hover:bg-slate-50 disabled:opacity-50 max-sm:h-10 max-sm:px-3" />}
           <button type="button" disabled={off} onClick={() => void run("shorter")} className={btn}>{t("สั้นลง", "Shorter")}</button>
           <button type="button" disabled={off} onClick={() => void run("longer")} className={btn}>{t("ยาวขึ้น", "Longer")}</button>
         </> : slot.err && <button type="button" disabled={off} onClick={() => void run()} className={btn}>{t("ลองใหม่", "Try again")}</button>}

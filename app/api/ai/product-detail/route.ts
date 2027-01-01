@@ -15,6 +15,7 @@
  * สิทธิ์: ai.caption · prompt = ทะเบียน 4 ระดับเดิม (platform product_detail · ตั้งรายแบรนด์ได้)
  */
 import { NextRequest, NextResponse } from "next/server";
+import { ECONOMY_MODEL } from "@/lib/ai-caption-models";
 import { apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
@@ -69,6 +70,8 @@ type Body = {
   examples?: boolean;
   /** ช่อง "บอก AI" ตอนคิดใหม่ */
   hint?: string;
+  /** รุ่นที่เลือกเฉพาะครั้งนี้ (ECONOMY_MODEL เท่านั้น · ไม่ส่ง = รุ่นของทีม) */
+  model?: string;
   /** สไตล์การเขียน standard | short | story */
   style?: string;
   /** ค่าที่ผู้ใช้เปลี่ยนในป๊อปแต่ยังไม่บันทึก (แบรนด์ / Collection / ชื่อรุ่น) */
@@ -225,7 +228,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ] : []),
   ];
 
-  const model = await productDetailModel();
+  // ผู้ใช้เลือก "ประหยัด" เฉพาะครั้งนี้ — รับแค่รุ่นประหยัดตัวเดียว (รุ่นที่แพงกว่าของทีม ตั้งที่ศูนย์ AI เท่านั้น)
+  const forceModel = body.model === ECONOMY_MODEL ? ECONOMY_MODEL : null;
+  const model = forceModel ?? (await productDetailModel());
+  const aiCtx = { request, forceModel };
   const sb = supabaseFromRequest(request);
   const actor = async () => { try { const { data: u } = await sb.auth.getUser(); return { id: u?.user?.id ?? null, name: u?.user?.email ?? null }; } catch { return { id: null, name: null }; } };
 
@@ -258,7 +264,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         factsText, memoryText, docText,
         hint ? `ผู้ใช้บอก AI เพิ่ม (ทำตามนี้): ${hint}` : "",
         `คำสั่งรอบนี้: ${partInstruction(target, how, { count, fields: pickFields })}`,
-      ].filter(Boolean).join("\n\n") }], target === "all" ? 2400 : 1100, model, { request });
+      ].filter(Boolean).join("\n\n") }], target === "all" ? 2400 : 1100, model, aiCtx);
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
     }
@@ -370,7 +376,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         hint ? `ผู้ใช้บอก AI เพิ่ม (ทำตามนี้): ${hint}` : "",
       ].filter(Boolean).join("\n\n") },
       ...(tail ? [{ type: "text", text: tail }] : []),
-    ], 3200, model, { request });
+    ], 3200, model, aiCtx);
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
   }
@@ -417,7 +423,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         "แปลงข้อมูลที่ได้รับให้เป็นย่อหน้าร้อยแก้วที่อ่านลื่น 4–6 ประโยค",
         "ห้ามพิมพ์ป้ายกำกับใด ๆ ห้ามทำเป็นรายการ · ใช้เฉพาะข้อมูลที่ให้มา ห้ามเพิ่มข้อมูลใหม่ ห้ามใส่ราคา",
         'ตอบ JSON: {"introduction":"…"}',
-      ].join("\n"), [{ type: "text", text: data.introduction }], 900, model, { request });
+      ].join("\n"), [{ type: "text", text: data.introduction }], 900, model, aiCtx);
       const v = String(fix.introduction ?? "").trim();
       if (v && !looksLikeLabelDump(v)) { data.introduction = v.slice(0, 2000); data.introduction_en = ""; }
     } catch { /* ใช้ของเดิม ผู้ใช้แก้เองได้ */ }
@@ -437,7 +443,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         missName ? `name_en ← ${data.name_th}` : "",
         missIntro ? `introduction_en ← ${data.introduction}` : "",
         missLines.length ? `lines_en (เรียงตรงกัน ${missLines.length} ข้อ) ←\n${missLines.map((i) => `- ${lines[i].th}`).join("\n")}` : "",
-      ].filter(Boolean).join("\n\n") }], 1400, model, { request });
+      ].filter(Boolean).join("\n\n") }], 1400, model, aiCtx);
       if (missName && enOut.name_en) data.name_en = fixName(String(enOut.name_en), p.code);
       if (missIntro && enOut.introduction_en) data.introduction_en = String(enOut.introduction_en).trim().slice(0, 2000);
       const le = Array.isArray(enOut.lines_en) ? enOut.lines_en.map(cleanLine) : [];

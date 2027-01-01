@@ -15,6 +15,8 @@ import { AI_MODEL_CHOICES } from "@/lib/ai-caption-models";
 /** ข้อมูลป้ายราคาของ 1 ฟีเจอร์ (key ในทะเบียน lib/paid-services) สำหรับคนที่กำลังดู */
 export type AiPriceInfo = {
   key: string;
+  /** รุ่นที่จะใช้ (ทุกคนเห็นได้ — ไม่ใช่ตัวเลขเงิน) */
+  model?: string | null;
   /** ผู้ดูแลเปิดฟีเจอร์นี้อยู่ไหม (ศูนย์ AI) */
   on: boolean;
   /** คนนี้ใช้ได้ไหม (ศูนย์ AI → ใครใช้ได้) */

@@ -206,6 +206,8 @@ export async function avgCallTokens(force = false): Promise<Map<string, CallToke
       for (const r of (data ?? []) as { key: string; tokens_in: number | null; tokens_out: number | null }[]) {
         const k = splitPlaceKey(r.key).key; const x = sum.get(k) ?? { i: 0, o: 0, n: 0 };
         x.i += Number(r.tokens_in ?? 0); x.o += Number(r.tokens_out ?? 0); x.n += 1; sum.set(k, x);
+        // แยกตาม "ที่" ด้วย (key เต็ม "<service>@<place>") — งานแปลชื่อสั้นกับแปลรายละเอียดยาวราคาต่างกันหลายเท่า
+        if (r.key !== k) { const y = sum.get(r.key) ?? { i: 0, o: 0, n: 0 }; y.i += Number(r.tokens_in ?? 0); y.o += Number(r.tokens_out ?? 0); y.n += 1; sum.set(r.key, y); }
       }
       if ((data ?? []).length < 10_000) break;
     }
@@ -215,8 +217,12 @@ export async function avgCallTokens(force = false): Promise<Map<string, CallToke
   return map;
 }
 /** จำนวนคำต่อครั้งของฟีเจอร์ (ประวัติจริง → costProfile ในทะเบียน → ค่ากลาง) */
-export async function callTokensFor(key: string): Promise<CallTokens & { source: "history" | "estimate"; calls: number }> {
-  const h = (await avgCallTokens()).get(splitPlaceKey(key).key);
+/** ส่ง place = ใช้ค่าเฉลี่ยเฉพาะที่นั้นเมื่อใช้มาแล้ว ≥ 3 ครั้ง (by_place) · ไม่พอ = เฉลี่ยทั้งบริการ */
+export async function callTokensFor(key: string, place?: string | null): Promise<CallTokens & { source: "history" | "estimate"; calls: number; by_place?: boolean }> {
+  const map = await avgCallTokens();
+  const own = place ? map.get(placeKey(key, place)) : undefined;
+  if (own && own.calls >= 3) return { in: own.in, out: own.out, calls: own.calls, source: "history", by_place: true };
+  const h = map.get(splitPlaceKey(key).key);
   if (h && h.calls > 0) return { in: h.in, out: h.out, calls: h.calls, source: "history" };
   const p = paidService(key)?.costProfile ?? DEFAULT_CALL_TOKENS;
   return { in: p.in, out: p.out, calls: 0, source: "estimate" };

@@ -28,6 +28,8 @@ export const AI_MODEL_CHOICES: AiModelChoice[] = [
 ];
 
 /** รุ่นของ Claude ไหม (จ่ายจากเครดิต Claude ไม่ใช่เงิน OpenAI) */
+/** รุ่นประหยัดที่ทุกคนเลือกใช้แทนรุ่นของทีมได้รายครั้ง (ปุ่ม "AI คิด" รายช่อง) */
+export const ECONOMY_MODEL = "claude-haiku-5-5";
 export const isClaudeModel = (model: string | null | undefined): boolean => !!model && /^claude-/i.test(model.trim());
 /** เครดิต Claude API ต่อเดือนที่มากับแพ็กเกจ Ultra (US$200 × 36 บาท) — ใช้แสดงแถบ "ใช้ไปเท่าไหร่" · เครดิตไม่ทบเดือน */
 export const CLAUDE_MONTHLY_CREDIT_USD = 200;
