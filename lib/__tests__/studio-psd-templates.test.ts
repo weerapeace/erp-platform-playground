@@ -25,7 +25,7 @@ describe("เทมเพลต Photoshop", () => {
     expect(cleanJobInput({ size_key: "3x4", photos: { 1: photos[1] } }, tpl, safe).ok).toBe(false);
     expect(cleanJobInput({ size_key: "3x4", photos: { ...photos, 2: { key: "../x" } } }, tpl, safe).ok).toBe(false);
     const r = cleanJobInput({ size_key: "3x4", photos, words: { [size.texts[0].id]: "NEW", [size.texts[1].id]: "SEARCH", hack: "x" }, color: "#4A12FF" }, tpl, safe);
-    expect(r).toMatchObject({ ok: true, input: { title: "กระดาษฉีก", words: { [size.texts[0].id]: "NEW" }, color: null, project_id: null } });
+    expect(r).toMatchObject({ ok: true, input: { title: "กระดาษฉีก", words: { [size.texts[0].id]: "NEW" }, color: "#4a12ff", project_id: null } });
     if (r.ok) expect(Object.keys(r.input.words)).toHaveLength(1);
   });
   it("แก้ได้เฉพาะงานที่ Photoshop ยังไม่หยิบ", () => { expect(["queued", "building", "done", "failed", "cancelled"].filter((s) => canEditJob(s as never))).toEqual(["queued", "failed", "cancelled"]); });

@@ -15,11 +15,11 @@ import { studioWrite } from "../use-studio";
 
 const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1 text-sm focus:border-violet-500 focus:outline-none";
 
-export function WordBank({ texts, canEdit, onApply }: { texts: TplText[]; canEdit: boolean; onApply: (words: Record<string, string>, title: string) => void }) {
+export function WordBank({ texts, canEdit, themeWords = [], themeName = "", onApply }: { themeWords?: WordSet[]; themeName?: string; texts: TplText[]; canEdit: boolean; onApply: (words: Record<string, string>, title: string) => void }) {
   const t = useT();
   const [list, setList] = useState<WordSet[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [group, setGroup] = useState<WordGroup>("new");
+  const [group, setGroup] = useState<WordGroup | "theme">("new");
   const [day, setDay] = useState(() => nextDouble(new Date()));
   const [edit, setEdit] = useState(false);
   const load = useCallback(async () => {
@@ -28,14 +28,17 @@ export function WordBank({ texts, canEdit, onApply }: { texts: TplText[]; canEdi
     catch { setError(t("โหลดคลังคำไม่สำเร็จ", "Couldn't load the word bank")); }
   }, [t]);
   useEffect(() => { void load(); }, [load]);
-  const shown = (list ?? []).filter((w) => w.group === group);
+  // เลือกธีมที่มีคำประจำ → เปิดหมวดของธีมให้ก่อน · เอาธีมออก → กลับหมวดปกติ
+  const has = themeWords.length > 0;
+  useEffect(() => { setGroup((g) => (has ? "theme" : g === "theme" ? "new" : g)); }, [has, themeName]);
+  const shown = group === "theme" ? themeWords : (list ?? []).filter((w) => w.group === group);
   const use = (w: WordSet) => onApply(applyWords(texts, w, day), wordTitle(w, day));
 
   return (
     <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/50 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[13px] font-medium text-slate-700">{t("คลังคำ", "Word bank")}</span>
-        <div className="w-52"><SearchableSelect value={group} onChange={(v) => v && setGroup(v as WordGroup)} options={WORD_GROUPS.map((g) => ({ value: g.key, label: t(g.th, g.en) }))} /></div>
+        <div className="w-52"><SearchableSelect value={group} onChange={(v) => v && setGroup(v as WordGroup | "theme")} options={[...(has ? [{ value: "theme", label: t(`คำของธีม ${themeName}`, `Theme: ${themeName}`) }] : []), ...WORD_GROUPS.map((g) => ({ value: g.key as string, label: t(g.th, g.en) }))]} /></div>
         {group === "double" && (
           <select aria-label={t("รอบ", "Date")} value={day} onChange={(e) => setDay(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">
             {Array.from({ length: 12 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}.{d}</option>)}
@@ -49,7 +52,7 @@ export function WordBank({ texts, canEdit, onApply }: { texts: TplText[]; canEdi
         : <div className="flex flex-wrap gap-1.5">{shown.map((w) => (
             <button key={w.id} type="button" onClick={() => use(w)} title={w.line.replace(/\{d\}/g, String(day))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[13px] text-slate-700 hover:border-violet-500 hover:text-violet-700">{wordTitle(w, day)}</button>
           ))}</div>}
-      {edit && list && <WordEditor list={list} group={group} onClose={() => setEdit(false)} onSaved={setList} />}
+      {edit && list && <WordEditor list={list} group={group === "theme" ? "other" : group} onClose={() => setEdit(false)} onSaved={setList} />}
     </div>
   );
 }
@@ -79,17 +82,25 @@ function WordEditor({ list, group, onClose, onSaved }: { list: WordSet[]; group:
       <div className="mb-3 max-w-xs"><SearchableSelect value={g} onChange={(v) => v && setG(v as WordGroup)} options={WORD_GROUPS.map((x) => ({ value: x.key, label: t(x.th, x.en) }))} /></div>
       <div className="space-y-2">
         {rows.filter((w) => w.group === g).map((w) => (
-          <div key={w.id} className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 p-2 text-[12px] text-slate-500 md:grid-cols-[1fr_1fr_1fr_9rem_1.6fr_auto] md:items-end">
-            <label>{t("หัวเรื่องบน", "Top line")}<input className={IN} maxLength={14} value={w.top} onChange={(e) => set(w.id, { top: e.target.value })} /></label>
-            <label>{t("คำกลาง", "Middle word")}<input className={IN} maxLength={16} value={w.mid} onChange={(e) => set(w.id, { mid: e.target.value })} /></label>
-            <label>{t("หัวเรื่องล่าง", "Bottom line")}<input className={IN} maxLength={14} value={w.bottom} onChange={(e) => set(w.id, { bottom: e.target.value })} /></label>
-            <div>{t("ตัวใหญ่ 3 ช่อง", "3 big letters")}<div className="flex gap-1">{([0, 1, 2] as const).map((i) => <input key={i} aria-label={`${t("ตัวที่", "Letter")} ${i + 1}`} className={`${IN} text-center`} maxLength={3} value={w.big[i]} onChange={(e) => set(w.id, { big: w.big.map((x, k) => (k === i ? e.target.value : x)) as WordSet["big"] })} />)}</div></div>
-            <label>{t("บรรทัดเล็ก", "Small line")}<input className={IN} maxLength={60} value={w.line} onChange={(e) => set(w.id, { line: e.target.value })} /></label>
-            <button type="button" aria-label={t("ลบ", "Delete")} title={t("ลบสำนวนนี้", "Delete this phrase")} className="h-8 justify-self-end px-2 text-rose-600" onClick={() => setRows((r) => r.filter((x) => x.id !== w.id))}><Icon name="trash" /></button>
-          </div>
+          <WordRow key={w.id} w={w} onChange={(p) => set(w.id, p)} onDelete={() => setRows((r) => r.filter((x) => x.id !== w.id))} />
         ))}
         <button type="button" onClick={add} className="rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">{t("＋ เพิ่มสำนวน", "＋ Add a phrase")}</button>
       </div>
     </ERPModal>
+  );
+}
+
+/** ช่องแก้ 1 สำนวน (คลังคำ · คำประจำธีม) · narrow = แผงแคบ */
+export function WordRow({ w, narrow = false, onChange, onDelete }: { w: WordSet; narrow?: boolean; onChange: (p: Partial<WordSet>) => void; onDelete: () => void }) {
+  const t = useT();
+  return (
+    <div className={`grid grid-cols-2 gap-2 rounded-lg border border-slate-200 p-2 text-[12px] text-slate-500 ${narrow ? "" : "md:grid-cols-[1fr_1fr_1fr_9rem_1.6fr_auto] md:items-end"}`}>
+      <label>{t("หัวเรื่องบน", "Top line")}<input className={IN} maxLength={14} value={w.top} onChange={(e) => onChange({ top: e.target.value })} /></label>
+      <label>{t("คำกลาง", "Middle word")}<input className={IN} maxLength={16} value={w.mid} onChange={(e) => onChange({ mid: e.target.value })} /></label>
+      <label>{t("หัวเรื่องล่าง", "Bottom line")}<input className={IN} maxLength={14} value={w.bottom} onChange={(e) => onChange({ bottom: e.target.value })} /></label>
+      <div>{t("ตัวใหญ่ 3 ช่อง", "3 big letters")}<div className="flex gap-1">{([0, 1, 2] as const).map((i) => <input key={i} aria-label={`${t("ตัวที่", "Letter")} ${i + 1}`} className={`${IN} text-center`} maxLength={3} value={w.big[i]} onChange={(e) => onChange({ big: w.big.map((x, k) => (k === i ? e.target.value : x)) as WordSet["big"] })} />)}</div></div>
+      <label>{t("บรรทัดเล็ก", "Small line")}<input className={IN} maxLength={60} value={w.line} onChange={(e) => onChange({ line: e.target.value })} /></label>
+      <button type="button" aria-label={t("ลบ", "Delete")} title={t("ลบสำนวนนี้", "Delete this phrase")} className="h-8 justify-self-end px-2 text-rose-600" onClick={onDelete}><Icon name="trash" /></button>
+    </div>
   );
 }

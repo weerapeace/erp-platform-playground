@@ -1,5 +1,7 @@
 # คลังเทมเพลต Photoshop (Creative Studio)
 
+> ธีมแบรนด์/เทศกาล: ดู `docs/studio-themes.md`
+
 หน้า `/tasks/studio/ps-templates` · เจ้าของเลือกแบบ B + ข้อ 1–5 เมื่อ 2027-01-01
 
 ## ใช้ทำอะไร

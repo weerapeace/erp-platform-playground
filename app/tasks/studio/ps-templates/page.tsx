@@ -23,6 +23,7 @@ import { studioWrite, useStudioData } from "../use-studio";
 import { TemplateDetail, draftOfJob, newDraft, type Draft } from "./template-detail";
 import { TplJobList } from "./job-list";
 import { useTemplates } from "./use-ps-templates";
+import { useThemes } from "../themes/use-themes";
 
 const LessonModal = dynamic(() => import("./template-modals").then((m) => m.LessonModal), { ssr: false });
 const EditTemplateModal = dynamic(() => import("./template-modals").then((m) => m.EditTemplateModal), { ssr: false });
@@ -35,6 +36,7 @@ function PsTemplatesPage() {
   const [trash, setTrash] = useState(false);
   const api = useTemplates(trash);
   const studio = useStudioData(false);
+  const themes = useThemes();
   const [q, setQ] = useState("");
   const [active, setActive] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -90,11 +92,12 @@ function PsTemplatesPage() {
     );
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-3 p-3 sm:p-4">
+    <div className="mx-auto w-full max-w-[1600px] space-y-3 p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Link href="/tasks/studio" className={BTN}><Icon name="arrow-left" /> Creative Studio</Link>
         <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold text-slate-800">{t("คลังเทมเพลต Photoshop", "Photoshop template library")}</h1>
           <p className="text-[13px] text-slate-500">{t("เลือกแบบ โยนรูป เลือกคำ แล้วส่งไป Photoshop", "Pick a design, drop in photos, choose the words and send it to Photoshop")}</p></div>
+        <Link href="/tasks/studio/themes" className={BTN}><Icon name="palette" /> {t("ธีมประจำ", "Themes")}</Link>
       </div>
       <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as "templates" | "jobs")} items={[{ key: "templates", label: t("เทมเพลต", "Templates") }, { key: "jobs", label: t("งานที่ส่งไป", "Sent jobs") }]} />
       {tab === "jobs" ? <TplJobList canEdit={api.can.edit} canManage={api.can.manage} onUse={useJob} /> : (
@@ -105,7 +108,7 @@ function PsTemplatesPage() {
             {api.can.edit && <button type="button" className={BTN} onClick={() => { setTrash((v) => !v); setActive(null); }}><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}</button>}
           </div>}
           list={list}
-          detail={tpl && <TemplateDetail key={tpl.id} tpl={tpl} draft={drafts[tpl.id] ?? newDraft(tpl)} onDraft={(d) => setDrafts((x) => ({ ...x, [tpl.id]: d }))} can={api.can} projects={studio.data.rows}
+          detail={tpl && <TemplateDetail key={tpl.id} tpl={tpl} draft={drafts[tpl.id] ?? newDraft(tpl)} onDraft={(d) => setDrafts((x) => ({ ...x, [tpl.id]: d }))} can={api.can} projects={studio.data.rows} themes={themes.rows}
             onSent={() => undefined} onLesson={() => setPop("lesson")} onEdit={() => setPop("edit")} onApprove={() => void approve(tpl)} onUnpublish={() => void unpublish(tpl)} onDelete={() => void remove(tpl)} />} />
       )}
       {tpl && pop === "lesson" && <LessonModal tpl={tpl} onClose={() => setPop(null)} />}

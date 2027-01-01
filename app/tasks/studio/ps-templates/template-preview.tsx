@@ -6,6 +6,7 @@ import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { PreviewDoc, TplSize } from "@/lib/studio-psd-templates";
+import type { AppliedTheme } from "@/lib/studio-themes";
 import { renderPreview } from "./preview-render";
 
 const docs = new Map<string, Promise<PreviewDoc>>();
@@ -20,15 +21,15 @@ function loadDoc(id: string, size: TplSize): Promise<PreviewDoc> {
   return p;
 }
 
-export function TemplatePreview({ templateId, size, photos, words, color, className = "" }: {
-  templateId: string; size: TplSize; photos: Record<string, string>; words: Record<string, string>; color: string | null; className?: string;
+export function TemplatePreview({ templateId, size, photos, words, color, theme = null, className = "" }: {
+  templateId: string; size: TplSize; photos: Record<string, string>; words: Record<string, string>; color: string | null; theme?: AppliedTheme | null; className?: string;
 }) {
   const t = useT();
   const ref = useRef<HTMLCanvasElement>(null);
   const run = useRef(0);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [bad, setBad] = useState<string[]>([]);
-  const sig = JSON.stringify([templateId, size.key, size.preview_key, photos, words, color]);
+  const sig = JSON.stringify([templateId, size.key, size.preview_key, photos, words, color, theme]);
   useEffect(() => {
     const me = ++run.current;
     if (!size.preview_key) { setState("error"); return; }
@@ -37,7 +38,7 @@ export function TemplatePreview({ templateId, size, photos, words, color, classN
       try {
         const doc = await loadDoc(templateId, size);
         if (me !== run.current || !ref.current) return;
-        const b = await renderPreview(ref.current, doc, { photos, words, color, defaultColor: size.color }, () => me === run.current);
+        const b = await renderPreview(ref.current, doc, { photos, words, color, defaultColor: size.color, theme }, () => me === run.current);
         if (me === run.current) { setBad(b); setState("ok"); }
       } catch { if (me === run.current) setState("error"); }
     }, 220);

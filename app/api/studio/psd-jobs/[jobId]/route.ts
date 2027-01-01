@@ -16,6 +16,8 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, type PsAction, type PsJobStatus } from "@/lib/creative-studio-ps";
 import { PSD_JOBS_TABLE, canEditJob, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
+import { toneCurves } from "@/lib/studio-themes";
+import { resolveJobTheme } from "@/lib/studio-themes-server";
 import { loadPsdJobs, loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +41,8 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   if (!tpl || !size) return bad("ไม่พบเทมเพลตของงานนี้", 404);
   const spec = {
     v: 1, name: `${job.title} ${size.label.replace(/:/g, "x")}`, template: { code: tpl.code, version: tpl.version_no, size: size.key, file_id: size.psd_file_id, bytes: size.psd_bytes, url: psdDownloadHref(size.psd_file_id, tpl.code) },
-    photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color,
+    photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color ?? job.theme?.colors.main ?? null,
+    theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) },
   };
   return NextResponse.json({ data: job, spec, error: null });
 }
@@ -61,7 +64,9 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     if (!tpl) return bad("ไม่พบเทมเพลตของงานนี้", 404);
     const r = cleanJobInput(body, tpl, isSafeR2Key);
     if (!r.ok) return bad(r.error);
-    Object.assign(patch, r.input, { status: "queued", error: null });
+    const th = await resolveJobTheme(admin, body).catch(() => ({ ok: false as const, error: "โหลดธีมไม่สำเร็จ กรุณาลองใหม่" }));
+    if (!th.ok) return bad(th.error);
+    Object.assign(patch, r.input, { theme: th.theme }, { status: "queued", error: null });
   } else {
     if (!ACTIONS.includes(action as PsAction)) return bad("ไม่รู้จักคำสั่งนี้");
     const ok = canPsAction(status, action as PsAction, { staleBuilding: isStaleBuilding(status, before.claimed_at as string | null) || (!!uid && before.claimed_by === uid) });

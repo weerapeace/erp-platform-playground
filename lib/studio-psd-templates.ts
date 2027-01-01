@@ -6,6 +6,7 @@
 // ============================================================
 import { isUuid } from "@/lib/creative-studio";
 import type { PsJobStatus } from "@/lib/creative-studio-ps";
+import type { AppliedTheme } from "@/lib/studio-themes";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
 export const PSD_JOBS_TABLE = "studio_psd_jobs";
@@ -30,7 +31,7 @@ export type PsdTemplate = {
 export type JobPhoto = { key: string; label: string };
 export type PsdJob = {
   id: string; template_id: string; template_name: string; template_name_en: string | null; project_id: string | null; project_name: string | null;
-  title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null;
+  title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null;
   status: PsJobStatus; requested_by: string | null; requested_by_name: string | null; claimed_at: string | null; machine: string | null;
   psd_file_id: string | null; psd_link: string | null; psd_bytes: number | null; png_url: string | null; png_at: string | null;
   fonts_missing: string[]; error: string | null; created_at: string; deleted_at: string | null;
@@ -121,7 +122,7 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
   for (const tx of size.texts) { const v = rawW[tx.id]; if (typeof v === "string" && s(v, 300) && s(v, 300) !== tx.text) words[tx.id] = s(v, 300); }
   if (body.color != null && body.color !== "" && !cleanHex(body.color)) return { ok: false, error: "รหัสสีไม่ถูกต้อง" };
   const color = cleanHex(body.color);
-  return { ok: true, input: { title: s(body.title, 80) || tpl.name, project_id: isUuid(body.project_id) ? body.project_id : null, size_key: size.key, photos, words, color: color && color !== size.color ? color : null } };
+  return { ok: true, input: { title: s(body.title, 80) || tpl.name, project_id: isUuid(body.project_id) ? body.project_id : null, size_key: size.key, photos, words, color: color ? color : null } };
 }
 
 /** แก้งานได้เฉพาะตอนที่ Photoshop ยังไม่ได้หยิบไปทำ */

@@ -1,6 +1,7 @@
 "use client";
 
 /** 🖼 แผงใช้เทมเพลต: เลือกขนาด → ใส่รูป → เลือกคำ → สีหลัก → ส่งไป Photoshop หรือโหลด PSD จาก Google Drive */
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -17,19 +18,21 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { psdDownloadHref, type JobPhoto, type PsdJob, type PsdTemplate } from "@/lib/studio-psd-templates";
+import { bkkToday, mergeTheme, sortFestivals, themeWhen, type StudioTheme } from "@/lib/studio-themes";
 import { studioWrite } from "../use-studio";
+import { WhenBadge } from "../themes/when-badge";
 import { TemplatePreview } from "./template-preview";
 import { WordBank } from "./word-bank";
 import type { TplCan } from "./use-ps-templates";
 
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-violet-500 focus:outline-none";
-export type Draft = { jobId: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string };
-export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "" });
-export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: j.photos, words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title });
+export type Draft = { jobId: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string; brand_theme_id: string; festival_id: string };
+export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "" });
+export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: j.photos, words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "" });
 
-export function TemplateDetail({ tpl, draft, onDraft, can, projects, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
-  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; can: TplCan; projects: StudioListRow[];
+export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
+  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
   onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
 }) {
   const t = useT();
@@ -44,6 +47,9 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, onSent, onL
   const project = projects.find((p) => p.id === draft.project_id) ?? null;
   const set = (p: Partial<Draft>) => onDraft({ ...draft, ...p });
   useEffect(() => { setSlot("1"); setMore(false); }, [tpl.id]);
+  const brandThemes = themes.filter((x) => x.kind === "brand"), festivals = sortFestivals(themes.filter((x) => x.kind === "festival"), bkkToday());
+  const brandTheme = brandThemes.find((x) => x.id === draft.brand_theme_id) ?? null, festival = festivals.find((x) => x.id === draft.festival_id) ?? null, theme = mergeTheme(brandTheme, festival);
+  const themeWords = [...(festival?.words ?? []), ...(brandTheme?.words ?? [])];
 
   const putPhotos = (add: Record<string, JobPhoto>) => {
     const photos = { ...draft.photos, ...add };
@@ -76,7 +82,7 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, onSent, onL
   const send = async () => {
     if (missing.length) { toast.warning(t(`ใส่รูปช่อง ${missing.map((s) => s.n).join(", ")} ก่อน`, `Add photo ${missing.map((s) => s.n).join(", ")} first`)); setSlot(missing[0].n); return; }
     setBusy("send");
-    const body = { template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, words: draft.words, color: draft.color };
+    const body = { template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
     try {
       if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
       else {
@@ -120,7 +126,17 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, onSent, onL
         {draft.jobId && <p className="rounded-lg bg-sky-50 p-2 text-[13px] text-sky-800">{t("กำลังแก้งานที่ส่งไว้", "Editing a job you already sent")} · <button type="button" className="underline" onClick={() => onDraft(newDraft(tpl))}>{t("เริ่มงานใหม่แทน", "Start a new job instead")}</button></p>}
 
         <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
-        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} />
+        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} />
+
+        {can.edit && themes.length > 0 && <section className="space-y-1.5">
+          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("ธีม (ไม่เลือกก็ได้)", "Theme (optional)")}</h3><Link href="/tasks/studio/themes" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700"><Icon name="palette" /> {t("ตั้งธีมประจำ", "Set up themes")}</Link></div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="min-w-0 text-[12px] text-slate-500">{t("แบรนด์", "Brand")}<SearchableSelect value={brandTheme?.id ?? ""} onChange={(v) => set({ brand_theme_id: v, color: null })} options={[{ value: "", label: t("ไม่ใช้", "None") }, ...brandThemes.map((x) => ({ value: x.id, label: t(x.name, x.name_en || x.name) }))]} /></div>
+            <div className="min-w-0 text-[12px] text-slate-500">{t("เทศกาล", "Festival")}<SearchableSelect value={festival?.id ?? ""} onChange={(v) => set({ festival_id: v, color: null })} options={[{ value: "", label: t("ไม่ใช้", "None") }, ...festivals.map((x) => ({ value: x.id, label: `${t(x.name, x.name_en || x.name)}${themeWhen(x, bkkToday()).when === "now" ? t(" · ช่วงนี้", " · now") : ""}` }))]} /></div>
+          </div>
+          {festival && <WhenBadge theme={festival} />}
+          {brandTheme && festival && <p className="text-[12px] text-slate-500">{festival.font_from_brand ? t("สีและแสงตามเทศกาล ฟอนต์ตามแบรนด์", "Festival colours and light, brand fonts") : t("ใช้ทั้งสี แสง และฟอนต์ตามเทศกาล", "Colours, light and fonts all come from the festival")}</p>}
+        </section>}
 
         {can.edit && <section className="space-y-2">
           <h3 className="text-sm font-semibold text-slate-700">{t("1. ใส่รูป", "1. Add photos")}</h3>
@@ -162,15 +178,15 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, onSent, onL
         {can.edit && <section className="space-y-2">
           <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("2. เลือกคำ", "2. Choose the words")}</h3>
             {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { set({ words: {} }); toast.undo(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), () => set({ words: draft.words })); }}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
-          <WordBank texts={size.texts} canEdit={can.edit} onApply={(w, title) => { const words = { ...draft.words, ...w }; for (const x of size.texts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: draft.title || title }); }} />
+          <WordBank texts={size.texts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const words = { ...draft.words, ...w }; for (const x of size.texts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: draft.title || title }); }} />
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{main.map(field)}</div>
           {rest.length > 0 && <button type="button" className="text-[13px] text-violet-700 hover:underline" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? t("ซ่อนคำเล็ก ๆ", "Hide small text") : t(`แก้คำเล็ก ๆ อีก ${rest.length} จุด`, `Edit ${rest.length} smaller texts`)}</button>}
           {more && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{rest.map(field)}</div>}
         </section>}
 
         {can.edit && <section className="space-y-2">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("3. สีหลัก", "3. Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? size.color ?? "#fff" }} />
-            {draft.color && <button type="button" className="text-[12px] text-slate-500 hover:text-violet-700" onClick={() => set({ color: null })}>{t("ใช้สีของแบบ", "Use the original colour")}</button>}</div>
+          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("3. สีหลัก", "3. Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? theme?.colors.main ?? size.color ?? "#fff" }} />
+            {draft.color && <button type="button" className="text-[12px] text-slate-500 hover:text-violet-700" onClick={() => set({ color: null })}>{theme ? t("ใช้สีของธีม", "Use the theme colour") : t("ใช้สีของแบบ", "Use the original colour")}</button>}</div>
           <ColorFamilyPicker set="general" value={draft.color ? { color: draft.color, th: "", en: "" } : null} allowClear={false} onChange={(v) => set({ color: v ? v.color.toLowerCase() : null })} />
         </section>}
 

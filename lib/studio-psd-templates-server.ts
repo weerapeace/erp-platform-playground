@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { STUDIO_TABLE } from "@/lib/creative-studio";
 import { cleanFontList, isPsJobStatus } from "@/lib/creative-studio-ps";
+import { appliedFrom } from "@/lib/studio-themes";
 import { PSD_JOBS_TABLE, PSD_TEMPLATES_TABLE, cleanLesson, cleanTplSizes, type JobPhoto, type PsdJob, type PsdTemplate } from "@/lib/studio-psd-templates";
 
 type Row = Record<string, unknown>;
@@ -60,7 +61,7 @@ export async function loadPsdJobs(admin: SupabaseClient, opts: { ids?: string[];
       id: r.id as string, template_id: r.template_id as string, template_name: tpl?.name ?? "", template_name_en: tpl?.name_en ?? null,
       project_id: str(r.project_id), project_name: pm.get(String(r.project_id)) ?? null, title: String(r.title), size_key: String(r.size_key),
       size_label: tpl?.sizes.find((z) => z.key === r.size_key)?.label ?? String(r.size_key),
-      photos: (r.photos ?? {}) as Record<string, JobPhoto>, words: (r.words ?? {}) as Record<string, string>, color: str(r.color),
+      photos: (r.photos ?? {}) as Record<string, JobPhoto>, words: (r.words ?? {}) as Record<string, string>, color: str(r.color), theme: appliedFrom(r.theme),
       status: isPsJobStatus(r.status) ? r.status : "queued", requested_by: str(r.requested_by), requested_by_name: u.get(String(r.requested_by)) ?? null,
       claimed_at: str(r.claimed_at), machine: str(r.machine), psd_file_id: str(r.psd_file_id), psd_link: str(r.psd_link), psd_bytes: r.psd_bytes == null ? null : Number(r.psd_bytes),
       png_url: str(r.png_url), png_at: str(r.png_at), fonts_missing: cleanFontList(r.fonts_missing), error: str(r.error), created_at: String(r.created_at), deleted_at: str(r.deleted_at),
