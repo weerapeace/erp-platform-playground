@@ -58,5 +58,12 @@ describe("คลังคำ", () => {
 describe("แผง Photoshop", () => {
   const host = readFileSync("desktop/isg-studio-panel/jsx/host.jsx", "utf8"), panel = readFileSync("desktop/isg-studio-panel/js/panel.js", "utf8");
   it("เลขรุ่นของแผงกับสคริปต์ตรงกัน", () => { expect(/isgVersion\(\) \{ return "(\d+)"/.exec(host)?.[1]).toBe(/WANT_HOST = "(\d+)"/.exec(panel)?.[1]); });
-  it("ไม่กลับไปใช้ขั้นตอนที่ทำรูปเสียเป็นแผ่น (rasterize)", () => { expect(host).toContain("putPhoto(so,file)"); expect(host).not.toContain("RasterizeType"); });
+  it("ไม่กลับไปใช้ขั้นตอนที่ทำรูปเสียเป็นแผ่น (rasterize)", () => { 
+    expect(host).toContain("putPhoto(so,file)");
+    // ใช้ได้ที่เดียว: ตัวตรวจรูปเสีย ทำกับสำเนาชั่วคราวที่ปิดทิ้ง ไม่แตะงานจริง
+    const check = host.slice(host.indexOf("function binsOfLayer"), host.indexOf("function diff("));
+    expect(check).toContain("RasterizeType"); expect(check).toContain("DONOTSAVECHANGES");
+    expect(host.replace(check, "")).not.toContain("RasterizeType");
+  });
+  it("ใส่รูปแล้วต้องตรวจรูปเสียทุกครั้ง", () => { expect(host).toMatch(/function fill\(doc,layer,file,th\)\{for\(.*binsOfLayer\(doc,layer\)/); });
 });
