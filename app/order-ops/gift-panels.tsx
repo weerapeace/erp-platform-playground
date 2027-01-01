@@ -16,6 +16,7 @@ import { usePermission } from "@/components/auth";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import nextDynamic from "next/dynamic";
+import { useIdlePreload } from "@/lib/idle-preload";
 import type { BulkAction } from "@/components/data-table";
 import type { ColumnDef } from "@tanstack/react-table";
 import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-cards";
@@ -31,15 +32,14 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { formatDate, formatDateTime } from "@/lib/date";
-import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
+import { cardStatus, extractEngraveText } from "@/lib/gift-card-note";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, instructionAddress, type CommandDetail, type noteEngraveCheck, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
 import { noteGiftWants } from "@/lib/order-buyer-note";
 import { ENGRAVE_ASK_MISSING, INS_STAGE_INFO, INS_STAGES, NOTE_ROW_GROUP_LABEL, OTHER_BUCKET, buildKindSpec, countNoteRowsLocal, filterNoteRows, filterNoteRowsByDate, guessCommandIcon, noteDaysForRange, noteRowGroup, stageText, type InsStage, type KindCommandOption, type KindSpec, type NoteDateField, type NoteRowGroup } from "@/lib/order-ops-stage";
 import { DateRangeInput } from "@/components/date-input/range";
-import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
-import { EngravePrintPreview } from "./engrave-print-preview";
+import type { Ins, InsPrefill } from "./instruction-form";
 import { EngraveLookHover } from "@/components/engrave-look";
 import { useOpsOptions } from "./shared";
 import { JobSeen, PhoneJobSheet, runAfterClose, useJobProducts, type JobAction, type JobProduct, type PhoneJob } from "./phone-job";
@@ -111,6 +111,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts, pullSig
   /** คำสั่งจาก "จัดการคำสั่ง" (ชุดเดียวกับที่หน้าส่งให้ป๊อปจัดการ — แก้แล้วการ์ดชนิดงานเปลี่ยนตามทันที) */
   commandOptions?: KindCommandOption[];
 }) {
+  useIdlePreload(PRELOAD);
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
   // มือถือ (แบบ A · เจ้าของเลือก 2027-01-01): ชนิดงาน/วันที่/กลุ่มอื่น อยู่ในแผ่น "กรอง" · ขั้นงาน = แถวปุ่มเดียว
@@ -585,6 +586,12 @@ function WorkPill({ r }: { r: NoteRow }) {
   const t = useT();
   return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : r.status === "shipped" ? t("ส่งแล้ว", "Shipped") : t("แพ็คแล้ว", "Packed")}</span>}</div>;
 }
+/** ฟอร์มคำสั่ง + ใบสลัก โหลดแยก (perf-check 2027-01-01) — ฟอร์มโหลดรอไว้ตอนหน้าว่าง กดงานแล้วขึ้นเลย */
+const FormLoading = () => <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/10"><LoadingState /></div>;
+const loadInstructionForm = () => import("./instruction-form");
+const InstructionForm = nextDynamic(() => loadInstructionForm().then((m) => m.InstructionForm), { ssr: false, loading: FormLoading });
+const EngravePrintPreview = nextDynamic(() => import("./engrave-print-preview").then((m) => m.EngravePrintPreview), { ssr: false, loading: FormLoading });
+const PRELOAD = [loadInstructionForm];
 /** ตารางกลางโหลดทีหลัง (ตัวตาราง+ตัวเรียง/กรอง ~49KB) — เริ่มโหลดพร้อมดึงข้อมูลตอนเปิดหน้า ระหว่างนั้นเห็น "กำลังโหลด" อยู่แล้ว
  *  ไม่ให้หน้าเกินเพดานขนาดโค้ด 700KB (perf-check 2026-12-14 วัดได้ 741KB) */
 const loadDataTable = () => import("@/components/data-table");
@@ -1221,7 +1228,7 @@ function NotesList({ tab, kind, days, range, dateField, searchAddon, onLocalCoun
           } : undefined}
           onClose={closeIns} onSaved={() => { closeIns(); void load(); }} />
       )}
-      <EngravePrintPreview open={!!engravePreview} rows={engravePreview ?? []} canEdit={canEdit} onClose={() => setEngravePreview(null)} onSaved={() => void load()} />
+      {engravePreview && <EngravePrintPreview open rows={engravePreview ?? []} canEdit={canEdit} onClose={() => setEngravePreview(null)} onSaved={() => void load()} />}
       <ERPModal open={!!chatFor} onClose={() => setChatFor(null)} title={t("ทักแชทลูกค้า", "Message customer")} size="sm"
         footer={<button type="button" onClick={() => setChatFor(null)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">{t("ปิด", "Close")}</button>}>
         {chatFor && (

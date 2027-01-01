@@ -775,19 +775,7 @@ export function suggestMessages(note: string | null | undefined): string[] {
 }
 
 
-/** ชื่อที่จะสลัก (ส่งต่อไปคำสั่งสลักชื่อ) — "สลักชื่อ : KORN" → "KORN" · ชื่อล้วน → ทั้งบรรทัด */
-export function extractEngraveText(note: string | null | undefined): string {
-  const s = (note ?? "").trim();
-  if (!s) return "";
-  const quoted = s.match(/["“”'‘’]([^"“”'‘’]{1,40})["“”'‘’]/);
-  if (quoted) return quoted[1].trim();
-  const m = s.match(/(?:สลัก(?:ชื่อ)?|สลีก(?:ชื่อ)?|ปั๊ม(?:ชื่อ)?|ปั้ม(?:ชื่อ)?|ปัก(?:ชื่อ)?|พิมพ์(?:ชื่อ|คำว่า|ว่า)?|ใส่ชื่อ(?:ว่า)?|ชื่อ)\s*(?:คำว่า|ว่า)?\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9 .&'’\-_\p{Extended_Pictographic}️]{0,30})/u);
-  if (m) return m[1].trim();
-  const first = s.split(/\n/)[0].trim();
-  if (!THAI_RE.test(first)) return first.slice(0, 40);
-  // "jay(ตัวพิมพ์เล็กทั้งหมด)" → "jay"
-  return first.match(/^([A-Za-z0-9][A-Za-z0-9 .&'’\-_]{0,30}?)\s*[(（]/)?.[1].trim() ?? "";
-}
+export { cardStatus, extractEngraveText } from "@/lib/gift-card-note";
 
 // ─── วาดการ์ดเป็น HTML (หน้าพิมพ์ / รูป PNG) — สูตรเดียวกับตัวออกแบบบนจอ ───
 
@@ -1078,13 +1066,6 @@ export function cardsA5x4Html(slots: (CardDoc | null)[], opts: { r2ToUrl: (key: 
   return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"/><title>${esc(opts.title ?? "การ์ด A5 แผ่นละ 4 ใบ")}</title>${href ? `<link rel="stylesheet" href="${href}"/>` : ""}<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap"/><style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}${uploadFontFaces(fonts, (id) => `${opts.origin ?? ""}/api/order-gift-cards/fonts/${id}`)}@media screen{body{background:#e2e8f0;padding:6mm 0}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 1px 4px rgba(0,0,0,.15)}}.pg{break-after:page}.pg:last-child{break-after:auto}${css}</style></head><body>${body}</body></html>`;
 }
 
-/** ป้ายสถานะการ์ด */
-export function cardStatus(c: { printed_at?: string | null; hand_written_at?: string | null } | null | undefined): { key: "none" | "draft" | "printed" | "written"; label: string; label_en: string; tone: "danger" | "accent" | "success" } {
-  if (!c) return { key: "none", label: "ยังไม่เขียน", label_en: "Not written", tone: "danger" };
-  if (c.hand_written_at) return { key: "written", label: "เขียนมือแล้ว", label_en: "Hand-written", tone: "success" };
-  if (c.printed_at) return { key: "printed", label: "พิมพ์แล้ว", label_en: "Printed", tone: "success" };
-  return { key: "draft", label: "ร่างไว้", label_en: "Draft", tone: "accent" };
-}
 
 // ─── ฟอนต์ข้อความลูกค้า (เลือกตอนเลือกการ์ด · เจ้าของเลือก 2026-12-17) ───
 // เปลี่ยนเฉพาะชิ้นที่มี role (ข้อความ · ถึง · จาก) ทั้งใบพร้อมกัน · หัวการ์ด/ข้อความตกแต่งของแม่แบบไม่แตะ · แม่แบบเดิมไม่ถูกแก้

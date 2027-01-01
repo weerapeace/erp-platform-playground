@@ -14,7 +14,7 @@ import { useScanFocus, ScanReadyBadge } from "@/components/scan-input/scan-focus
 import { RiskyBuyerButton } from "@/components/risky-buyer";
 import { useClipRecorder } from "@/components/packing-station/use-clip-recorder";
 import { createClipStore, sha256Hex, requestPersist } from "@/components/packing-station/clip-store";
-import { loadSettings } from "@/components/packing-station/settings";
+import { loadSettings } from "@/components/packing-station/station-settings";
 import { CameraButton } from "@/components/photo-capture";
 import { useFileRefResolver } from "@/components/file-ref";
 import { HoverImage } from "@/components/hover-image";

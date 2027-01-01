@@ -20,6 +20,7 @@ import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import { ScrollTabs } from "@/components/scroll-tabs";
+import { PackagingChip } from "./packaging-chip";
 import { PACK_FLAG_PRESETS, PACK_NOTE_MAX, SET_QTY_MAX, packFlagLabel } from "@/lib/packaging";
 
 const API = "/api/packing/packaging";
@@ -33,16 +34,6 @@ type Item = { sku_id: string; qty: number; code: string; name: string; image_key
 type SetRow = { id: string; name: string; items: Item[]; category_ids: string[]; sort: number; is_active: boolean; used?: number };
 type Tag = { id: string; label: string } | null;
 type Cat = { id: string; name: string };
-
-export function PackagingChip({ name, imageKey, qty, size = "sm" }: { name: string; imageKey?: string | null; qty?: number; size?: "sm" | "md" }) {
-  const img = r2ImageUrl(imageKey ?? null, 64);
-  return (
-    <span className={`inline-flex max-w-full items-center gap-1 rounded-full bg-violet-50 text-violet-800 ${size === "md" ? "px-2.5 py-1 text-sm" : "px-2 py-0.5 text-[11px]"}`}>
-      {img ? <img src={img} alt="" className={`${size === "md" ? "h-5 w-5" : "h-4 w-4"} shrink-0 rounded-full object-cover`} /> : <Icon value="i:gift" />}
-      <span className="truncate">{name}{qty && qty > 1 ? ` ×${qty}` : ""}</span>
-    </span>
-  );
-}
 
 /** แถว SKU ในรายการ (รูป · รหัส · ชื่อ · จำนวน −/+ · เอาออก) */
 function ItemRows({ items, edit, onChange }: { items: Item[]; edit: boolean; onChange: (next: Item[]) => void }) {

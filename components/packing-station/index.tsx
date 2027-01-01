@@ -49,7 +49,6 @@ import { saveClip, sha256Hex, pruneClips, requestPersist, clipFileName } from ".
 import { writeToFolder, pruneFolder } from "./clip-folder";
 import { usePackClipConfig } from "./use-pack-config";
 import { clipMinLabel, mmss } from "@/lib/packing-config";
-import { PackSummaryTab } from "./summary";
 import { OrderTimeCell } from "./pack-pics";
 import { playPackSound, setPackMasterVolume, type PackSound } from "./sounds";
 import { usePackSoundBank } from "./sound-bank";
@@ -62,7 +61,7 @@ import { RemotePhone } from "./remote-phone";
 import { useRemotePc } from "./remote-link";
 import { isPhoneMode, modeCamera, newChannelId, readPair, writePair, bkkToday, needsGunTest, type PhoneMode, type RemoteCmd, type RemoteState } from "@/lib/packing-remote";
 import { useWakeLock } from "./use-wake-lock";
-import { PackagingTab, PackagingChip } from "./packaging";
+import { PackagingChip } from "./packaging-chip";
 import { ManualTickModal } from "./manual-tick";
 import { BigChoiceGrid } from "./big-choice";
 /** ไอคอนปุ่มใหญ่ "มีปัญหาอะไร?" (คลังไอคอนกลาง) */
@@ -70,14 +69,14 @@ const PROBLEM_ICON: Record<string, string> = { missing: "package", wrong: "cance
 import { HoverImage } from "@/components/hover-image";
 import { summarizePackaging } from "@/lib/packaging";
 import { packAlertSound } from "@/lib/packing-sound";
-import { LocalClipsPanel } from "./local-clips";
-import { StationSettings, loadSettings, saveSettings, type StationSettingsValue } from "./settings";
+import { loadSettings, saveSettings, type StationSettingsValue } from "./station-settings";
 import { PackQueue, type QueueRow } from "./queue";
 import { arrangeAfterPack } from "./arrange-after-pack";
 import { TodayPacked, type TodaySession } from "./today-list";
 import { DefectReportPanel, OrderDefectBlock, newDefectDraft, useDefectCodes, type DefectDraft } from "./defect-report";
-import { DefectsTab } from "./defects-tab";
 import nextDynamic from "next/dynamic";
+import { useIdlePreload } from "@/lib/idle-preload";
+import { LoadingState } from "@/components/state-views";
 import { usePermission } from "@/components/auth";
 import { GiftAlert, type PackGift } from "./gift-alert";
 import { SpecialAlert } from "./special-alert";
@@ -87,6 +86,19 @@ import { blockingDefects, validateDefectInput, type DefectCase, type DefectOrder
 
 /** โหลดเมื่อกด "แก้ชุดนี้" เท่านั้น — หน้าแพ็กไม่หนักขึ้น */
 const SetEditModal = nextDynamic(() => import("@/components/sku-set-browser").then((m) => m.SetEditModal), { ssr: false });
+
+// แท็บอื่นนอกจาก "แพ็ค" โหลดแยก (perf-check 2027-01-01) — โหลดรอไว้ตอนหน้าว่าง เพราะหน้านี้เปิดค้างทั้งวัน กดแท็บแล้วต้องขึ้นเลย
+const loadClips = () => import("./local-clips");
+const loadPackaging = () => import("./packaging");
+const loadDefects = () => import("./defects-tab");
+const loadSettingsTab = () => import("./settings");
+const loadSummary = () => import("./summary");
+const LocalClipsPanel = nextDynamic(() => loadClips().then((m) => m.LocalClipsPanel), { ssr: false, loading: () => <LoadingState /> });
+const PackagingTab = nextDynamic(() => loadPackaging().then((m) => m.PackagingTab), { ssr: false, loading: () => <LoadingState /> });
+const DefectsTab = nextDynamic(() => loadDefects().then((m) => m.DefectsTab), { ssr: false, loading: () => <LoadingState /> });
+const StationSettings = nextDynamic(() => loadSettingsTab().then((m) => m.StationSettings), { ssr: false, loading: () => <LoadingState /> });
+const PackSummaryTab = nextDynamic(() => loadSummary().then((m) => m.PackSummaryTab), { ssr: false, loading: () => <LoadingState /> });
+const PRELOAD = [loadDefects, loadClips, loadSummary, loadPackaging, loadSettingsTab];
 
 // ── ข้อมูลจาก /api/packing ──
 type ApiItem = { /** 🔁 เปลี่ยนสินค้า (lib/order-swap): รหัสเดิม · รหัสร้านเดิม (ถอดรหัสสลัก) · รหัสของตัวเดิมที่ยิงแล้วต้องเตือน */ swap_from?: string | null; swap_shop_code?: string | null; swap_from_codes?: string[]; id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
@@ -166,6 +178,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const t = useT();
   const { lang } = useLang();
   const [tab, setTab] = useState<Tab>("station");
+  useIdlePreload(PRELOAD);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("pack");   // มือถือเปิดมาที่ "แพ็ค" (เจ้าของสั่ง 2026-12-17)
   const [settings, setSettings] = useState<StationSettingsValue>(() => loadSettings());
   const [boxes, setBoxes] = useState<BoxSize[]>([]);

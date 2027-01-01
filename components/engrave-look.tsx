@@ -22,7 +22,8 @@ import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { PersonalizeEditor } from "@/components/personalize-editor";
+import dynamic from "next/dynamic";
+import { LoadingState } from "@/components/state-views";
 import { PersonalizePreviewImage, stampFontFamily } from "@/components/personalize-stamp";
 import { apiFetch } from "@/lib/api";
 import { fetchR2Blob, r2ImageUrl } from "@/lib/r2-image";
@@ -33,6 +34,9 @@ import { readHoverDelay } from "@/lib/hover-delay";
 import { ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 import { DEFAULT_PERSONALIZE, normalizePersonalize, type PersonalizeConfig } from "@/lib/website-personalize";
 import { engraveLookColor, engraveLookReady, engraveLookSnap, engravePositionOff, engravePositionsFor, engravePosOf, engraveStyleOf, type EngraveLook } from "@/lib/engrave-look";
+
+/** ตัวลากวางตำแหน่งสลัก (ก้อนใหญ่) โหลดเฉพาะตอนเปิดตั้งตำแหน่ง */
+const PersonalizeEditor = dynamic(() => import("@/components/personalize-editor").then((m) => m.PersonalizeEditor), { ssr: false, loading: () => <LoadingState /> });
 
 /* ───────────── โหลดข้อมูล (จำไว้ทั้งหน้า) ───────────── */
 

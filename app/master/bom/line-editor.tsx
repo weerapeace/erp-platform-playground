@@ -42,6 +42,7 @@ import { bomTypeLabel, bomUomLabel, SIZE_DIM_EN, SLOT_EN } from "@/lib/bom-i18n"
 import { lineShapeArea, normalizePiece, refitLineShape, type LineShape } from "@/lib/pattern-shape";
 import type { EditorPiece, PieceMat, ShapeEditorResult } from "@/components/pattern-sheet/shape-editor";
 import type { SkuCartEntry } from "@/components/parts-cart-modal";
+import { emptyLine } from "./empty-line";
 
 const PatternStudio = dynamic(() => import("@/components/pattern-studio").then((m) => m.PatternStudio), { ssr: false });
 const PartsCartModal = dynamic(() => import("@/components/parts-cart-modal").then((m) => m.PartsCartModal), { ssr: false });
@@ -93,16 +94,7 @@ export const SIZE_DIMS: [string, string][] = [["cut_length", "ยาว"], ["cut
 // คอลัมน์ที่โชว์ในมุมมอง BASIC (ที่เหลือซ่อน: ช่อง/สถานะ/บล็อกตัด/หน้ากว้าง/%เผื่อเสีย/พื้นที่/ทางเลือก/ผันไซส์)
 const BASIC_COLS = new Set(["component", "material_type", "pieces", "cut_width", "cut_length", "no_rotate", "calc", "qty", "uom"]);
 
-let _seq = 0;
-const genKey = () => `l${Date.now()}_${_seq++}`;
-export function emptyLine(): EditorLine {
-  return {
-    key: genKey(), component_id: null, component_sku: "", component_name: "", image_key: null,
-    material_group_id: null, material_type: "", qty: 0, uom: "หลา", uom_id: null, waste_percent: 0, is_optional: false,
-    cut_block_id: null, cut_block_code: "", piece_name: "", pieces: 1, cut_width: 0, cut_length: 0, face_width_cm: 0, sheet_width: 0, sheet_length: 0, slot_code: null,
-    size_variant: false, size_dim: "cut_length", size_values: {}, no_rotate: false, supply_form: null,
-  };
-}
+export { emptyLine };
 
 // ช่องวัตถุดิบ (บทบาทในสินค้า) — เก็บใน bom_lines.slot_code · ใช้จัดกลุ่ม "รายละเอียดสั่งงาน"
 export const SLOT_ROLES: [string, string][] = [

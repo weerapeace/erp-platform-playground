@@ -16,21 +16,31 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
-import { BomLineEditor, ComponentPicker, emptyLine, type EditorLine } from "./line-editor";
+import type { EditorLine } from "./line-editor";
+import { emptyLine } from "./empty-line";
 import type { SkuAck, SkuLive } from "@/lib/bom-sku-drift";
 import { cleanLineShape } from "@/lib/pattern-shape";
 import { useT } from "@/components/i18n";
 import { PieceworkLines, type PieceLine } from "./piecework-lines";
 import { LaborRates, type LaborLine } from "./labor-rates";
 import type { BomComponent } from "@/app/api/bom/components/route";
-import { CopyBomModal } from "./copy-bom-modal";
-import { PullSheetCostModal } from "./pull-sheet-cost-modal";
-import { WorkInstructionPanel } from "@/components/work-instruction";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
 import { Icon } from "@/components/icon";
 import { skuDrift } from "@/lib/bom-sku-drift";
 import { BomCostSummary } from "./bom-cost-summary";
-import { PullFabricCalcModal } from "./pull-fabric-calc-modal";
+import nextDynamic from "next/dynamic";
+import { useIdlePreload } from "@/lib/idle-preload";
+
+// ตัวแก้สูตร + ป๊อปดึง/คัดลอก โหลดแยกจากหน้ารายการ (perf-check 2027-01-01) — โหลดรอไว้ตอนหน้าว่าง กดแล้วขึ้นเลย
+const loadLineEditor = () => import("./line-editor");
+const loadWorkPanel = () => import("@/components/work-instruction");
+const BomLineEditor = nextDynamic(() => loadLineEditor().then((m) => m.BomLineEditor), { ssr: false, loading: () => <LoadingState /> });
+const ComponentPicker = nextDynamic(() => loadLineEditor().then((m) => m.ComponentPicker), { ssr: false });
+const WorkInstructionPanel = nextDynamic(() => loadWorkPanel().then((m) => m.WorkInstructionPanel), { ssr: false, loading: () => <LoadingState /> });
+const CopyBomModal = nextDynamic(() => import("./copy-bom-modal").then((m) => m.CopyBomModal), { ssr: false });
+const PullSheetCostModal = nextDynamic(() => import("./pull-sheet-cost-modal").then((m) => m.PullSheetCostModal), { ssr: false });
+const PullFabricCalcModal = nextDynamic(() => import("./pull-fabric-calc-modal").then((m) => m.PullFabricCalcModal), { ssr: false });
+const PRELOAD = [loadLineEditor, loadWorkPanel];
 
 // ---- types (ตรงกับ /api/bom) ----
 type BomListItem = {
@@ -88,6 +98,7 @@ const verCode = (sku: string, n: number) => (n <= 1 ? `BOM-${sku}` : `BOM-${sku}
 type BomVersionRow = { id: string; bom_code: string; version: string | null; status: string | null; is_default: boolean };
 
 export default function BomWorkspacePage() {
+  useIdlePreload(PRELOAD);
   const canView   = usePermission("products.view");
   const canCreate = usePermission("products.create");
   const canEdit   = usePermission("products.edit");
@@ -668,22 +679,22 @@ export default function BomWorkspacePage() {
               </section>
             )}
 
-            <PullFabricCalcModal open={pullFabricOpen} onClose={() => setPullFabricOpen(false)} productSku={form.product_sku || null}
+            {pullFabricOpen && <PullFabricCalcModal open={pullFabricOpen} onClose={() => setPullFabricOpen(false)} productSku={form.product_sku || null}
               onImport={(added, name) => {
                 const prev = form.lines;
                 patchForm({ lines: [...prev, ...added] });
                 toast.undo(t(`เพิ่มผ้าจาก “${name}” ${added.length} บรรทัดแล้ว`, `Added ${added.length} fabric lines from “${name}”`), () => patchForm({ lines: prev }));
-              }} />
+              }} />}
 
-            <CopyBomModal open={copyOpen} onClose={() => setCopyOpen(false)}
-              onCopy={(copied) => patchForm({ lines: [...form.lines, ...copied] })} />
+            {copyOpen && <CopyBomModal open={copyOpen} onClose={() => setCopyOpen(false)}
+              onCopy={(copied) => patchForm({ lines: [...form.lines, ...copied] })} />}
 
-            <PullSheetCostModal open={pullSheetOpen} onClose={() => setPullSheetOpen(false)}
+            {pullSheetOpen && <PullSheetCostModal open={pullSheetOpen} onClose={() => setPullSheetOpen(false)}
               defaultSearch={form.product_name || undefined}
               onImport={(imported) => {
                 patchForm({ lines: [...form.lines, ...imported] });
                 toast.success(t(`ดึงจาก Design Sheet ${imported.length} บรรทัดเข้าสูตรแล้ว — เลือกวัตถุดิบจริงต่อได้เลย`, `Pulled ${imported.length} lines from the design sheet — now pick the real materials`));
-              }} />
+              }} />}
           </div>
         )}
       </ERPModal>

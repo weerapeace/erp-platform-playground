@@ -30,7 +30,7 @@ import { dueLabel, URGENT_ALERT_DEFAULT, URGENT_POLL_MS, urgentAlertOn, type Urg
 import { getAudioCtx, playPackSound, setPackMasterVolume } from "./sounds";
 import { loadOnePackSound } from "./sound-bank";
 import { ScreenFlash, type FlashPulse } from "./screen-flash";
-import { loadSettings } from "./settings";
+import { loadSettings } from "./station-settings";
 import { fetchUrgent, setUrgentAck, type UrgentOrder } from "./urgent-api";
 
 const shortCarrier = (c: string | null) => (/instant/i.test(c ?? "") ? "Instant" : /same.?day/i.test(c ?? "") ? "Same day" : /express/i.test(c ?? "") ? "Express" : tr("ส่งด่วน", "Urgent"));

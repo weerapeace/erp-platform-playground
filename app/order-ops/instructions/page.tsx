@@ -27,7 +27,7 @@ import {
   Field, HistoryList, OptionsManager, OrderNoField, Pill, SkuField, TrashToggle, TrialBanner, TrialPill,
   fmtDate, inputCls, opsJson, useOpsOptions, type OrderHit,
 } from "../shared";
-import { EngraveSettings, InstructionForm, type Ins, type InsPrefill } from "../instruction-form";
+import type { Ins, InsPrefill } from "../instruction-form";
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import Link from "next/link";
 import { ScrollTabs } from "@/components/scroll-tabs";
@@ -36,7 +36,10 @@ import { useT } from "@/components/i18n";
 import nextDynamic from "next/dynamic";
 // หน้าตั้งค่า (แม่แบบ/ตัวออกแบบการ์ด/ย้ายข้อมูล …) โหลดเฉพาะตอนเปิดแท็บตั้งค่า — หน้างานพิเศษไม่ต้องลากโค้ดก้อนนี้มาด้วย
 const InstructionSettings = nextDynamic(() => import("../instruction-settings").then((m) => m.InstructionSettings), { ssr: false, loading: () => <LoadingState /> });
-import { ChatCaptureReview } from "../chat-capture-review";
+const PopLoading = () => <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/10"><LoadingState /></div>;
+const InstructionForm = nextDynamic(() => import("../instruction-form").then((m) => m.InstructionForm), { ssr: false, loading: PopLoading });
+const EngraveSettings = nextDynamic(() => import("../instruction-form").then((m) => m.EngraveSettings), { ssr: false, loading: PopLoading });
+const ChatCaptureReview = nextDynamic(() => import("../chat-capture-review").then((m) => m.ChatCaptureReview), { ssr: false, loading: PopLoading });
 import { usePullAll } from "@/app/master/platform-orders/use-pull-all";
 import { CardDesignModal, GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
@@ -233,7 +236,7 @@ function Body() {
       {designOpen && section === "inbox" && <CardDesignModal open onClose={() => setDesign(false)} onOpenCount={(n) => setGift((x) => ({ ...x, design_open: n }))} />}
       <InstructionTrash open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={refresh} />
       <OptionsManager open={optOpen} onClose={() => setOptOpen(false)} kind="instruction_command" options={hubOptions} onChanged={reloadOptions} />
-      <EngraveSettings open={engraveOpen} onClose={() => setEngraveOpen(false)} options={hubOptions} onChanged={reloadOptions} />
+      {engraveOpen && <EngraveSettings open onClose={() => setEngraveOpen(false)} options={hubOptions} onChanged={reloadOptions} />}
     </>
   );
 }
