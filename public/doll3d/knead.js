@@ -7,8 +7,8 @@ window.DOLLK3 = (X) => {
   const U = { tool: "drag", r: { f: 0.35, h: 0.45, c: 0.45, d: 0.4 }, p: 0.5, mir: true, un: false, full: false };
   try { const o = JSON.parse(localStorage.getItem("doll-knead")); if (o) { U.p = cl(+o.p || 0.5, 0.05, 1); U.mir = o.mir !== false; if (o.sport === false) KN.sport = false; for (const k in U.r) U.r[k] = cl(+o.r?.[k] || U.r[k], 0, 1); } } catch {}
   const keep = () => { try { localStorage.setItem("doll-knead", JSON.stringify({ p: U.p, mir: U.mir, r: U.r, sport: KN.sport })); } catch {} };
-  const area = () => sub.knead, rad = () => { const r = U.r[area()]; return area() === "f" ? mix(0.085, 0.42, r) : area() === "d" ? mix(0.12, 0.8, r) : mix(0.14, 0.85, r); };
-  const vols = () => area() === "c" ? ["t", "b"] : [area()], CODE = { f: 7, h: 9, t: 7, b: 8, d: 10 };
+  const area = () => sub.knead, so = () => { const s = X.solid?.(), c = s?.cur, a = area(); return !c ? s : a === "h" ? (c.hair ? null : s) : a === "f" ? s : c.body ? null : s; } /* the page's own hair or body is shown: shape that */, scl = () => so()?.scale(vols()[0]) || 1, rad = () => { const r = U.r[area()]; if (so()) return area() === "f" ? mix(0.07, 0.62, r) : area() === "h" ? mix(0.1, 0.8, r) : mix(0.12, 0.8, r); return area() === "f" ? mix(0.085, 0.42, r) : area() === "d" ? mix(0.12, 0.8, r) : mix(0.14, 0.85, r); };
+  const vols = () => so() ? [/[fh]/.test(area()) ? "s" : "u"] : area() === "c" ? ["t", "b"] : [area()], CODE = { f: 7, h: 9, t: 7, b: 8, d: 10, s: 11, u: 12 };
 
   // ---- the panel ----
   const I = (d) => '<svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' + d + "</svg>";
@@ -58,16 +58,16 @@ window.DOLLK3 = (X) => {
     body.querySelectorAll("[data-kn=tool]").forEach((b) => press(b, b.dataset.v === U.tool));
     q("knK").hidden = U.tool !== "lock"; press(q("knK").querySelector("[data-kn=lk]"), !U.un); press(q("knK").querySelector("[data-kn=un]"), U.un);
     const b = (k) => body.querySelector("[data-kn=" + k + "]");
-    dis(b("unall"), !u.some((v) => KNVhas(v, "L"))); press(b("mir"), U.mir); b("auto").hidden = b("bare").hidden = a !== "f"; b("autod").hidden = b("sport").hidden = a !== "d"; press(b("autod"), !S.kD || +S.kD.split("~")[2]); press(b("sport"), KN.sport); press(b("auto"), !S.kF || +S.kF.split("~")[2]); press(b("bare"), KN.bare); press(b("peek"), KN.peek);
+    dis(b("unall"), !u.some((v) => KNVhas(v, "L"))); press(b("mir"), U.mir); const O = so(), own = (k) => !S[k] || +S[k].split("~")[2]; b("auto").hidden = O ? !/[fh]/.test(a) : a !== "f"; b("bare").hidden = O || a !== "f"; b("autod").hidden = O ? /[fh]/.test(a) : a !== "d"; b("sport").hidden = O || a !== "d"; press(b("autod"), own(O ? "kU" : "kD")); press(b("sport"), KN.sport); press(b("auto"), own(O ? "kS" : "kF")); press(b("bare"), KN.bare); press(b("peek"), KN.peek);
     dis(b("peek"), !u.length); dis(b("zero"), !u.length); const [hp, hl] = X.hist(); dis(b("undo"), hp < 1); dis(b("redo"), hp >= hl - 1);
     for (const [k, v] of [["knSz", U.r[a]], ["knPr", U.p], ["knAm", amt()]]) { const e = Q(k); if (document.activeElement !== e) e.value = v; } Q("knAo").textContent = amt() + "%"; Q("knAm").disabled = !u.length; q("knA").style.opacity = u.length ? "" : 0.45;
-    const rest = vols().some((v) => S[KNA[v].k] && !live(v)), bare = a === "h" && !knL("h").length;
-    const tip = U.full ? "ปั้นเต็มที่แล้ว ย้อนหรือคืนบางจุดก่อน" : bare ? "ตอนนี้ไม่มีผมให้ปั้น เลือกทรงผมก่อน" : rest ? (a === "h" ? "รอยปั้นของทรงก่อนพักไว้ ใส่ทรงนั้นอีกครั้งจะกลับมา ถ้าปั้นทรงนี้จะใช้แทน" : "รอยปั้นของชุดก่อนพักไว้ ใส่ชุดนั้นอีกครั้งจะกลับมา ถ้าปั้นชุดนี้จะใช้แทน") : T_[3];
+    const rest = vols().some((v) => S[KNA[v].k] && !live(v)), bare = !O && a === "h" && !knL("h").length;
+    const tip = U.full ? "ปั้นเต็มที่แล้ว ย้อนหรือคืนบางจุดก่อน" : O && a === "c" && !u.length ? "ตัวกับชุดของคนนี้เป็นชิ้นเดียวกัน ปั้นแล้วขยับไปด้วยกัน" : bare ? "ตอนนี้ไม่มีผมให้ปั้น เลือกทรงผมก่อน" : rest ? (a === "h" ? "รอยปั้นของทรงก่อนพักไว้ ใส่ทรงนั้นอีกครั้งจะกลับมา ถ้าปั้นทรงนี้จะใช้แทน" : "รอยปั้นของชุดก่อนพักไว้ ใส่ชุดนั้นอีกครั้งจะกลับมา ถ้าปั้นชุดนี้จะใช้แทน") : T_[3];
     if (tip !== tipK) { tipK = tip; q("knN").textContent = trS(tip); }
     if (fSex !== sex()) { fSex = sex(); sel = -1; fbox(); }
-    if (sel >= 0 && !KN.faces[sel]) sel = -1; q("knG").hidden = q("knH").hidden = a !== "f" || sel < 0; const n = Q("knNm"); if (document.activeElement !== n) n.value = KN.faces[sel]?.nm || ""; n.placeholder = trS("หน้าที่") + " " + (sel + 1);
+    if (sel >= 0 && !KN.faces[sel]) sel = -1; q("knF").hidden = O || a !== "f"; q("knG").hidden = q("knH").hidden = O || a !== "f" || sel < 0; const n = Q("knNm"); if (document.activeElement !== n) n.value = KN.faces[sel]?.nm || ""; n.placeholder = trS("หน้าที่") + " " + (sel + 1);
     Q("knfs").querySelectorAll("[data-kn=fuse]").forEach((e) => press(e, +e.dataset.i === sel)); if (sel >= 0) dis(b("fup"), same(KN.faces[sel]));
-    if (a !== "f") knUse(a === "c" ? "t" : a), a === "c" && knUse("b"); KN.view = 1; wake();
+    if (!O && a !== "f") knUse(a === "c" ? "t" : a), a === "c" && knUse("b"); KN.view = 1; wake();
   };
   const KNVhas = (a, k) => knV(a)[k].some((v) => v > 127);
 
@@ -75,15 +75,15 @@ window.DOLLK3 = (X) => {
   let shotV = 0, SH = null, RT = null; const half = T.DataUtils.fromHalfFloat, F16 = new Float32Array(65536); for (let i = 0; i < 65536; i++) F16[i] = half(i);
   const sig = () => X.cam_() + "|" + shotV + area();
   const shot = () => {
-    const k = sig(); if (SH?.k === k) return SH; let b, W, H; const a = area();
-    if (a === "f") [W, H] = X.fPick((w, h) => { b = new Uint16Array(w * h * 4); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(X.rt(), 0, 0, w, h, b); });
+    const k = sig(); if (SH?.k === k) return SH; let b, W, H; const a = area(), O = so();
+    if (!O && a === "f") [W, H] = X.fPick((w, h) => { b = new Uint16Array(w * h * 4); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(X.rt(), 0, 0, w, h, b); });
     else {
       const w = cv.clientWidth, h = cv.clientHeight, z = Math.min(1, 900 / Math.max(w, h)); W = Math.round(w * z); H = Math.round(h * z);
       if (!RT || RT.width !== W || RT.height !== H) { RT?.dispose(); RT = new T.WebGLRenderTarget(W, H, { type: T.HalfFloatType }); RT.isXRRenderTarget = true; RT.texture.colorSpace = T.SRGBColorSpace; }
       const bg = scene.background, hid = X.bg().filter((o) => o).map((o) => [o, o.visible]), bl = new Map(), vs = vols();
-      for (const v of vs) { knUse(v); knU(v).pk.value = CODE[v]; for (const m of knL(v)) if (!bl.has(m.material)) { bl.set(m.material, m.material.blending); m.material.blending = T.NoBlending; } }
+      if (O) { O.pick(CODE.s, CODE.u); for (const m of O.mats()) { bl.set(m, m.blending); m.blending = T.NoBlending; } } else for (const v of vs) { knUse(v); knU(v).pk.value = CODE[v]; for (const m of knL(v)) if (!bl.has(m.material)) { bl.set(m.material, m.material.blending); m.material.blending = T.NoBlending; } }
       hid.forEach(([o]) => o.visible = false); scene.background = null; b = new Uint16Array(W * H * 4);
-      try { R.setRenderTarget(RT); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(RT, 0, 0, W, H, b); } finally { R.setRenderTarget(null); scene.background = bg; hid.forEach(([o, v]) => o.visible = v); for (const v of vs) knU(v).pk.value = 0; bl.forEach((x, m) => m.blending = x); }
+      try { R.setRenderTarget(RT); R.clear(); R.render(scene, cam); R.readRenderTargetPixels(RT, 0, 0, W, H, b); } finally { R.setRenderTarget(null); scene.background = bg; hid.forEach(([o, v]) => o.visible = v); if (O) O.pick(0, 0); else for (const v of vs) knU(v).pk.value = 0; bl.forEach((x, m) => m.blending = x); }
     }
     return SH = { k, b, W, H };
   };
@@ -103,23 +103,23 @@ window.DOLLK3 = (X) => {
     const J = X.JP, sd = p[0] < 0 ? "R" : "L"; let b = "hips", m = 9, ax = p; for (const [k, e] of SEG) { const s = k.length === 2 ? sd : ""; if (a !== "d" && k === "ha" || a === "t" && s && k[0] !== "u" && k[0] !== "f" || a === "t" && /^ul|^ll/.test(k)) continue; if (a === "b" && !/^(hips|ul|ll)$/.test(k)) continue; const A = J[k + s], B = J[e + s], d = [0, 1, 2].map((i) => B[i] - A[i]), t = cl([0, 1, 2].reduce((v, i) => v + (p[i] - A[i]) * d[i], 0) / (d[0] ** 2 + d[1] ** 2 + d[2] ** 2), 0, 1), l = Math.hypot(...[0, 1, 2].map((i) => p[i] - A[i] - d[i] * t)) * (s && /^[ufh]a/.test(k) ? 1 : 0.7); if (l < m) { m = l; b = k + s; ax = A.slice(0, 3).map((v, i) => v + d[i] * t); } }
     return { b, ax };
   };
-  const frameOf = (a, p) => a === "f" || a === "h" ? X.headG.matrixWorld : X.BO[bone(a, p).b].matrixWorld;
+  const frameOf = (a, p) => so() ? so().turn(a, p) : a === "f" || a === "h" ? X.headG.matrixWorld : X.BO[bone(a, p).b].matrixWorld;
   // how much of the way in to the bone is left: a limb cannot be pressed flat or inside out
   const depth = (W, p) => { const { ax } = bone("d", p), r = p.map((v, i) => v - ax[i]), l = Math.hypot(...r); if (l < 0.02) return 0; const q = moved(W, p); return cl((r.reduce((s, v, i) => s + v * (q[i] - ax[i]), 0) / l / l - 0.5) / 0.2, 0, 1); };
-  const toRest = (a, p, dx, dy) => { const M = new T.Matrix3().setFromMatrix4(frameOf(a, p)).invert(), e = cam.matrixWorld.elements, k = 1 / PV.u; return V(e[0] * dx + e[4] * dy, e[1] * dx + e[5] * dy, e[2] * dx + e[6] * dy).multiplyScalar(k).applyMatrix3(M).toArray(); };
+  const toRest = (a, p, dx, dy) => { const F = frameOf(a, p), M = (F.isMatrix3 ? F : new T.Matrix3().setFromMatrix4(F)).invert(), e = cam.matrixWorld.elements, k = 1 / PV.u / scl(); return V(e[0] * dx + e[4] * dy, e[1] * dx + e[5] * dy, e[2] * dx + e[6] * dy).multiplyScalar(k).applyMatrix3(M).toArray(); };
 
   // cloth pressed inwards stops at the skin
   let SK = null; const skin = () => { if (SK) return SK; const c = 0.12, M = new Map(), PT = [], NN = []; const add = (g) => { const p = g?.attributes?.position, n = g?.attributes?.normal; if (!p || !n) return; for (let i = 0; i < p.count; i++) { const v = [p.getX(i), p.getY(i), p.getZ(i)], k = v.map((e) => Math.floor(e / c)).join(), l = M.get(k); PT.push(v); NN.push([n.getX(i), n.getY(i), n.getZ(i)]); l ? l.push(PT.length - 1) : M.set(k, [PT.length - 1]); } }; add(X.bodyMesh.geometry); add(X.legsG); return SK = { c, M, PT, NN }; };
   const gap = (p) => { const { c, M, PT, NN } = skin(), g = p.map((e) => Math.floor(e / c)); let b = -1, m = 9; for (let x = -2; x < 3; x++) for (let y = -2; y < 3; y++) for (let z = -2; z < 3; z++) { const l = M.get([g[0] + x, g[1] + y, g[2] + z].join()); if (l) for (const i of l) { const v = PT[i], d = (v[0] - p[0]) ** 2 + (v[1] - p[1]) ** 2 + (v[2] - p[2]) ** 2; if (d < m) { m = d; b = i; } } } if (b < 0) return 9; const v = PT[b], n = NN[b]; return (p[0] - v[0]) * n[0] + (p[1] - v[1]) * n[1] + (p[2] - v[2]) * n[2]; };
 
   // ---- the brush ----
-  const free = (W, i, x, y, z) => { let k = 1 - W.L[i] / 255; if (W.a === "f" && W.auto && z > -0.1) k *= ss(1, 1.45, Math.hypot((Math.abs(x) - 0.297) / 0.225, (y - 7.45) / 0.150)) * ss(1, 1.5, Math.hypot(x / 0.185, (y - 7.045) / 0.095)); if (W.a === "d" && W.auto) k *= (1 - HAND(x, y)) * ss(0.35, 0.65, y); return k; };
+  const free = (W, i, x, y, z) => { let k = 1 - W.L[i] / 255; if (/[su]/.test(W.a)) return W.auto && so() ? k * so().free(W.a, x, y, z) : k; if (W.a === "f" && W.auto && z > -0.1) k *= ss(1, 1.45, Math.hypot((Math.abs(x) - 0.297) / 0.225, (y - 7.45) / 0.150)) * ss(1, 1.5, Math.hypot(x / 0.185, (y - 7.045) / 0.095)); if (W.a === "d" && W.auto) k *= (1 - HAND(x, y)) * ss(0.35, 0.65, y); return k; };
   // places of the lattice under the brush, with how strongly each is held (w) and on the mirrored side (u)
   const under = (W, p, r, mir) => { const { o, n, d } = W, L = [], c = [p]; if (mir) c.push([-p[0], p[1], p[2]]); const seen = new Map(), R2 = r * r; c.forEach((q_, s) => { const a = q_.map((v, i) => Math.max(1, Math.ceil((v - r - o[i]) / d))), b = q_.map((v, i) => Math.min(n[i] - 2, Math.floor((v + r - o[i]) / d))); for (let z = a[2]; z <= b[2]; z++) for (let y = a[1]; y <= b[1]; y++) for (let x = a[0]; x <= b[0]; x++) { const X_ = o[0] + x * d, Y_ = o[1] + y * d, Z_ = o[2] + z * d, t = ((X_ - q_[0]) ** 2 + (Y_ - q_[1]) ** 2 + (Z_ - q_[2]) ** 2) / R2; if (t >= 1) continue; const i = (z * n[1] + y) * n[0] + x, w = (1 - t) ** 2; let e = seen.get(i); if (!e) { e = [i, 0, 0, free(W, i, X_, Y_, Z_)]; seen.set(i, e); L.push(e); } e[1 + s] = w; } }); for (const e of L) { const s = e[1] + e[2]; if (s > 1) { e[1] /= s; e[2] /= s; } } return L; };
   const clampN = (W, j) => { const D = W.D, l = Math.hypot(D[j], D[j + 1], D[j + 2]), m = W.x; if (l > m) { const k = m / l; D[j] *= k; D[j + 1] *= k; D[j + 2] *= k; } };
   const moved = (W, p) => { const o = [0, 0, 0]; X.knAt(W, p[0], p[1], p[2], o); return [p[0] + o[0], p[1] + o[1], p[2] + o[2]]; };
   const fresh = (a) => { const W = knV(a), k = knKey(a); if (KN.peek) { KN.peek = 0; } if (W.key !== k) { const auto = W.auto; W.D.fill(0); W.L.fill(0); W.amt = 100; W.auto = auto; W.key = k; } if (W.amt < 100) { const z = W.amt / 100; for (let i = 0; i < W.D.length; i++) W.D[i] *= z; W.amt = 100; } return W; };
-  const show = (W) => { W.any = 1; W.v = ++KN.ver; if (W.a === "f") { const p = st && (st.h?.p || st.p0), c = st && (U.tool === "drag" ? st.p0 : p), m = rad() + 2.2 * W.d; KN.near = c && ((x, y, z) => { const q = (y - c[1]) ** 2 + (z - c[2]) ** 2, d = Math.min(Math.abs(x - c[0]), Math.abs(x + c[0])); return q + d * d < m * m; }); try { X.scUp(); } finally { KN.near = null; } } else { knUse(W.a); } };
+  const show = (W) => { W.any = 1; W.v = ++KN.ver; if (/[fsu]/.test(W.a)) { const p = st && (st.h?.p || st.p0), c = st && (U.tool === "drag" ? st.p0 : p), m = rad() + 2.2 * W.d; KN.near = c && ((x, y, z) => { const q = (y - c[1]) ** 2 + (z - c[2]) ** 2, d = Math.min(Math.abs(x - c[0]), Math.abs(x + c[0])); return q + d * d < m * m; }); try { so() ? so().knead(W.a, KN.near) : X.scUp(); } finally { KN.near = null; } } else { knUse(W.a); } };
   let st = null;
   const dab = (dt) => {
     const { W, h } = st, D = W.D, r = rad(), t = U.tool, k = U.p; if (!h || !h.n && /puff|press/.test(t)) return; const L = under(W, h.p, r, U.mir);
@@ -143,7 +143,7 @@ window.DOLLK3 = (X) => {
     if (!X.knOn() || P.size || e.button > 0) return; X.hold(); const h = at(e.clientX, e.clientY); if (!h) return;
     e.stopImmediatePropagation(); e.preventDefault(); cv.setPointerCapture(e.pointerId); U.full = false; const pk = KN.peek, W = fresh(h.a);
     st = KN.st = { id: e.pointerId, xy: [e.clientX, e.clientY], o: [e.clientX, e.clientY], W, h, p0: h.p, n: h.n, d: [0, 0], t: performance.now(), B: W.D.slice(), BL: W.L.slice() };
-    if (pk) { X.sculpt(); if (W.a !== "f") show(W); }
+    if (pk) { X.sculpt(); if (!/[fsu]/.test(W.a)) show(W); }
     if (U.tool === "drag") { st.L = under(W, h.p, rad(), U.mir); st.D0 = new Float32Array(st.L.length * 3); st.L.forEach(([i], s) => { for (let m = 0; m < 3; m++) st.D0[s * 3 + m] = W.D[i * 3 + m]; }); if (W.a === "t" || W.a === "b") st.room = gap(moved(W, h.p)); }
     ring(e); st.raf = requestAnimationFrame(tick);
   }, true);
@@ -162,13 +162,13 @@ window.DOLLK3 = (X) => {
 
   // ---- rings that show the size of the brush, and the blue of locked places ----
   const RG = [0, 1].map((i) => { const d = document.createElement("div"); d.className = "knr" + (i ? " m" : ""); d.hidden = true; document.body.append(d); return d; }), OV = document.createElement("canvas"); OV.id = "knv"; OV.hidden = true; cv.after(OV);
-  const ring = (e) => { if (!e || !X.knOn()) { RG[0].hidden = RG[1].hidden = true; return; } const w = Math.max(10, rad() * 2 * PV.u * 0.8), put = (d, x, y) => { d.hidden = false; d.style.left = x + "px"; d.style.top = y + "px"; d.style.width = d.style.height = w + "px"; }; put(RG[0], e.clientX, e.clientY); RG[0].style.borderColor = U.tool === "lock" ? "#7db4ff" : "#fff"; RG[1].style.borderColor = RG[0].style.borderColor;
+  const ring = (e) => { if (!e || !X.knOn()) { RG[0].hidden = RG[1].hidden = true; return; } const w = Math.max(10, rad() * 2 * PV.u * 0.8 * scl()), put = (d, x, y) => { d.hidden = false; d.style.left = x + "px"; d.style.top = y + "px"; d.style.width = d.style.height = w + "px"; }; put(RG[0], e.clientX, e.clientY); RG[0].style.borderColor = U.tool === "lock" ? "#7db4ff" : "#fff"; RG[1].style.borderColor = RG[0].style.borderColor;
     RG[1].hidden = true; if (!U.mir || !SH || (SH.k !== sig() && !st)) return; const h = st ? st.h || { a: st.W.a, p: st.p0 } : at(e.clientX, e.clientY); if (!h || Math.abs(h.p[0]) < 0.03) return; const s = SH; let b = null, m = 0.004; const Z = Math.max(2, Math.round(s.W / 220)); for (let y = 0; y < s.H; y += Z) for (let x = 0; x < s.W; x += Z) { const i = (y * s.W + x) * 4; if (Math.abs(F16[s.b[i + 3]] - CODE[h.a]) > 0.04) continue; const d = (F16[s.b[i]] + h.p[0]) ** 2 + (F16[s.b[i + 1]] + 7 - h.p[1]) ** 2 + (F16[s.b[i + 2]] - h.p[2]) ** 2; if (d < m) { m = d; b = [x, y]; } }
     if (b) { const r = cv.getBoundingClientRect(); put(RG[1], r.left + b[0] / s.W * r.width, r.top + (1 - b[1] / s.H) * r.height); } };
   KN.cur = () => { if (cv.dataset.cur !== "kn") { cv.dataset.cur = "kn"; cv.style.cursor = "crosshair"; } };
   const paintLocks = () => { const vs = vols(), own = vs.some((v) => KNVhas(v, "L") && (knV(v).key === knKey(v))); if (!X.knOn() || !(U.tool === "lock" || own) || KN.peek) { OV.hidden = true; return; }
     const s = shot(), Z = 2, w = Math.floor(s.W / Z), h = Math.floor(s.H / Z); if (OV.width !== w || OV.height !== h) { OV.width = w; OV.height = h; } OV.style.left = cv.offsetLeft + "px"; OV.style.top = cv.offsetTop + "px"; OV.style.width = cv.clientWidth + "px"; OV.style.height = cv.clientHeight + "px"; const c = OV.getContext("2d"), m = c.createImageData(w, h), d = m.data;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const g = px(s, x * Z, y * Z); if (!g) continue; const W = knV(g.a); let l = 0; if (W.key === knKey(g.a)) { const u = g.p.map((v, i) => (v - W.o[i]) / W.d), f = u.map(Math.floor); if (f.every((v, i) => v >= 0 && v < W.n[i] - 1)) for (let e = 0; e < 8; e++) { const o = [e & 1, e >> 1 & 1, e >> 2]; l += W.L[((f[2] + o[2]) * W.n[1] + f[1] + o[1]) * W.n[0] + f[0] + o[0]] / 255 * o.reduce((a, v, i) => a * (v ? u[i] - f[i] : 1 - u[i] + f[i]), 1); } } if (/[fd]/.test(g.a) && W.auto && U.tool === "lock") { const n = W.L; l = Math.max(l, 1 - free({ ...W, L: [0] }, 0, ...g.p)); } if (l > 0.03) { const i = ((h - 1 - y) * w + x) * 4; d[i] = 70; d[i + 1] = 140; d[i + 2] = 255; d[i + 3] = l * 120; } }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const g = px(s, x * Z, y * Z); if (!g) continue; const W = knV(g.a); let l = 0; if (W.key === knKey(g.a)) { const u = g.p.map((v, i) => (v - W.o[i]) / W.d), f = u.map(Math.floor); if (f.every((v, i) => v >= 0 && v < W.n[i] - 1)) for (let e = 0; e < 8; e++) { const o = [e & 1, e >> 1 & 1, e >> 2]; l += W.L[((f[2] + o[2]) * W.n[1] + f[1] + o[1]) * W.n[0] + f[0] + o[0]] / 255 * o.reduce((a, v, i) => a * (v ? u[i] - f[i] : 1 - u[i] + f[i]), 1); } } if (/[fdsu]/.test(g.a) && W.auto && U.tool === "lock") { const n = W.L; l = Math.max(l, 1 - free({ ...W, L: [0] }, 0, ...g.p)); } if (l > 0.03) { const i = ((h - 1 - y) * w + x) * 4; d[i] = 70; d[i + 1] = 140; d[i + 2] = 255; d[i + 3] = l * 120; } }
     c.putImageData(m, 0, 0); OV.hidden = false; };
   let run = 0, lk = "", calm = 0; const wake = () => { if (run) return; run = 1; const f = () => { if (!X.knOn()) { run = 0; KN.view = 0; OV.hidden = true; ring(null); lk = ""; KN.bare = false; if (KN.peek) { KN.peek = 0; X.apply(); } return; } if (!st) { const k = sig() + U.tool; if (k !== lk) { lk = k; calm = 0; OV.hidden = true; } else if (++calm === 6) paintLocks(); } requestAnimationFrame(f); }; requestAnimationFrame(f); };
 
@@ -181,7 +181,7 @@ window.DOLLK3 = (X) => {
   body.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-kn]"); if (!b) return; e.stopPropagation(); const a = b.dataset.kn, i = +b.dataset.i, re = () => { KN.ui(); lk = ""; };
     if (a === "tool") { U.tool = b.dataset.v; re(); } else if (a === "lk" || a === "un") { U.un = a === "un"; re(); } else if (a === "mir") { U.mir = !U.mir; keep(); re(); }
-    else if (a === "unall") { for (const v of used()) setPart(v, 5, ""); done(); } else if (a === "auto" || a === "autod") { const v = a === "auto" ? "f" : "d", s = S[KNA[v].k]; setPart(v, 2, s && !+s.split("~")[2] ? 1 : 0); done(); } else if (a === "sport") { KN.sport = !KN.sport; keep(); X.paintUI(); re(); } else if (a === "bare") { KN.bare = !KN.bare; X.apply(); }
+    else if (a === "unall") { for (const v of used()) setPart(v, 5, ""); done(); } else if (a === "auto" || a === "autod") { const v = so() ? (a === "auto" ? "s" : "u") : a === "auto" ? "f" : "d", s = S[KNA[v].k]; setPart(v, 2, s && !+s.split("~")[2] ? 1 : 0); done(); } else if (a === "sport") { KN.sport = !KN.sport; keep(); X.paintUI(); re(); } else if (a === "bare") { KN.bare = !KN.bare; X.apply(); }
     else if (a === "peek") { KN.peek = KN.peek ? 0 : 1; X.apply(); } else if (a === "zero") { KN.peek = 0; for (const v of used()) S[KNA[v].k] = ""; done(); } else if (a === "undo") X.step(-1); else if (a === "redo") X.step(1);
     else if (a === "fnew") { if (KN.faces.length >= 24) return; KN.peek = 0; KN.faces.push({ id: X.acId(), g: sex(), m: now(), img: X.snapPic(3, -0.05) }); if (!fput()) { KN.faces.pop(); return; } gone = null; sel = KN.faces.length - 1; fbox(); re(); }
     else if (a === "fuse") { const o = KN.faces[i]; if (!o) return; sel = i; KN.peek = 0; for (const k of keys()) { const v = o.m[k] ?? DEF[k]; S[k] = X.valid(k, v) ? v : DEF[k]; } S.fpre = ""; done(); }
