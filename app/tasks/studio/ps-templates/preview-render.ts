@@ -31,7 +31,7 @@ async function loadFonts(css: string | null, texts: PvText[]) {
   }
   await Promise.all(texts.map((t) => document.fonts.load(fontOf(t, 60), t.sample || "A").catch(() => null)));
 }
-const fontOf = (t: PvText, size: number) => `${t.italic ? "italic " : ""}${t.weight} ${size}px "${t.font}", "Kanit", serif`;
+const fontOf = (t: PvText, size: number) => `${t.weight} ${size}px "${t.font}", "Kanit", serif`;
 
 /** ตารางสี 16×16×16 (แผ่น 4×4) แบบไล่ระดับนุ่ม */
 export function applyLut(px: Uint8ClampedArray, lut: Uint8ClampedArray): void {
@@ -49,6 +49,8 @@ export function applyLut(px: Uint8ClampedArray, lut: Uint8ClampedArray): void {
   }
 }
 
+/** ตัวเอียงใน PSD คือ "ตัวตรงที่ถูกดันเอียง" (faux italic) ไม่ใช่ฟอนต์ italic จริง — ใช้ฟอนต์ italic แล้วทรงตัวเลขเพี้ยน */
+const SKEW = 0.21;
 /** ตัวหนังสือที่แก้คำ → วาดในกรอบเดิม: สูงตัวอักษรเท่าเดิม · หัวเรื่อง/สติกเกอร์ยืดหดให้พอดีความกว้างเดิม (เหมือนสคริปต์ใน Photoshop) */
 function drawText(g: CanvasRenderingContext2D, t: PvText, words: string, color: string, bare: boolean) {
   const th = (t.rot * Math.PI) / 180, cos = Math.abs(Math.cos(th)), sin = Math.abs(Math.sin(th)), det = cos * cos - sin * sin;
@@ -57,7 +59,8 @@ function drawText(g: CanvasRenderingContext2D, t: PvText, words: string, color: 
   const meas = (str: string) => {
     g.font = fontOf(t, 100); g.textAlign = "left"; g.textBaseline = "alphabetic";
     const ls = str.split("\n").map((l) => ({ l, m: g.measureText(l || " ") }));
-    const wid = Math.max(...ls.map((x) => x.m.actualBoundingBoxRight + x.m.actualBoundingBoxLeft));
+    const sk = t.italic ? SKEW : 0;
+    const wid = Math.max(...ls.map((x) => x.m.actualBoundingBoxRight + x.m.actualBoundingBoxLeft + sk * (x.m.actualBoundingBoxAscent + x.m.actualBoundingBoxDescent)));
     return { ls, wid, up: ls[0].m.actualBoundingBoxAscent, down: ls[ls.length - 1].m.actualBoundingBoxDescent, cap: g.measureText("H").actualBoundingBoxAscent };
   };
   const a = meas(t.sample), b = meas(words);
@@ -66,18 +69,22 @@ function drawText(g: CanvasRenderingContext2D, t: PvText, words: string, color: 
   const sy = t.lines === 1 && a.up + a.down > 0 ? Math.min(2.2, h / (a.up + a.down)) : size;
   const lead = t.lines > 1 ? (h / sy - a.up - a.down) / (t.lines - 1) : 110;
   let kx = size, ky = sy;
-  if (t.fit && b.wid > 0) { const k = Math.min(w / (b.wid * size), 1.35); kx *= k; ky *= k; }
+  if (t.fit && b.wid > 0) { const k = Math.min(w / (b.wid * size), /หัวเรื่อง/.test(t.id) ? 1.35 : 1); kx *= k; ky *= k; }
   const W = b.wid * kx, H = (b.up + b.down + lead * (b.ls.length - 1)) * ky;
   g.save();
   g.translate(bx + bw / 2, by + bh / 2); g.rotate(th);
-  const x0 = t.anchor === "center" ? -W / 2 : t.anchor === "right" ? w / 2 - W : -w / 2, y0 = t.lines > 1 || b.ls.length > 1 ? -h / 2 : -H / 2;
+  const x0 = t.anchor === "center" ? -W / 2 : t.anchor === "right" ? w / 2 - W : -w / 2, y0 = t.lines > 1 || b.ls.length > 1 ? -h / 2
+    // กติกาเดียวกับ fill ใน throw.jsx: หัวเรื่องบนยึดขอบล่าง · หัวเรื่องล่าง/สติกเกอร์ยึดขอบบน
+    : t.fit ? (/บน/.test(t.id) ? h / 2 - H : -h / 2) : -H / 2;
   g.translate(x0, y0); g.scale(kx, ky); g.font = fontOf(t, 100);
   b.ls.forEach(({ l, m }, i) => {
     const lw = m.actualBoundingBoxRight + m.actualBoundingBoxLeft, x = (t.align === "center" ? (b.wid - lw) / 2 : 0) + m.actualBoundingBoxLeft, y = b.up + i * lead;
+    g.save();
+    if (t.italic) g.transform(1, 0, -SKEW, 1, SKEW * (y + m.actualBoundingBoxDescent), 0);
     if (!bare && t.shadow) { g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 14; g.shadowOffsetY = 5; }
     if (!bare && t.stroke) { g.lineJoin = "round"; g.strokeStyle = t.stroke.color; g.lineWidth = (t.stroke.w * (t.outline ? 1 : 2)) / Math.sqrt(Math.abs(kx * ky)); g.strokeText(l, x, y); g.shadowColor = "transparent"; }
     if (bare || !t.outline) { g.fillStyle = color; g.fillText(l, x, y); }
-    g.shadowColor = "transparent";
+    g.restore();
   });
   g.restore();
 }
