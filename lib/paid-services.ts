@@ -80,7 +80,11 @@ export function effectiveChoice(svc: PaidService, picked: string | null | undefi
 }
 
 /** "ที่ที่ใช้" ของบริการหนึ่ง — ค่าตั้งเก็บใน paid_service_settings key "<service>@<place>" · บันทึกการใช้ key เดียวกัน */
-export type PaidPlace = { key: string; th: string; files: string[] };
+/** model = รุ่นที่เหมาะกับที่นี้ (แอดมินตั้งรุ่นทั้งบริการ/รายที่ในศูนย์ AI = ชนะ) */
+export type PaidPlace = { key: string; th: string; files: string[]; model?: string };
+/** รุ่นตั้งต้นของ "ที่" นี้ในทะเบียน — ไม่ได้ระบุ = null */
+export const placeDefaultModel = (key: string, place?: string | null): string | null =>
+  (place ? paidService(key)?.places?.find((p) => p.key === place)?.model : null) ?? null;
 /** ที่ที่ไม่ได้ระบุ (โค้ดเก่า / ยังไม่ติดป้าย) */
 export const OTHER_PLACE = "other";
 
@@ -93,14 +97,16 @@ const GPT_OFF = "ปุ่มนี้ขึ้นข้อความ \"ผู
 
 export const PAID_SERVICES: PaidService[] = [
   // ── ทั่วทั้งระบบ
-  { key: "ai.translate", th: "แปลภาษา ไทย ↔ อังกฤษ (GPT)", en: "Translate TH ↔ EN (GPT)", group: "ทั่วทั้งระบบ",
+  { key: "ai.translate", th: "แปลภาษา ไทย ↔ อังกฤษ", en: "Translate TH ↔ EN", group: "ทั่วทั้งระบบ",
     usedAt: "ตั๋วงาน · เว็บร้าน · สินค้า · ชื่อฟิลด์/แท็ก · คอนเทนต์ · จัดซื้อ", provider: "openai", kind: "ai_chat",
     offBehavior: "ยังแปลได้ — สลับไปใช้ตัวแปลฟรี (Cloudflare / Google) ซึ่งแปลตรงตัวกว่า", costHint: GPT_COST, files: ["app/api/ai/translate/route.ts"],
     places: [
       { key: "ticket", th: "ตั๋วงาน Pattern", files: ["app/design/pattern-tickets/create-modal.tsx", "app/design/pattern-tickets/ticket-drawer.tsx", "app/design/pattern-tickets/type-settings.tsx"] },
       { key: "website", th: "เว็บร้าน (ตัวจัดหน้าเว็บ · ศูนย์แปล · ข้อมูลเว็บ)", files: ["components/bilingual-field.tsx", "components/translation-table.tsx", "components/website-builder.tsx", "components/website-info-panel.tsx", "components/website-translation-center.tsx"] },
       { key: "product", th: "สินค้า (รายละเอียด · วัสดุ · ส่วนแทรก)", files: ["components/ai-product-detail/draft-editor.tsx", "components/detail-insert.tsx", "components/product-materials/material-view.tsx"] },
-      { key: "fields", th: "ชื่อฟิลด์ / ตั้งค่าโมดูล / แท็ก", files: ["components/master-crud/index.tsx", "components/master-crud/studio-panel.tsx", "components/relation-multi/color-translate.tsx", "components/tag-organizer/index.tsx"] },
+      { key: "fields", th: "ชื่อฟิลด์ / ตั้งค่าโมดูล / แท็ก", files: ["components/master-crud/studio-panel.tsx", "components/relation-multi/color-translate.tsx", "components/tag-organizer/index.tsx"] },
+      { key: "form", th: "ฟอร์มข้อมูล (ปุ่มแปลรายช่อง · แปลทั้งหมด) — ตั้งต้นใช้ Claude Haiku", files: ["lib/field-translate-client.ts"], model: "claude-haiku-5-5" },
+      { key: "listing", th: "ร่างลงร้าน (ชื่อ · รายละเอียด) — ตั้งต้นใช้ Claude Haiku", files: ["lib/field-translate-client.ts"], model: "claude-haiku-5-5" },
       { key: "content", th: "คอนเทนต์ (โน้ตบรีฟ · กระดานวาด)", files: ["app/tasks/content/content-brief.tsx", "components/canvas-sketch/index.tsx"] },
       { key: "purchasing", th: "จัดซื้อ (ใบสั่งซื้อ)", files: ["app/purchasing/orders/page.tsx"] },
       { key: "color", th: "ทะเบียนสี (ชื่อสีภาษาอังกฤษ)", files: ["components/color-swatch-manager/index.tsx"] },

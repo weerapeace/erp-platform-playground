@@ -1242,6 +1242,14 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "สิทธิ์: products.edit หรือ stock.view · ขนาดตอบเป็น ซม. (ผู้เรียกแปลงเป็น มม. เอง) · ไม่มีไม้บรรทัด/ตัวเลขในรูป = AI ไม่เดาขนาด",
   },
   {
+    key: "field-translate", label: "ปุ่มแปลรายช่อง (ไทย ↔ อังกฤษ)", code: "TranslateFieldButton · TranslateFieldPanel · DraftTranslate", category: "input",
+    source: { path: "components/field-translate" },
+    what: "ปุ่มแปลข้างช่อง + กล่องคำแปลใต้ช่อง ด้วย AI ตัวถูก (Claude Haiku) · ปลายทางว่าง = ใส่ให้เลย มีข้อความแล้ว = ให้ดูก่อน · ตรวจรหัส ตัวเลข แบรนด์ จำนวนบรรทัดให้ · มีราคาและปุ่มย้อนกลับ",
+    when: "ช่องข้อความที่มีคู่ภาษาในฟอร์มข้อมูล (master-crud ใส่ให้เองทุกโมดูล) · ช่องเดียวไม่มีคู่ภาษา เช่น ร่างลงร้าน ใช้ DraftTranslate",
+    notWhen: "แปลหลายรายการทีเดียว ใช้ตารางแปล (translation-table) · กรอกสองภาษาบนหน้าเว็บร้าน ใช้ bilingual-field · ให้ AI เขียนใหม่ ใช้ AiFieldButton",
+    doc: "field-translate.md",
+  },
+  {
     key: "ai-price-tag", label: "ป้ายราคาปุ่ม AI", code: "AiPriceTag · useAiCostNotice · useAiPrice", category: "state",
     source: { path: "components/ai-price-tag" },
     what: "ป้ายข้างปุ่มที่กดให้ AI ทำผ่าน API (เจ้าของสั่ง 2026-12-14): แอดมิน (admin.paid_services) เห็น ~ราคาต่อครั้ง + รุ่น (ม่วง = เครดิต Claude · ส้ม = เงินบาท) ชี้/แตะ = ยอดฟีเจอร์นี้เดือนนี้ · กดเสร็จแจ้งมุมจอราคาจริง (useAiCostNotice) · พนักงานเห็นแค่ \"ใช้ได้อีก N ครั้ง\" · ราคาคิดจากศูนย์ AI ที่เดียว (/api/ai/price · lib/ai-price-server)",

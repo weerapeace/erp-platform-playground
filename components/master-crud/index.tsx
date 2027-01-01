@@ -33,6 +33,9 @@ import { DateInput } from "@/components/date-input";
 import { formatDate } from "@/lib/date";
 import { useAuth, usePermission, AccessDenied, type Permission } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
+import { AiPriceTag } from "@/components/ai-price-tag";
+import { isBlankText, issueText, PLACEHOLDER_TEXT, staleTranslation, type TextPair } from "@/lib/field-translate";
+import { translateFormText } from "@/lib/field-translate-client";
 import { AI_FIELD_PARTS } from "@/lib/ai-field-parts";
 import { useNewParam, useOpenParam } from "@/lib/open-param";
 import { AiNewProductDraftBanner, type AiNewDraftBanner } from "@/components/ai-draft-review/new-product-banner";
@@ -128,6 +131,8 @@ const ParentCompartmentsField = dynamic(() => import("@/components/compartments-
 const DetailInsertButton = dynamic(() => import("@/components/detail-insert").then((m) => m.DetailInsertButton), { ssr: false });
 
 // ✨ ปุ่ม "AI คิด" รายช่อง + กล่องผลใต้ช่อง (ชื่อสินค้า / Introduction / Description ของ Parent SKU)
+const TranslateFieldButton = dynamic(() => import("@/components/field-translate").then((m) => m.TranslateFieldButton), { ssr: false });
+const TranslateFieldPanel = dynamic(() => import("@/components/field-translate").then((m) => m.TranslateFieldPanel), { ssr: false });
 const AiFieldButton = dynamic(() => import("@/components/ai-field-draft").then((m) => m.AiFieldButton), { ssr: false });
 const AiFieldPanel = dynamic(() => import("@/components/ai-field-draft").then((m) => m.AiFieldPanel), { ssr: false });
 
@@ -788,7 +793,6 @@ export type MasterCRUDConfig = {
 type Row = Record<string, unknown> & { id: string; active?: boolean };
 
 // ข้อความ "ขีดไว้" ที่ถือว่าเท่ากับว่าง (ข้อมูลนำเข้าเก่ามักใส่ขีดแทนค่าว่าง) — ใช้กับตัวแปลภาษา
-const PLACEHOLDER_TEXT = new Set(["-", "--", "—", "–", "n/a", "N/A", "na", "NA", ".", "_"]);
 
 // SWR-lite cache สำหรับ "แถวในตาราง" (client mode) — อยู่ข้ามการสลับโมดูลใน session เดียว
 // เปลี่ยนโมดูลแล้วกลับเข้ามาใหม่ → โชว์ของเดิมทันที (ไม่เห็น "กำลังโหลด" กระพริบ) แล้วแอบโหลดสดเบื้องหลัง
@@ -1120,6 +1124,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   // กันเคส: ระหว่างเปิด drawer มีการแก้ค่าจากที่อื่น (เช่นแนบรูป → ระบบตั้งรูปปกให้)
   // แล้วกดบันทึกฟอร์ม → เดิมส่งทุกฟิลด์ทับ ทำให้ค่าที่เพิ่งเปลี่ยนหายกลับเป็นค่าเก่า
   const baseSnapRef = useRef<Record<string, unknown>>({});
+  const trSyncRef = useRef<Record<string, TextPair>>({});   // คู่ไทย/คำแปลล่าสุดที่แปลในรอบนี้ (key = ช่องคำแปล) — จุดส้ม "ไทยแก้แล้วยังไม่แปลใหม่"
   // ลิงก์ m2m (เช่น แท็ก) ที่โหลดมาตอนเปิด/บันทึกล่าสุด — เทียบกับค่าบนจอ เพื่อรู้ว่า "แก้แท็กในหน้าดูแล้วยังไม่บันทึก"
   const m2mBaseRef = useRef<Record<string, string[]>>({});
   const [m2mVer, setM2mVer] = useState(0);            // ขยับเมื่อ m2mBaseRef เปลี่ยน (ให้จอคำนวณใหม่)
@@ -1675,6 +1680,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   const openEdit = (r: Row) => {
     setEditingId(r.id);
     setFormErr(null); setDirty(false); setModalOpen(true); setDblEditKey(null);
+    trSyncRef.current = {};
     baseSnapRef.current = {};   // เริ่มจับค่าตั้งต้นใหม่ (ใช้ส่งเฉพาะฟิลด์ที่แก้จริงตอนบันทึก)
     m2mBaseRef.current = {}; setM2mVer((v) => v + 1); openIdRef.current = String(r.id);
 
@@ -2473,19 +2479,13 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
         if (!src || PLACEHOLDER_TEXT.has(src)) { skipped++; continue; }
         // "-" / "—" ถือว่าว่าง (ข้อมูลเก่านำเข้ามาแบบขีดไว้) → แปลทับได้เลย
         if (cur && !PLACEHOLDER_TEXT.has(cur) && !opts?.overwrite) { skipped++; continue; }
-        const res = await apiFetch("/api/ai/translate", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ place: "fields", text: src.slice(0, 4000), to }),
-        });
-        const j = await res.json().catch(() => ({})) as { data?: { translated?: string }; translated?: string; error?: string };
-        const out = String(j?.data?.translated ?? j?.translated ?? "").trim();
-        if (!res.ok || j?.error || !out) {
-          failed++;
-          lastErr = j?.error || (res.status === 401 || res.status === 403
-            ? tr("ไม่มีสิทธิ์ใช้ตัวแปลภาษา", "You don't have permission to use the translator")
-            : tr(`แปลไม่สำเร็จ (${res.status})`, `Translation failed (${res.status})`));
-          continue;
-        }
+        let out = "";
+        try {
+          const got = await translateFormText(src, to);
+          // รหัส/ตัวเลข/แบรนด์ไม่ครบ = ไม่ใส่ให้เอง → ให้คนดูด้วยปุ่มแปลรายช่อง
+          if (got.issues.length) { failed++; lastErr = tr(`"${f.label}" ${got.issues.map((i) => issueText(i, tr)).join(" · ")} — กดปุ่มแปลข้างช่องเพื่อดูก่อนใช้`, `"${f.label}" ${got.issues.map((i) => issueText(i, tr)).join(" · ")} — use the button beside the field to review it`); continue; }
+          out = got.text;
+        } catch (e) { failed++; lastErr = e instanceof Error ? e.message : tr("แปลไม่สำเร็จ", "Translation failed"); continue; }
         // โหมด "ดู" ไม่มีปุ่มบันทึก → ต้องเขียนลงระบบทันที ไม่งั้นปิดหน้าแล้วคำแปลหาย
         if (autoSave) {
           const err = await onInlineEdit({ id: editingId } as Row, enKey, out);
@@ -2495,11 +2495,13 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
           setForm((p) => ({ ...p, [enKey]: out }));
           setDirty(true);
         }
+        trSyncRef.current[enKey] = { src, dst: out };
         done++;
       }
       const extra = (skipped ? tr(` · ข้าม ${skipped}`, ` · skipped ${skipped}`) : "")
                   + (failed ? tr(` · ล้มเหลว ${failed}`, ` · failed ${failed}`) : "");
       if (failed && !done) setFormErr(tr(`แปลไม่สำเร็จ ${failed} ช่อง — ${lastErr}`, `Translation failed for ${failed} field(s) — ${lastErr}`));
+      else if (failed) setFormErr(tr(`แปลได้ ${done} ช่อง · อีก ${failed} ช่องยังไม่ได้ใส่ — ${lastErr}`, `Translated ${done}; ${failed} not filled — ${lastErr}`));
       else if (done) flash(autoSave
         ? tr(`แปลและบันทึกแล้ว ${done} ช่อง`, `Translated and saved ${done} field(s)`) + extra
         : tr(`แปลแล้ว ${done} ช่อง`, `Translated ${done} field(s)`) + extra + tr(" — กดบันทึกเพื่อเก็บ", " — press Save to keep it"));
@@ -2592,14 +2594,10 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
     const src = th ? String(form[th.key] ?? "").trim() : "";
     if (!th || !src || PLACEHOLDER_TEXT.has(src)) { notify.error(tr(`ช่อง "${th?.label ?? "ภาษาไทย"}" ยังว่าง — ใส่ภาษาไทยก่อน`, `"${th?.label ?? "Thai"}" is empty — fill the Thai text first`)); return; }
     try {
-      const res = await apiFetch("/api/ai/translate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ place: "fields", text: src.slice(0, 4000), to: "en" }),
-      });
-      const j = await res.json().catch(() => ({})) as { data?: { translated?: string }; translated?: string; error?: string };
-      const out = String(j?.data?.translated ?? j?.translated ?? "").trim();
-      if (!res.ok || j?.error || !out) { notify.error(j?.error || tr(`แปลไม่สำเร็จ (${res.status})`, `Translation failed (${res.status})`)); return; }
+      const { text: out, issues } = await translateFormText(src, "en");
       setForm((p) => ({ ...p, [enKey]: out }));
+      trSyncRef.current[enKey] = { src, dst: out };
+      if (issues.length) { notify.warning(tr(`แปลแล้ว แต่ต้องตรวจก่อนบันทึก: ${issues.map((i) => issueText(i, tr)).join(" · ")}`, `Translated, but check before saving: ${issues.map((i) => issueText(i, tr)).join(" · ")}`)); return; }
       flash(tr("แปลแล้ว — ตรวจคำแล้วกดบันทึก", "Translated — check it, then press Save"));
     } catch (e) {
       notify.error(e instanceof Error ? e.message : tr("แปลไม่สำเร็จ", "Translation failed"));
@@ -3704,6 +3702,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                     className="h-7 px-2.5 rounded-md text-[12px] text-slate-500 hover:bg-sky-50 disabled:opacity-50">
                     <Icon name="refresh" size={14} className="inline-block align-[-2px] mr-1" />{tr("แปลทับ", "Overwrite")}
                   </button>
+                  <AiPriceTag k="ai.translate" place="form" />
                 </div>
               )}
               {!effLangMode.includes("|") && pairFields.some((f) => fieldLang(f.key) === "en") && <span className="text-[11.5px] text-slate-400">{tr("กำลังดูช่องภาษาอังกฤษ · ช่องคำนวณ [EN] สร้างจากช่องอังกฤษให้อัตโนมัติ", "Viewing English fields · [EN] computed fields are built from the English ones")}</span>}
@@ -3725,6 +3724,10 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
           //   สลับได้ทั้งฟอร์ม (ปุ่มบน) หรือทีละช่อง (ปุ่ม TH/EN ข้างหัวข้อ — เจ้าของขอ 2026-10-17 "บางช่องไม่ต้องมี 2 ภาษา")
           //   โหมดคู่ "th|xx" (เจ้าของขอ 2026-11-22) = ช่องไทย + ช่องภาษา xx วางคู่กัน ครึ่งแถวต่อช่อง (มือถือเรียงลงมาเอง)
           const langPair = (f: FieldDef, lang = "en") => String((f.uiStyle as Record<string, unknown> | undefined)?.[`lang_${lang}`] ?? "");
+          /** ไทยแก้แล้วแต่คำแปลยังเป็นของเดิม (เฉพาะตอนแก้ไข) */
+          const isStale = (srcKey: string, dstKey: string) => drawerMode === "edit" && !!editingId && staleTranslation(
+            { src: String(form[srcKey] ?? ""), dst: String(form[dstKey] ?? "") },
+            { src: String(baseSnapRef.current[srcKey] ?? ""), dst: String(baseSnapRef.current[dstKey] ?? "") }, trSyncRef.current[dstKey]);
           const enKeys = new Set(baseVisible.flatMap((f) => LANG_ORDER.map((l) => langPair(f, l))).filter(Boolean));
           const twoCol = effLangMode.includes("|") ? effLangMode.split("|")[1] : null;
           // 📝 ปุ่ม "＋ แทรก" ข้างหัวข้อ (ทะเบียนฟิลด์ ui_style.insert_details) → แทรกช่องไทย + คู่อังกฤษ (ถ้ามี) ในคราวเดียว
@@ -3812,16 +3815,9 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   if (!other) return [{ ...f, labelAddon: <>{btn}{gear}</> }];
                   const half = (x: FieldDef) => ({ ...(x.uiStyle ?? {}), gw: 6 });
                   const empty = !filled(other);
-                  const canTr = empty && canEdit && other.field.type !== "computed" && (f.uiStyle as Record<string, unknown> | undefined)?.lang_translate !== false && String(form[f.key] ?? "").trim() !== "";
                   const otherAddon = <>
                     <LangTag lang={twoCol} />
-                    {canTr && (
-                      <button type="button" disabled={translating} onClick={(e) => { e.preventDefault(); e.stopPropagation(); void translateAll({ onlyKey: f.key, to: twoCol }); }}
-                        title={tr(`แปลช่องนี้จากภาษาไทยเป็น${langName(twoCol)}`, `Translate this field from Thai to ${langName(twoCol)}`)}
-                        className="ml-1.5 inline-flex items-center rounded border border-sky-200 bg-sky-50 px-1.5 py-[2px] align-middle text-[10px] font-medium text-sky-700 hover:bg-sky-100 disabled:opacity-50">
-                        {translating ? tr("กำลังแปล…", "Translating…") : tr("แปลช่องนี้", "Translate")}
-                      </button>
-                    )}
+                    {isStale(f.key, other.key) && <StaleDot />}
                     {other.field.type === "computed" && empty && <span className="ml-1.5 align-middle text-[10px] font-normal text-slate-400">{tr("สร้างอัตโนมัติเมื่อมีช่องภาษานี้", "Built automatically once this language is filled")}</span>}
                   </>;
                   return [
@@ -3838,6 +3834,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 const cur = fallback ? undefined : cur0;
                 const gear = namePartsBtn(f, en);
                 const pill = <LangPill mode={cur ? m : "th"} langs={["th", ...pairs.map((p) => p.l)]} filled={Object.fromEntries(pairs.map((p) => [p.l, filled(p)]))}
+                  stale={Object.fromEntries(pairs.map((p) => [p.l, isStale(f.key, p.key)]))}
                   onChange={(nm) => setLangField((p) => ({ ...p, [f.key]: nm }))} />;
                 const addon = <>{pill}{btn}{gear}</>;
                 return !cur
@@ -3857,14 +3854,15 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
               belowAddon: drawerMode === "view" ? undefined : <PlatformTextCheck text={val} kind={kind} lang={lang} part="marks" /> };
           }
           // ✨ ปุ่ม "AI คิด" รายช่อง + กล่องผลใต้ช่อง (components/ai-field-draft · เจ้าของสั่ง 2027-01-01) — ช่องอังกฤษที่มานั่งแทน = ช่องไทยตัวเดียวกัน
-          if (config.aiProductDetail && editingId && canEdit && can("ai.caption")) {
-            const recId = String(editingId);
+          if (canEdit || !editingId) {
+            const recId = editingId ? String(editingId) : null;
             const canWrite = (k: string) => effectiveFields.some((x) => x.key === k && !x.readonly && x.type !== "computed");
             const applyAi = async (patch: Record<string, unknown>): Promise<boolean> => {
-              const now = drawerNow.current;
+              const now = { id: drawerNow.current.id ? String(drawerNow.current.id) : null, mode: drawerNow.current.mode };
               // ใส่ในฟอร์มแก้ไขแล้วเปลี่ยนไปสินค้าอื่น = ไม่รู้ว่าของเดิมถูกบันทึกหรือยัง → ไม่เขียนทับเอง
               if (now.id !== recId && drawerMode === "edit") { fail(tr("เปลี่ยนไปสินค้าอื่นแล้ว จึงไม่ได้แก้ให้", "You moved to another product, so nothing was changed")); return false; }
-              if (now.id === recId && now.mode === "edit") { updateForm(patch); return true; }
+              if (now.id === recId && (now.mode === "edit" || !recId)) { updateForm(patch); return true; }
+              if (!recId) return false;
               try {
                 const res = await apiFetch(`${apiBase}${config.apiPath}/${recId}`, {
                   method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...patch, actor: user?.name }),
@@ -3876,7 +3874,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
               setRows((prev) => prev.map((r) => (r.id === recId ? ({ ...r, ...patch } as Row) : r)));
               return true;
             };
-            for (let i = 0; i < visibleFields.length; i++) {
+            if (recId && config.aiProductDetail && can("ai.caption")) for (let i = 0; i < visibleFields.length; i++) {
               const vf = visibleFields[i];
               if (twoCol && enKeys.has(vf.key)) continue;
               const key = AI_FIELD_PARTS[vf.key] ? vf.key : Object.keys(AI_FIELD_PARTS).find((k) => LANG_ORDER.some((l) => { const b = baseVisible.find((x) => x.key === k); return !!b && langPair(b, l) === vf.key; }));
@@ -3885,6 +3883,32 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
               visibleFields[i] = { ...vf,
                 labelAddon: <>{vf.labelAddon}<AiFieldButton {...common} /></>,
                 belowAddon: <>{vf.belowAddon}<AiFieldPanel {...common} canWrite={canWrite} savesNow={drawerMode === "view"} apply={applyAi} /></> };
+            }
+            // 🌐 ปุ่มแปลรายช่อง (components/field-translate · แบบ A 2027-01-01) — ช่องแปล = "แปลจากไทย" · ช่องไทยที่มีอังกฤษ = "แปลจากอังกฤษ"
+            for (let i = 0; i < visibleFields.length; i++) {
+              const vf = visibleFields[i];
+              const srcOf = enKeys.has(vf.key) ? baseVisible.find((x) => LANG_ORDER.some((l) => langPair(x, l) === vf.key)) : undefined;
+              const thField = srcOf ?? vf;
+              if ((thField.uiStyle as Record<string, unknown> | undefined)?.lang_translate === false || !canWrite(vf.key)) continue;
+              const to = srcOf ? LANG_ORDER.find((l) => langPair(srcOf, l) === vf.key)! : "th";
+              const srcKey = srcOf ? srcOf.key : langPair(vf, "en");
+              const src = srcKey ? String(form[srcKey] ?? "").trim() : "";
+              if (isBlankText(src) || (!srcOf && twoCol)) continue;
+              const mode = drawerMode;
+              const tp = {
+                id: `${config.moduleKey ?? config.apiPath}:${recId ?? "new"}:${vf.key}`, to, src, fromLabel: srcOf ? tr("ไทย", "Thai") : tr("อังกฤษ", "English"), savesNow: !!recId && mode === "view",
+                current: () => ((drawerNow.current.id ? String(drawerNow.current.id) : null) === recId && drawerNow.current.mode === mode ? String(formRef.current[vf.key] ?? "") : null),
+                apply: async (text: string) => {
+                  const before = trSyncRef.current[vf.key];
+                  const undoing = before?.dst !== undefined && String(formRef.current[vf.key] ?? "") === before.dst && text !== before.dst;
+                  const ok = await applyAi({ [vf.key]: text });
+                  if (ok && srcOf) { if (undoing) delete trSyncRef.current[vf.key]; else trSyncRef.current[vf.key] = { src, dst: text }; }
+                  return ok;
+                },
+              };
+              visibleFields[i] = { ...vf,
+                labelAddon: <>{vf.labelAddon}<TranslateFieldButton {...tp} /></>,
+                belowAddon: <>{vf.belowAddon}<TranslateFieldPanel {...tp} /></> };
             }
           }
           // 🕘 ไอคอนประวัติรายช่อง (ของกลาง components/field-history) — ทุกช่องในทะเบียน lib/history-fields · ปิดรายช่อง ui_style.history = false
@@ -4763,7 +4787,12 @@ function InfoTip({ tip }: { tip: string }) {
 
 // ปุ่มสลับภาษารายช่อง TH | EN ข้างหัวข้อ (เฉพาะช่องที่ตั้งคู่อังกฤษ ui_style.lang_en) · จุดเขียว = มีภาษาอังกฤษแล้ว
 //   ภาษาเพิ่ม (ญี่ปุ่น ฯลฯ) ตามทะเบียน lib/record-translations — ช่องไทยตั้ง ui_style.lang_<ภาษา>
-function LangPill({ mode, langs, filled, onChange }: { mode: string; langs: string[]; filled: Record<string, boolean>; onChange: (m: string) => void }) {
+/** จุดส้ม = ไทยแก้แล้ว แต่ภาษานี้ยังเป็นคำแปลเดิม */
+const staleHint = () => tr("ไทยแก้แล้ว แต่ภาษานี้ยังเป็นคำแปลเดิม", "Thai was edited, but this is still the old translation");
+function StaleDot() {
+  return <span role="img" aria-label={staleHint()} title={staleHint()} data-lang-stale className="ml-1 inline-block h-2 w-2 rounded-full bg-amber-500 align-middle" />;
+}
+function LangPill({ mode, langs, filled, stale = {}, onChange }: { mode: string; langs: string[]; filled: Record<string, boolean>; stale?: Record<string, boolean>; onChange: (m: string) => void }) {
   return (
     <span className="ml-1.5 inline-flex align-middle overflow-hidden rounded border border-slate-200 text-[10px] font-semibold leading-none" data-lang-pill>
       {langs.map((m, i) => (
@@ -4772,7 +4801,7 @@ function LangPill({ mode, langs, filled, onChange }: { mode: string; langs: stri
           title={m === "th" ? tr("ดูช่องนี้เป็นภาษาไทย", "Show this field in Thai") : filled[m] ? tr(`ดูช่องนี้เป็น${langName(m)}`, `Show this field in ${langName(m)}`) : tr(`ดูช่องนี้เป็น${langName(m)} (ยังว่าง)`, `Show this field in ${langName(m)} (empty)`)}
           className={`px-1.5 py-[3px] ${i > 0 ? "border-l border-slate-200" : ""} ${mode === m ? "bg-indigo-50 text-indigo-700" : "bg-white text-slate-400 hover:text-slate-600"}`}>
           {m === "th" ? "TH" : m === "en" ? "EN" : langShort(m)}
-          {m !== "th" && <span className={`ml-0.5 ${filled[m] ? "text-emerald-500" : "text-slate-300"}`}>•</span>}
+          {m !== "th" && (stale[m] ? <StaleDot /> : <span className={`ml-0.5 ${filled[m] ? "text-emerald-500" : "text-slate-300"}`}>•</span>)}
         </button>
       ))}
     </span>

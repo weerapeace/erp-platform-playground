@@ -1,6 +1,7 @@
 /**
  * POST /api/ai/translate — แปลข้อความ ไทย↔อังกฤษ
- * body: { text, to? }   คืน: { data: { translated, target, engine } }
+ * body: { text, to?, place? }   คืน: { data: { translated, target, engine, issues, calls } }
+ *   issues = รหัส/ตัวเลข/แบรนด์/บรรทัดที่ไม่ตรงกับต้นฉบับหลังให้ AI แก้แล้ว 1 รอบ (lib/field-translate) · calls = จำนวนครั้งที่เรียก AI
  * body: { texts[], to? } คืน: { data: { translated_list, target, engine } }  ← ชุดเดียวหลายข้อความ
  *   engine: "free" = ใช้ Google ฟรีอย่างเดียว ไม่เรียก GPT (โหมดแปลโน้ตบรีฟในป๊อปโพสต์) · "cf" = Cloudflare ฟรีก่อน ตกไป Google (ไม่เรียก GPT)
  *   kind: "colors" = ชื่อสีสินค้า (ทะเบียนสี) — แปลเป็นชื่อสีแบบแบรนด์แฟชั่น
@@ -18,12 +19,28 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { loadPromptRows, openAiKey, pickJobPrompt, TRANSLATE_KEY } from "@/lib/ai-caption";
 import { aiAvailable, aiChat, getAiFor, type UseCtx } from "@/lib/paid-services-server";
 import { resolvePlace } from "@/lib/paid-services";
+import { claudeKey } from "@/lib/claude-ai";
+import { brandsIn, issuesForAi, translationIssues, TRANSLATE_MAX_CHARS } from "@/lib/field-translate";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import { EXTRA_LANGS } from "@/lib/record-translations";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 const MODEL = "@cf/meta/llama-3.1-8b-instruct";
+/** มีรหัส AI แบบจ่ายเงินตัวใดตัวหนึ่ง (GPT หรือ Claude) */
+const hasAiKey = () => !!(openAiKey() || claudeKey());
+
+// ชื่อแบรนด์ที่ห้ามแปล/สะกดใหม่ — จำ 10 นาที · อ่านไม่ได้ = ไม่ตรวจแบรนด์ (ยังแปลได้)
+let brandCache: { at: number; names: string[] } | null = null;
+async function brandNames(): Promise<string[]> {
+  if (brandCache && Date.now() - brandCache.at < 600_000) return brandCache.names;
+  const { data, error } = await supabaseAdmin().from("brands").select("name");
+  if (error) return brandCache?.names ?? [];
+  const names = ((data ?? []) as { name: string | null }[]).map((b) => String(b.name ?? "").trim()).filter(Boolean);
+  brandCache = { at: Date.now(), names };
+  return names;
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -87,7 +104,7 @@ async function translateBatch(list: string[], to: string | undefined, kind: "lab
     }
   }
 
-  if (openAiKey() && !free && (await aiAvailable("ai.translate", ctx))) {   // ปิดในศูนย์ AI/API (ทั้งหมด/รายที่) หรือเกินงบ = ข้ามไปตัวแปลฟรี
+  if (hasAiKey() && !free && (await aiAvailable("ai.translate", ctx))) {   // ปิดในศูนย์ AI/API (ทั้งหมด/รายที่) หรือเกินงบ = ข้ามไปตัวแปลฟรี
     try {
       const style = pickJobPrompt(await loadPromptRows(), null, TRANSLATE_KEY);
       // labels  = ชื่อช่องในฟอร์ม (สั้น ตรงตัว) — ส่งทีละบรรทัดมีเลขกำกับ
@@ -165,25 +182,39 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const text = (body.text ?? "").trim();
   if (!text) return NextResponse.json({ error: "no text" }, { status: 400 });
-  if (text.length > 4000) return NextResponse.json({ error: "ข้อความยาวเกินไป (จำกัด 4000 ตัวอักษร)" }, { status: 400 });
+  if (text.length > TRANSLATE_MAX_CHARS) return NextResponse.json({ error: `ข้อความยาวเกินไป (จำกัด ${TRANSLATE_MAX_CHARS} ตัวอักษร)` }, { status: 400 });
+  const brands = brandsIn(text, await brandNames().catch(() => []));
+  const issuesOf = (out: string) => translationIssues(text, out, brands);
 
   // to = "en"/"th" บังคับปลายทาง (เช่น จีน→อังกฤษ) · ไม่ส่ง = ตรวจเอง (ไทย→อังกฤษ, อื่น→ไทย)
   const { tlCode, target } = pickTarget(text, body.to);
 
   // 0) GPT ก่อน (คุณภาพดีสุด — เรียบเรียงใหม่ให้อ่านลื่น ไม่แปลตรงตัวแบบเครื่องแปล)
   //    ราคา ~0.02 บาท/ช่องข้อความยาว · สไตล์การแปลตั้งเองได้ที่ทะเบียน prompt (platform = "translate")
-  if (body.engine !== "cf" && openAiKey() && (await aiAvailable("ai.translate", ctx))) {   // engine "cf" = ไม่ใช้ GPT
+  if (body.engine !== "cf" && hasAiKey() && (await aiAvailable("ai.translate", ctx))) {   // engine "cf" = ไม่ใช้ GPT
     try {
       const style = pickJobPrompt(await loadPromptRows(), null, TRANSLATE_KEY);
       const sys = [
         `You are a professional translator for a Thai e-commerce/ERP system. Translate the user's text into ${target}.`,
         "Keep proper nouns, URLs, product codes (SKU), and brand names unchanged. Preserve line breaks and any leading '- ' bullets.",
+        "Copy every number exactly as digits (sizes, weights, quantities, years) and keep exactly the same number of lines, including blank lines.",
+        brands.length ? `Brand names in this text: ${brands.join(", ")}.` : "",
         style || "Write naturally for online shoppers — do not translate word-for-word; rephrase so it reads like it was written in the target language. Do not add facts that are not in the source.",
         'Reply as JSON: {"translated":"..."} with no other keys.',
-      ].join(" ");
-      const out = await aiChat("ai.translate", sys, [{ type: "text", text }], 1500, undefined, ctx);
-      const translated = String(out?.translated ?? "").trim();
-      if (translated) return NextResponse.json({ data: { translated, target, engine: "gpt" }, error: null });
+      ].filter(Boolean).join(" ");
+      const maxTokens = Math.min(16_000, Math.max(1500, text.length * 2));
+      const ask = async (fix = "") => String((await aiChat("ai.translate", fix ? `${sys} ${fix}` : sys, [{ type: "text", text }], maxTokens, undefined, ctx))?.translated ?? "").trim();
+      let translated = await ask();
+      if (translated) {
+        let issues = issuesOf(translated), calls = 1;
+        // รหัส/ตัวเลข/แบรนด์/บรรทัดไม่ครบ → ให้แก้เองอีก 1 รอบ · เอาฉบับที่ผิดน้อยกว่า · ยังไม่ครบ = ส่งรายการเตือนกลับไป
+        if (issues.length) {
+          const again = await ask(issuesForAi(issues)).catch(() => "");
+          calls = 2;
+          if (again) { const left = issuesOf(again); if (left.length < issues.length) { translated = again; issues = left; } }
+        }
+        return NextResponse.json({ data: { translated, target, engine: "gpt", issues, calls }, error: null });
+      }
     } catch { /* ตกไปใช้ตัวถัดไป — ห้ามพังเงียบ */ }
   }
 
@@ -199,14 +230,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         max_tokens: 1024,
       });
       const translated = String(out?.response ?? "").trim();
-      if (translated) return NextResponse.json({ data: { translated, target, engine: "cf" }, error: null });
+      if (translated) return NextResponse.json({ data: { translated, target, engine: "cf", issues: issuesOf(translated), calls: 0 }, error: null });
     } catch { /* ตกไปใช้ตัวสำรองด้านล่าง */ }
   }
 
   // 2) ตัวสำรองฟรี (Google) — ทำงานได้แม้ไม่มี key ใด ๆ · แปลตรงตัว ไม่เรียบเรียง
   try {
     const translated = await googleTranslate(text, tlCode);
-    if (translated) return NextResponse.json({ data: { translated, target, engine: "google" }, error: null });
+    if (translated) return NextResponse.json({ data: { translated, target, engine: "google", issues: issuesOf(translated), calls: 0 }, error: null });
     return NextResponse.json({ error: "แปลไม่สำเร็จ" }, { status: 502 });
   } catch (e) {
     return NextResponse.json({ error: `แปลไม่สำเร็จ: ${(e as Error).message}` }, { status: 500 });

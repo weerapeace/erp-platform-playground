@@ -35,6 +35,7 @@ import { AttrDefaultsDialog } from "@/components/platform-catalog/attr-defaults-
 import { AttrSuggestButtons, AttrSuggestPanel, applyAttrHits, fetchAiAttrHits, useAttrSuggest, type AttrSuggestSource } from "@/components/platform-catalog/attr-suggest-box";
 import { ListingVariantTable, NO_VARIANT_EDIT, type VariantEdit, type VariantTableRow } from "@/components/platform-listing/listing-variant-table";
 import { ListingDescriptionBox } from "@/components/platform-listing/listing-description-box";
+import { DraftTranslate } from "@/components/field-translate";
 import { ShopAccountLine, ShopBrandEditor } from "@/components/platform-listing/shop-brand-editor";
 import type { ShopAccount } from "@/lib/shop-host-brand";
 import { useT } from "@/components/i18n";
@@ -166,6 +167,7 @@ export function LazadaCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
             {opts.multiline
               ? <textarea value={val} onChange={(e) => setVal(e.target.value)} rows={6} placeholder={opts.placeholder} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
               : <input value={val} onChange={(e) => setVal(e.target.value)} placeholder={opts.placeholder} className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />}
+            {k === "name" && <DraftTranslate value={val} onUse={setVal} />}
             <div className="flex gap-1.5">
               <button type="button" disabled={saving} onClick={() => opts.save(val)} className="h-7 rounded-md bg-violet-600 px-2 text-xs text-white hover:bg-violet-700 disabled:opacity-50">{t("บันทึกลงร่าง Lazada", "Save to Lazada draft")}</button>
               <button type="button" onClick={() => setEdit(null)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>

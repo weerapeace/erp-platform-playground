@@ -32,6 +32,7 @@ import { CACHE_POINT, claudeChatRaw, claudeKey } from "@/lib/claude-ai";
 import {
   TRANSCRIBE_CHOICES, accessAllowed, accessDeniedMessage, followsMain, followsRead, budgetOverMessage, budgetState, callCostThb, callsFromThb, cleanAccess, cleanBudget, countCap, countQuotaOverMessage, DEFAULT_CALL_TOKENS, effectiveChoice, PAID_ACCESS_KEY, quotaUnit, type CallTokens, type ServiceAccess, estimateCostThb, monthKeyBangkok, WEB_SEARCH_CALL_THB, monthStartBangkokIso, paidService, PAID_BUDGET_ALERT_KEY, PAID_BUDGET_KEY,
   placeKey, resolvePlace, serviceBudgetOverMessage, serviceBudgetState, serviceOffMessage, splitPlaceKey, userBudgetOverMessage, userBudgetState, userCap, type PaidBudget,
+  placeDefaultModel,
 } from "@/lib/paid-services";
 
 export type ServiceSetting = { key: string; enabled: boolean; model: string | null; provider: string | null };
@@ -227,7 +228,7 @@ export async function effectiveModel(key: string, fallback?: string | null, plac
   const svc = paidService(key);
   const main = followsMain(svc) ? (await loadMainSetting()).model : null;
   const read = followsRead(svc) ? (await loadReadSetting()).model : null;
-  return (p ? settings.get(placeKey(key, p))?.model : null) || settings.get(key)?.model || main || read || fallback || null;
+  return (p ? settings.get(placeKey(key, p))?.model : null) || settings.get(key)?.model || placeDefaultModel(key, p) || main || read || fallback || null;
 }
 
 /** งานนี้วิ่งบน Claude จริงไหม (รุ่นที่ตั้งเป็น Claude + ใส่รหัสแล้ว) — จ่ายจากเครดิต ไม่กินงบเงินบาท */
@@ -414,7 +415,7 @@ async function guardedGpt<T>(
   const place = resolvePlace(key, ctx?.place);
   const svc = paidService(key);
   const useModel = ctx?.forceModel || (place ? settings.get(placeKey(key, place))?.model : null) || settings.get(key)?.model
-    || (followsMain(svc) ? main.model : null) || (followsRead(svc) ? read.model : null) || model;
+    || placeDefaultModel(key, place) || (followsMain(svc) ? main.model : null) || (followsRead(svc) ? read.model : null) || model;
   try {
     // ระดับการคิด: ฟีเจอร์ขอเอง (เช่น ผู้ช่วยเสียงขอ "low" ให้ตอบไว) → ระดับของรุ่นหลักที่ศูนย์ AI
     const r = await run(useModel, ctx?.effort ?? main.effort, userId);

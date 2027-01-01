@@ -14,6 +14,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
+import { DraftTranslate } from "@/components/field-translate";
 import { sanitizeRichHtml } from "@/lib/sanitize-html";
 import { ListingImageGrid, ListingImagePicker, listingImgSrc, useSystemImages } from "@/components/platform-catalog/listing-images";
 
@@ -67,6 +68,7 @@ export function ListingDescriptionBox({ platformName, text, html, src, canEdit, 
         <div className="space-y-1.5">
           <textarea ref={ta} value={val} onChange={(e) => setVal(e.target.value)} autoFocus placeholder={t("พิมพ์รายละเอียด — กด Enter ขึ้นบรรทัดใหม่ได้ตามต้องการ", "Type the description — press Enter for a new line")}
             className="block min-h-[10rem] w-full resize-y whitespace-pre-wrap rounded-lg border border-violet-300 px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere] focus:outline-none focus:ring-1 focus:ring-violet-400" />
+          <DraftTranslate value={val} onUse={setVal} />
           <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" disabled={saving || over || (required && !val.trim())} onClick={() => { onSave(val); setEditing(false); }} className="h-7 rounded-md bg-violet-600 px-2 text-xs text-white hover:bg-violet-700 disabled:opacity-50">{t(`บันทึกลงร่าง ${platformName}`, `Save to ${platformName} draft`)}</button>
             <button type="button" onClick={() => { setEditing(false); setVal(text); }} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>

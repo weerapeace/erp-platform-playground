@@ -22,6 +22,7 @@ import { PlatformCategoryPicker } from "@/components/platform-category-picker";
 import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
+import { DraftTranslate } from "@/components/field-translate";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl, avatarSrc } from "@/lib/r2-image";
@@ -216,6 +217,7 @@ export function LineCreatePreviewEditor({ parentId, canEdit, canEditPrice, onLoa
               onKeyDown={(e) => { if (e.key === "Enter") saveField(); if (e.key === "Escape") setEdit(null); }}
               placeholder={k === "weight" ? t("กิโลกรัม เช่น 0.35 · ว่าง = ใช้น้ำหนักในระบบ", "Kilograms, e.g. 0.35 · empty = use system weight") : ""} className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />
         ) : <div className={bad ? "text-rose-700" : "break-words"}>{value}</div>}
+        {edit === k && (k === "name" || k === "desc") && <div className="mt-1.5"><DraftTranslate value={val} onUse={setVal} /></div>}
         <div className="mt-0.5 text-[11px] text-slate-400">{t("มาจาก:", "Source:")} {src}</div>
       </div>
       {canEdit && (edit === k ? (

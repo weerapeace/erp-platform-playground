@@ -68,7 +68,7 @@ export function shortModelLabel(model: string | null | undefined): string {
  *   ฟีเจอร์ AI ใหม่ห้ามเพิ่มที่นี่ — ต้องวาง <AiPriceTag k="…" /> ข้างปุ่มเลย (เทสต์บังคับ)
  */
 export const AI_PRICE_TAG_PENDING: readonly string[] = [
-  "ai.translate", "ai.voice_assistant", "ai.caption", "ai.mass_plan", "ai.marketing_weekly", "ai.brand_profile",
+  "ai.voice_assistant", "ai.caption", "ai.mass_plan", "ai.marketing_weekly", "ai.brand_profile",
   "ai.tag_setup", "ai.desc_highlights", "ai.swatch_read", "ai.studio_read_image", "ai.studio_copy", "ai.studio_copy_sets", "ai.count_voice_fill",
   "ai.attr_fill", "ai.seller_bill", "ai.seller_bill_image", "ai.delivery_bill", "ai.design_line", "ai.design_idea", "ai.order_capture",
   "ai.gift_card", "ai.review_reply", "ai.review_issues", "ai.work_log", "ai.bag_draft", "ai.pattern_label", "ai.note_dims", "ai.bom_draft_chat",
