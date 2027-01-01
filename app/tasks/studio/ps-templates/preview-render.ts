@@ -1,0 +1,143 @@
+/**
+ * 🖼 ประกอบภาพตัวอย่างเทมเพลต Photoshop บนเว็บ จากชิ้นส่วนที่ส่งออกจาก PSD จริง (PreviewDoc)
+ *   รูป = วางตามมุมช่องจริง + ตารางสี (LUT) จากชั้นปรับสีใน PSD · คำที่แก้ = วาดใหม่ด้วยฟอนต์เว็บในกรอบเดิม · สีหลัก = ย้อมชิ้นที่ชื่อมี {สีหลัก}
+ *   ใกล้เคียง ไม่เหมือนเป๊ะ — ไฟล์จริงทำใน Photoshop
+ */
+import { coverRect, type PreviewDoc, type PvPart, type PvText } from "@/lib/studio-psd-templates";
+
+const imgs = new Map<string, Promise<HTMLImageElement>>();
+function loadImg(src: string): Promise<HTMLImageElement> {
+  let p = imgs.get(src);
+  if (!p) {
+    if (imgs.size > 160) imgs.clear();
+    p = new Promise((ok, no) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = () => { imgs.delete(src); no(new Error("image")); }; i.src = src; });
+    imgs.set(src, p);
+  }
+  return p;
+}
+function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  const g = c.getContext("2d", { willReadFrequently: false });
+  if (!g) throw new Error("canvas");
+  return [c, g];
+}
+let fontsLoaded = new Set<string>();
+async function loadFonts(css: string | null, texts: PvText[]) {
+  if (!css?.startsWith("https://fonts.googleapis.com/")) return;
+  if (!fontsLoaded.has(css)) {
+    fontsLoaded = new Set(fontsLoaded).add(css);
+    await new Promise<void>((ok) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = css; l.onload = () => ok(); l.onerror = () => ok(); document.head.appendChild(l); });
+  }
+  await Promise.all(texts.map((t) => document.fonts.load(fontOf(t, 60), t.sample || "A").catch(() => null)));
+}
+const fontOf = (t: PvText, size: number) => `${t.italic ? "italic " : ""}${t.weight} ${size}px "${t.font}", "Kanit", serif`;
+
+/** ตารางสี 16×16×16 (แผ่น 4×4) แบบไล่ระดับนุ่ม */
+export function applyLut(px: Uint8ClampedArray, lut: Uint8ClampedArray): void {
+  const at = (r: number, g: number, b: number) => (((b >> 2) * 16 + g) * 64 + (b & 3) * 16 + r) * 4;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i] / 17, g = px[i + 1] / 17, b = px[i + 2] / 17;
+    const r0 = r | 0, g0 = g | 0, b0 = b | 0, r1 = Math.min(15, r0 + 1), g1 = Math.min(15, g0 + 1), b1 = Math.min(15, b0 + 1);
+    const fr = r - r0, fg = g - g0, fb = b - b0;
+    const a = at(r0, g0, b0), c1 = at(r1, g0, b0), c2 = at(r0, g1, b0), c3 = at(r1, g1, b0), c4 = at(r0, g0, b1), c5 = at(r1, g0, b1), c6 = at(r0, g1, b1), c7 = at(r1, g1, b1);
+    for (let k = 0; k < 3; k++) {
+      const x0 = lut[a + k] * (1 - fr) + lut[c1 + k] * fr, x1 = lut[c2 + k] * (1 - fr) + lut[c3 + k] * fr;
+      const y0 = lut[c4 + k] * (1 - fr) + lut[c5 + k] * fr, y1 = lut[c6 + k] * (1 - fr) + lut[c7 + k] * fr;
+      px[i + k] = (x0 * (1 - fg) + x1 * fg) * (1 - fb) + (y0 * (1 - fg) + y1 * fg) * fb;
+    }
+  }
+}
+
+/** ตัวหนังสือที่แก้คำ → วาดในกรอบเดิม: สูงตัวอักษรเท่าเดิม · หัวเรื่อง/สติกเกอร์ยืดหดให้พอดีความกว้างเดิม (เหมือนสคริปต์ใน Photoshop) */
+function drawText(g: CanvasRenderingContext2D, t: PvText, words: string, color: string, bare: boolean) {
+  const th = (t.rot * Math.PI) / 180, cos = Math.abs(Math.cos(th)), sin = Math.abs(Math.sin(th)), det = cos * cos - sin * sin;
+  const [bx, by, bw, bh] = t.box;
+  const w = Math.abs(det) < 0.2 ? bw : (bw * cos - bh * sin) / det, h = Math.abs(det) < 0.2 ? bh : (bh * cos - bw * sin) / det;
+  const meas = (str: string) => {
+    g.font = fontOf(t, 100); g.textAlign = "left"; g.textBaseline = "alphabetic";
+    const ls = str.split("\n").map((l) => ({ l, m: g.measureText(l || " ") }));
+    const wid = Math.max(...ls.map((x) => x.m.actualBoundingBoxRight + x.m.actualBoundingBoxLeft));
+    return { ls, wid, up: ls[0].m.actualBoundingBoxAscent, down: ls[ls.length - 1].m.actualBoundingBoxDescent, cap: g.measureText("H").actualBoundingBoxAscent };
+  };
+  const a = meas(t.sample), b = meas(words);
+  // ขนาดจากความกว้างของคำเดิม (แม่นกว่าความสูง) · ความสูงบรรทัดจากกรอบเดิม
+  const size = a.wid > 0 ? w / a.wid : 1;
+  const sy = t.lines === 1 && a.up + a.down > 0 ? Math.min(2.2, h / (a.up + a.down)) : size;
+  const lead = t.lines > 1 ? (h / sy - a.up - a.down) / (t.lines - 1) : 110;
+  let kx = size, ky = sy;
+  if (t.fit && b.wid > 0) { const k = Math.min(w / (b.wid * size), 1.35); kx *= k; ky *= k; }
+  const W = b.wid * kx, H = (b.up + b.down + lead * (b.ls.length - 1)) * ky;
+  g.save();
+  g.translate(bx + bw / 2, by + bh / 2); g.rotate(th);
+  const x0 = t.anchor === "center" ? -W / 2 : t.anchor === "right" ? w / 2 - W : -w / 2, y0 = t.lines > 1 || b.ls.length > 1 ? -h / 2 : -H / 2;
+  g.translate(x0, y0); g.scale(kx, ky); g.font = fontOf(t, 100);
+  b.ls.forEach(({ l, m }, i) => {
+    const lw = m.actualBoundingBoxRight + m.actualBoundingBoxLeft, x = (t.align === "center" ? (b.wid - lw) / 2 : 0) + m.actualBoundingBoxLeft, y = b.up + i * lead;
+    if (!bare && t.shadow) { g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 14; g.shadowOffsetY = 5; }
+    if (!bare && t.stroke) { g.lineJoin = "round"; g.strokeStyle = t.stroke.color; g.lineWidth = (t.stroke.w * (t.outline ? 1 : 2)) / Math.sqrt(Math.abs(kx * ky)); g.strokeText(l, x, y); g.shadowColor = "transparent"; }
+    if (bare || !t.outline) { g.fillStyle = color; g.fillText(l, x, y); }
+    g.shadowColor = "transparent";
+  });
+  g.restore();
+}
+
+export type RenderInput = { photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null };
+
+/** วาดลงผืนผ้าใบ out · เรียกซ้ำได้ (ส่ง alive = false เมื่อมีรอบใหม่) · คืนเลขช่องรูปที่โหลดไม่ได้ */
+export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: RenderInput, alive: () => boolean): Promise<string[]> {
+  const texts = doc.layers.flatMap((l) => (l.t === "art" ? [l.text] : [l.mask?.text])).filter((x): x is PvText => !!x);
+  const changed = (x?: PvText) => !!x && v.words[x.id] != null && v.words[x.id] !== x.sample;
+  if (texts.some(changed)) await loadFonts(doc.fontsCss, texts.filter(changed));
+  const color = v.color && v.color !== v.defaultColor ? v.color : null, bad: string[] = [];
+  const parts = doc.layers.flatMap((l) => (l.t === "art" ? [l.src] : [l.mask?.src, l.t === "photo" ? l.lut : undefined])).filter((x): x is string => !!x);
+  await Promise.all(parts.map(loadImg));
+  const photo = new Map<string, HTMLImageElement>();
+  await Promise.all([...new Set(doc.layers.filter((l) => l.t === "photo").map((l) => (l as { slot: string }).slot))].map(async (n) => {
+    try { photo.set(n, await loadImg(v.photos[n] || doc.samples[n])); } catch { bad.push(n); photo.set(n, await loadImg(doc.samples[n])); }
+  }));
+  if (!alive()) return bad;
+  const [buf, g] = canvas(doc.w, doc.h);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h);
+  const graded = new Map<string, HTMLCanvasElement>();
+  const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, v.words[(p.text as PvText).id], "#000", true); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };
+  for (const l of doc.layers) {
+    if (l.t === "art") {
+      const [c, k] = canvas(doc.w, doc.h);
+      if (changed(l.text)) drawText(k, l.text as PvText, v.words[(l.text as PvText).id], (l.main && color) || (l.text as PvText).color, false);
+      else {
+        k.drawImage(await loadImg(l.src), l.x, l.y, l.w, l.h);
+        // ตัวอักษรที่มีขอบสติกเกอร์ ข้างในถูกรูปทับอยู่แล้ว ไม่ต้องย้อม (ไม่งั้นขอบขาวเปลี่ยนสี)
+        if (l.main && color && !l.text?.stroke) { k.globalCompositeOperation = "source-in"; k.fillStyle = color; k.fillRect(0, 0, doc.w, doc.h); }
+      }
+      g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend; g.drawImage(c, 0, 0);
+    } else if (l.t === "photo") {
+      const q = l.quad, w = Math.hypot(q[2] - q[0], q[3] - q[1]), h = Math.hypot(q[6] - q[0], q[7] - q[1]);
+      const key = `${l.slot}|${l.lut ? l.lut.length + l.lut.slice(-80) : ""}`;
+      let src = graded.get(key);
+      if (!src) {
+        const im = photo.get(l.slot) as HTMLImageElement, W = Math.min(1100, Math.round(w)), H = Math.round((W * h) / w);
+        const [pc, pg] = canvas(W, H), r = coverRect(im.naturalWidth, im.naturalHeight, W, H);
+        pg.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H);
+        if (l.lut) {
+          const [, lg] = canvas(64, 64); lg.drawImage(await loadImg(l.lut), 0, 0);
+          const d = pg.getImageData(0, 0, W, H); applyLut(d.data, lg.getImageData(0, 0, 64, 64).data); pg.putImageData(d, 0, 0);
+        }
+        src = pc; graded.set(key, pc);
+      }
+      const [c, k] = canvas(doc.w, doc.h);
+      k.setTransform((q[2] - q[0]) / src.width, (q[3] - q[1]) / src.width, (q[6] - q[0]) / src.height, (q[7] - q[1]) / src.height, q[0], q[1]);
+      k.drawImage(src, 0, 0); k.setTransform(1, 0, 0, 1, 0, 0);
+      if (l.mask) { const [mc, mk] = canvas(doc.w, doc.h); await shape(mk, l.mask); k.globalCompositeOperation = "destination-in"; k.drawImage(mc, 0, 0); }
+      g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.drawImage(c, 0, 0);
+    } else {
+      const [c, k] = canvas(doc.w, doc.h);
+      await shape(k, l.mask); k.globalCompositeOperation = "source-in"; k.fillStyle = v.color || v.defaultColor || "#1e6fe0"; k.fillRect(0, 0, doc.w, doc.h);
+      g.globalAlpha = l.opacity; g.globalCompositeOperation = l.blend; g.drawImage(c, 0, 0);
+    }
+    if (!alive()) return bad;
+  }
+  out.width = doc.w; out.height = doc.h;
+  out.getContext("2d")?.drawImage(buf, 0, 0);
+  return bad;
+}

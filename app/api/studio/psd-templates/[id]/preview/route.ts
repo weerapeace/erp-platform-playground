@@ -1,0 +1,22 @@
+/** GET /api/studio/psd-templates/<id>/preview?size=3x4 → PreviewDoc (ชิ้นส่วนให้หน้าเว็บประกอบภาพตัวอย่าง) · สิทธิ์ studio.view */
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { guardApi } from "@/lib/api-auth";
+import { r2GetObject } from "@/lib/r2";
+import { STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
+import { loadPsdTemplates } from "@/lib/studio-psd-templates-server";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
+  const { id } = await ctx.params;
+  const tpl = isUuid(id) ? (await loadPsdTemplates(supabaseAdmin(), { ids: [id] }).catch(() => []))[0] : null;
+  const key = tpl?.sizes.find((s) => s.key === new URL(request.url).searchParams.get("size"))?.preview_key;
+  if (!key) return NextResponse.json({ data: null, error: "เทมเพลตนี้ไม่มีภาพตัวอย่าง" }, { status: 404 });
+  try {
+    const o = await r2GetObject(key);
+    if (!o) throw new Error("missing");
+    return new NextResponse(await new Response(o.body as BodyInit).arrayBuffer(), { headers: { "Content-Type": "application/json", "Cache-Control": "private, max-age=86400" } });
+  } catch { return NextResponse.json({ data: null, error: "โหลดภาพตัวอย่างไม่ได้ ลองใหม่อีกครั้ง" }, { status: 502 }); }
+}

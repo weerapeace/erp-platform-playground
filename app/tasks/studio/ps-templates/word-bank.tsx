@@ -1,0 +1,95 @@
+"use client";
+
+/** 💬 คลังคำ — เลือกหมวดโปร → กดสำนวน → ลงหัวเรื่องให้ทั้งชุด (ย้อนได้) · "แก้คลังคำ" เพิ่ม/แก้/ลบสำนวนเองได้ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { ERPModal } from "@/components/modal";
+import { SaveButton } from "@/components/save-button";
+import { SearchableSelect } from "@/components/searchable-select";
+import { useToast } from "@/components/toast";
+import { apiFetch } from "@/lib/api";
+import type { TplText } from "@/lib/studio-psd-templates";
+import { WORD_GROUPS, applyWords, nextDouble, wordTitle, type WordGroup, type WordSet } from "@/lib/studio-tpl-words";
+import { studioWrite } from "../use-studio";
+
+const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1 text-sm focus:border-violet-500 focus:outline-none";
+
+export function WordBank({ texts, canEdit, onApply }: { texts: TplText[]; canEdit: boolean; onApply: (words: Record<string, string>, title: string) => void }) {
+  const t = useT();
+  const [list, setList] = useState<WordSet[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [group, setGroup] = useState<WordGroup>("new");
+  const [day, setDay] = useState(() => nextDouble(new Date()));
+  const [edit, setEdit] = useState(false);
+  const load = useCallback(async () => {
+    setError(null);
+    try { const r = await apiFetch("/api/studio/psd-words"), j = await r.json(); if (!r.ok || j.error) throw new Error(j.error); setList(j.data); }
+    catch { setError(t("โหลดคลังคำไม่สำเร็จ", "Couldn't load the word bank")); }
+  }, [t]);
+  useEffect(() => { void load(); }, [load]);
+  const shown = (list ?? []).filter((w) => w.group === group);
+  const use = (w: WordSet) => onApply(applyWords(texts, w, day), wordTitle(w, day));
+
+  return (
+    <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/50 p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[13px] font-medium text-slate-700">{t("คลังคำ", "Word bank")}</span>
+        <div className="w-52"><SearchableSelect value={group} onChange={(v) => v && setGroup(v as WordGroup)} options={WORD_GROUPS.map((g) => ({ value: g.key, label: t(g.th, g.en) }))} /></div>
+        {group === "double" && (
+          <select aria-label={t("รอบ", "Date")} value={day} onChange={(e) => setDay(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}.{d}</option>)}
+          </select>
+        )}
+        {canEdit && list && <button type="button" onClick={() => setEdit(true)} className="ml-auto text-[12px] text-slate-500 hover:text-violet-700"><Icon name="edit" /> {t("แก้คลังคำ", "Edit words")}</button>}
+      </div>
+      {error ? <p className="text-[12px] text-rose-600">{error} <button type="button" className="underline" onClick={() => void load()}>{t("ลองใหม่", "Retry")}</button></p>
+        : !list ? <p className="text-[12px] text-slate-400">{t("กำลังโหลด…", "Loading…")}</p>
+        : !shown.length ? <p className="text-[12px] text-slate-500">{t("หมวดนี้ยังไม่มีคำ กด \"แก้คลังคำ\" เพื่อเพิ่ม", "No words here yet. Press \"Edit words\" to add some.")}</p>
+        : <div className="flex flex-wrap gap-1.5">{shown.map((w) => (
+            <button key={w.id} type="button" onClick={() => use(w)} title={w.line.replace(/\{d\}/g, String(day))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[13px] text-slate-700 hover:border-violet-500 hover:text-violet-700">{wordTitle(w, day)}</button>
+          ))}</div>}
+      {edit && list && <WordEditor list={list} group={group} onClose={() => setEdit(false)} onSaved={setList} />}
+    </div>
+  );
+}
+
+function WordEditor({ list, group, onClose, onSaved }: { list: WordSet[]; group: WordGroup; onClose: () => void; onSaved: (l: WordSet[]) => void }) {
+  const t = useT();
+  const toast = useToast();
+  const [rows, setRows] = useState(list);
+  const [g, setG] = useState(group);
+  const [saving, setSaving] = useState(false);
+  const dirty = useMemo(() => JSON.stringify(rows) !== JSON.stringify(list), [rows, list]);
+  const set = (id: string, p: Partial<WordSet>) => setRows((r) => r.map((w) => (w.id === id ? { ...w, ...p } : w)));
+  const put = async (words: WordSet[]) => (await studioWrite<{ data: WordSet[] }>("/api/studio/psd-words", "PUT", { words })).data;
+  const save = async () => {
+    setSaving(true);
+    try {
+      onSaved(await put(rows));
+      toast.undo(t("บันทึกคลังคำแล้ว", "Word bank saved"), async () => { onSaved(await put(list)); });
+      onClose();
+    } catch (e) { toast.error((e as Error).message); } finally { setSaving(false); }
+  };
+  const add = () => setRows((r) => [...r, { id: `n${Date.now().toString(36)}`, group: g, top: "", mid: "", bottom: "", big: ["", "", ""], line: "" }]);
+  return (
+    <ERPModal open onClose={onClose} size="xl" storageKey="studio-word-bank" hasUnsavedChanges={dirty} title={t("แก้คลังคำ", "Edit word bank")}
+      description={t("คำบนภาพใช้ตัวอังกฤษและตัวเลข ฟอนต์ของแบบไม่มีตัวไทย · {d} = เลขรอบ เช่น {d}.{d} ออกมาเป็น 2.2", "Use English letters and numbers; the design fonts have no Thai. {d} is the date number, so {d}.{d} becomes 2.2")}
+      footer={<><button type="button" onClick={onClose} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600">{t("ยกเลิก", "Cancel")}</button><SaveButton onSave={save} saving={saving} disabled={!dirty} /></>}>
+      <div className="mb-3 max-w-xs"><SearchableSelect value={g} onChange={(v) => v && setG(v as WordGroup)} options={WORD_GROUPS.map((x) => ({ value: x.key, label: t(x.th, x.en) }))} /></div>
+      <div className="space-y-2">
+        {rows.filter((w) => w.group === g).map((w) => (
+          <div key={w.id} className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 p-2 text-[12px] text-slate-500 md:grid-cols-[1fr_1fr_1fr_9rem_1.6fr_auto] md:items-end">
+            <label>{t("หัวเรื่องบน", "Top line")}<input className={IN} maxLength={14} value={w.top} onChange={(e) => set(w.id, { top: e.target.value })} /></label>
+            <label>{t("คำกลาง", "Middle word")}<input className={IN} maxLength={16} value={w.mid} onChange={(e) => set(w.id, { mid: e.target.value })} /></label>
+            <label>{t("หัวเรื่องล่าง", "Bottom line")}<input className={IN} maxLength={14} value={w.bottom} onChange={(e) => set(w.id, { bottom: e.target.value })} /></label>
+            <div>{t("ตัวใหญ่ 3 ช่อง", "3 big letters")}<div className="flex gap-1">{([0, 1, 2] as const).map((i) => <input key={i} aria-label={`${t("ตัวที่", "Letter")} ${i + 1}`} className={`${IN} text-center`} maxLength={3} value={w.big[i]} onChange={(e) => set(w.id, { big: w.big.map((x, k) => (k === i ? e.target.value : x)) as WordSet["big"] })} />)}</div></div>
+            <label>{t("บรรทัดเล็ก", "Small line")}<input className={IN} maxLength={60} value={w.line} onChange={(e) => set(w.id, { line: e.target.value })} /></label>
+            <button type="button" aria-label={t("ลบ", "Delete")} title={t("ลบสำนวนนี้", "Delete this phrase")} className="h-8 justify-self-end px-2 text-rose-600" onClick={() => setRows((r) => r.filter((x) => x.id !== w.id))}><Icon name="trash" /></button>
+          </div>
+        ))}
+        <button type="button" onClick={add} className="rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">{t("＋ เพิ่มสำนวน", "＋ Add a phrase")}</button>
+      </div>
+    </ERPModal>
+  );
+}

@@ -1,0 +1,104 @@
+/**
+ * 🖼 งานใส่รูปลงเทมเพลต 1 ชิ้น
+ * GET    → { data: PsdJob, spec } spec = สิ่งที่แผง Photoshop ต้องใช้ (ไฟล์ PSD ใน Drive · ลิงก์รูป · คำ · สี)
+ * PATCH  → { action: claim | done | fail | png | cancel | requeue | restore | edit, ... } (กติกาเดียวกับคิวเดิม canPsAction · edit = แก้ก่อน Photoshop หยิบไปทำ)
+ * DELETE → ถังขยะ · ?hard=1 ลบถาวร (studio.manage · ไฟล์ใน Drive ไม่ถูกลบ)
+ * สิทธิ์ studio.view (ดู) · studio.edit (เขียน) · audit ทุกการเขียน
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { auditChangeMeta, writeAuditFor } from "@/lib/audit";
+import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
+import { driveFileMeta } from "@/lib/google-drive";
+import { isSafeR2Key } from "@/lib/r2";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
+import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, type PsAction, type PsJobStatus } from "@/lib/creative-studio-ps";
+import { PSD_JOBS_TABLE, canEditJob, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
+import { loadPsdJobs, loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
+
+export const dynamic = "force-dynamic";
+type Ctx = { params: Promise<{ jobId: string }> };
+const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
+const ACTIONS: PsAction[] = ["claim", "done", "fail", "cancel", "requeue", "png", "restore"];
+async function load(ctx: Ctx) {
+  const { jobId } = await ctx.params;
+  if (!isUuid(jobId)) return null;
+  const { data } = await supabaseAdmin().from(PSD_JOBS_TABLE).select("*").eq("id", jobId).maybeSingle();
+  return data as Record<string, unknown> | null;
+}
+const one = async (id: string) => (await loadPsdJobs(supabaseAdmin(), { ids: [id] }))[0] ?? null;
+
+export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
+  const { jobId } = await ctx.params;
+  const job = isUuid(jobId) ? await one(jobId).catch(() => null) : null;
+  if (!job) return bad("ไม่พบงานนี้", 404);
+  const tpl = (await loadPsdTemplates(supabaseAdmin(), { ids: [job.template_id] }))[0], size = tpl?.sizes.find((s) => s.key === job.size_key);
+  if (!tpl || !size) return bad("ไม่พบเทมเพลตของงานนี้", 404);
+  const spec = {
+    v: 1, name: `${job.title} ${size.label.replace(/:/g, "x")}`, template: { code: tpl.code, version: tpl.version_no, size: size.key, file_id: size.psd_file_id, bytes: size.psd_bytes, url: psdDownloadHref(size.psd_file_id, tpl.code) },
+    photos: Object.fromEntries(Object.entries(job.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 4000)])), words: job.words, color: job.color,
+  };
+  return NextResponse.json({ data: job, spec, error: null });
+}
+
+export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const before = await load(ctx);
+  if (!before) return bad("ไม่พบงานนี้", 404);
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  const id = before.id as string, admin = supabaseAdmin(), now = new Date().toISOString(), action = String(body.action ?? "");
+  const uid = await requestUserId(request), status = (isPsJobStatus(before.status) ? before.status : "queued") as PsJobStatus;
+  const patch: Record<string, unknown> = {};
+  if (action === "restore") Object.assign(patch, { is_active: true, deleted_at: null });
+  else if (!before.is_active) return bad("งานนี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+  else if (action === "edit") {
+    if (!canEditJob(status)) return bad("Photoshop หยิบงานนี้ไปทำแล้ว แก้ในไฟล์ PSD หรือทำซ้ำเป็นงานใหม่", 409);
+    const tpl = (await loadPsdTemplates(admin, { ids: [before.template_id as string] }))[0];
+    if (!tpl) return bad("ไม่พบเทมเพลตของงานนี้", 404);
+    const r = cleanJobInput(body, tpl, isSafeR2Key);
+    if (!r.ok) return bad(r.error);
+    Object.assign(patch, r.input, { status: "queued", error: null });
+  } else {
+    if (!ACTIONS.includes(action as PsAction)) return bad("ไม่รู้จักคำสั่งนี้");
+    const ok = canPsAction(status, action as PsAction, { staleBuilding: isStaleBuilding(status, before.claimed_at as string | null) || (!!uid && before.claimed_by === uid) });
+    if (!ok.ok) return bad(ok.error, 409);
+    patch.status = ok.to;
+    if (action === "claim") Object.assign(patch, { claimed_by: uid, claimed_at: now, machine: cleanMachine(body.machine), error: null });
+    else if (action === "done") {
+      if (!isDriveId(body.psd_file_id)) return bad("ไม่พบไฟล์ PSD ที่อัปขึ้น Drive");
+      const meta = await driveFileMeta(body.psd_file_id).catch(() => null);
+      if (!meta) return bad("ไม่พบไฟล์ PSD ใน Drive — ลองบันทึกกลับใหม่อีกครั้ง", 404);
+      Object.assign(patch, { psd_file_id: body.psd_file_id, psd_link: `https://drive.google.com/file/d/${body.psd_file_id}/view`, psd_bytes: meta.size ?? null, fonts_missing: cleanFontList(body.fonts_missing ?? before.fonts_missing), error: null });
+    } else if (action === "fail") Object.assign(patch, { error: String(body.error ?? "").trim().slice(0, 300) || "ใส่รูปลงเทมเพลตไม่สำเร็จ", ...(body.fonts_missing ? { fonts_missing: cleanFontList(body.fonts_missing) } : {}) });
+    else if (action === "png") {
+      if (!isUuid(body.png_asset_id)) return bad("ไม่พบรูป PNG ที่อัปขึ้นคลัง");
+      const { data: a } = await admin.from("assets").select("id, r2_key").eq("id", body.png_asset_id).maybeSingle();
+      const asset = a as { id: string; r2_key: string | null } | null;
+      if (!asset?.r2_key) return bad("ไม่พบรูป PNG ในคลัง", 404);
+      Object.assign(patch, { png_asset_id: asset.id, png_url: asset.r2_key, png_at: now });
+    } else if (action === "requeue") Object.assign(patch, { claimed_by: null, claimed_at: null, machine: null, error: null });
+  }
+  // กันสองเครื่องรับงานเดียวกันพร้อมกัน: เขียนเฉพาะตอนสถานะยังเท่าเดิม
+  const { data: done, error } = await admin.from(PSD_JOBS_TABLE).update({ ...patch, updated_at: now }).eq("id", id).eq("status", before.status as string).eq("updated_at", before.updated_at as string).select("id");
+  if (error) return bad(friendlyDbError(error.message));
+  if (!done?.length) return bad("งานนี้เพิ่งถูกเปลี่ยนโดยคนอื่น โหลดใหม่แล้วลองอีกครั้ง", 409);
+  await writeAuditFor(request, admin, { action: action === "done" || action === "edit" ? "update" : action, entityType: PSD_JOBS_TABLE, entityId: id, metadata: { ps_action: action, title: before.title, ...auditChangeMeta(before, patch) } });
+  return NextResponse.json({ data: await one(id), error: null });
+}
+
+export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const before = await load(ctx);
+  if (!before) return bad("ไม่พบงานนี้", 404);
+  const admin = supabaseAdmin(), id = before.id as string, now = new Date().toISOString(), hard = new URL(request.url).searchParams.get("hard") === "1";
+  if (hard && !(await apiCan(request, STUDIO_MANAGE))) return bad("ลบถาวรได้เฉพาะหัวหน้า", 403);
+  if (hard && before.is_active) return bad("ลบเข้าถังขยะก่อน แล้วค่อยลบถาวร", 409);
+  const { error } = hard ? await admin.from(PSD_JOBS_TABLE).delete().eq("id", id) : await admin.from(PSD_JOBS_TABLE).update({ is_active: false, deleted_at: now, updated_at: now }).eq("id", id);
+  if (error) return bad(friendlyDbError(error.message));
+  await writeAuditFor(request, admin, { action: hard ? "delete" : "archive", entityType: PSD_JOBS_TABLE, entityId: id, metadata: { title: before.title, psd_file_id: before.psd_file_id, ...(hard ? { hard: true, before } : {}) } });
+  return NextResponse.json({ data: { id }, error: null });
+}

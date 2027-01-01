@@ -22,9 +22,9 @@ var ERP_URL = (process.env.ISG_ERP_URL || "https://erp-platform-playground.verce
 var SUPABASE_URL = (process.env.ISG_SUPABASE_URL || "https://cyivhkecxeoonlowcvaz.supabase.co").replace(/\/+$/, "");
 // public ("anon") key — the same one every ERP page ships to every browser; what a call may do is decided by the login
 var ANON_KEY = process.env.ISG_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN5aXZoa2VjeGVvb25sb3djdmF6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc0NzIwOTAsImV4cCI6MjA5MzA0ODA5MH0.5tAnCX7v41dvAsbjJ9oKm8cvLiJB6dgEbdaGL1v1CMg";
-var APP_NAME = "ISG Studio";
+var APP_NAME = process.env.ISG_APP_NAME || "ISG Studio"; // tools/submit-template.js links as its own program
 var STATE_TTL_MS = 15 * 60 * 1000;
-var HOME = path.join(process.env.APPDATA || os.homedir(), "ISG Studio");
+var HOME = path.join(process.env.APPDATA || os.homedir(), APP_NAME);
 var SESSION_FILE = path.join(HOME, "erp-session.json");
 
 var session = null, loaded = false, pending = {}, renewing = null, server = null, onLinked = null;
@@ -204,6 +204,29 @@ async function download(src, dir, n) {
   var f2 = path.join(dir, n + "." + e); fs.writeFileSync(f2, res.body); return f2;
 }
 
+/** stream a big file (a template PSD from Google Drive, through the ERP) to disk → path · a broken download never replaces a good file */
+async function downloadFile(apiPath, file, size, onProgress) {
+  var headers = { Authorization: "Bearer " + (await token(false)) };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  var part = file + ".part";
+  await new Promise(function (resolve, reject) {
+    var u = urlMod.parse(ERP_URL + apiPath), lib = u.protocol === "http:" ? http : https, got = 0;
+    var req = lib.get({ hostname: u.hostname, port: u.port, path: u.path, headers: headers, timeout: 120000 }, function (res) {
+      if (res.statusCode !== 200) { res.resume(); reject(new Error("โหลดเทมเพลตจาก Google Drive ไม่ได้ (" + res.statusCode + ")")); return; }
+      var total = size || Number(res.headers["content-length"]) || 0, out = fs.createWriteStream(part);
+      res.on("data", function (c) { got += c.length; if (onProgress) onProgress(got, total); });
+      res.on("aborted", function () { out.destroy(); reject(new Error("เน็ตหลุดระหว่างโหลดเทมเพลต ลองใหม่อีกครั้ง")); });
+      out.on("error", reject);
+      out.on("finish", function () { if (total && got !== total) reject(new Error("โหลดเทมเพลตไม่ครบ ลองใหม่อีกครั้ง")); else resolve(); });
+      res.pipe(out);
+    });
+    req.on("timeout", function () { req.destroy(new Error("หมดเวลารอ Google Drive")); });
+    req.on("error", reject);
+  }).catch(function (e) { try { fs.unlinkSync(part); } catch (x) { } throw e; });
+  fs.renameSync(part, file);
+  return file;
+}
+
 /** PUT a file into a Google Drive resumable session in 8 MB pieces → Drive file id */
 async function uploadResumable(uploadUrl, file, onProgress) {
   var total = fs.statSync(file).size, CH = 32 * 256 * 1024, start = 0, fd = fs.openSync(file, "r");
@@ -244,6 +267,6 @@ async function postFile(apiPath, file, fields) {
 module.exports = {
   ERP_URL: ERP_URL, HOME: HOME,
   linkStart: linkStart, status: status, unlink: unlink, api: api,
-  download: download, uploadResumable: uploadResumable, postFile: postFile,
+  download: download, downloadFile: downloadFile, uploadResumable: uploadResumable, postFile: postFile,
   _linkComplete: linkComplete, _pending: pending
 };

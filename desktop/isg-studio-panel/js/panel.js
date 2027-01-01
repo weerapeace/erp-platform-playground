@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "3"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "4"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -13,7 +13,7 @@ var Erp = nodeRequire(path.join(EXT, "js", "erp.js"));
 var LOCAL_FILE = path.join(Erp.HOME, "jobs.json");
 var OUT_ROOT = path.join(os.homedir(), "Documents", "ISG Studio");
 
-var state = { linked: false, name: "", all: false, queue: [], fp: [], busy: null, msg: "", msgKind: "", active: null };
+var state = { linked: false, name: "", all: false, queue: [], tpl: [], fp: [], busy: null, msg: "", msgKind: "", active: null };
 
 /* ---------- helpers ---------- */
 function $(id) { return document.getElementById(id); }
@@ -72,8 +72,64 @@ function render() {
   });
   $("queue").innerHTML = html;
   $("qcount").textContent = q.length ? "(" + q.length + ")" : "";
+  renderTpl();
   renderFp();
   renderRecent();
+}
+/* คลังเทมเพลต: งานใส่รูปลงเทมเพลตจากเว็บ (/tasks/studio/ps-templates) */
+function renderTpl() {
+  var html = "";
+  state.tpl.forEach(function (j) {
+    var b = j.status === "building";
+    html += '<div class="row"><div class="grow"><div class="t">' + esc(j.title) + "</div>" +
+      '<div class="s">' + esc(j.template_name + " · " + j.size_label + (j.project_name ? " · " + j.project_name : "")) + "</div>" +
+      '<div class="s">' + (b ? "กำลังทำ" + (j.machine ? " (" + esc(j.machine) + ")" : "") : "ส่งโดย " + esc(j.requested_by_name || "")) + "</div></div>" +
+      '<button class="go" data-tpl="' + j.id + '"' + (state.busy ? " disabled" : "") + ">" + (b ? "ทำใหม่" : "ใส่รูปให้") + "</button></div>";
+  });
+  $("tplq").innerHTML = html || '<div class="empty">ไม่มีงานรอ — ส่งได้จากหน้า "คลังเทมเพลต Photoshop" บนเว็บ</div>';
+  $("tplcount").textContent = state.tpl.length ? "(" + state.tpl.length + ")" : "";
+}
+/** เส้นทาง API ของงาน: งานเทมเพลตอยู่คนละคิวกับงานแบบร่าง */
+function jobApi(id) { var r = readLocal()[id]; return (r && r.kind === "tpl" ? "/api/studio/psd-jobs/" : "/api/studio/ps/") + id; }
+/** PSD เทมเพลตจาก Google Drive → เก็บในเครื่องต่อรหัสไฟล์ (โหลดครั้งแรกครั้งเดียว) */
+async function templateFile(t) {
+  var dir = path.join(Erp.HOME, "templates"), f = path.join(dir, String(t.file_id).replace(/[^A-Za-z0-9_-]/g, "") + ".psd");
+  if (fs.existsSync(f) && (!t.bytes || fs.statSync(f).size === t.bytes)) return f;
+  await Erp.downloadFile(t.url, f, t.bytes, function (n, all) { say("โหลดเทมเพลตจาก Google Drive… " + (all ? Math.round((n / all) * 100) + "%" : "")); });
+  return f;
+}
+async function buildTpl(id) {
+  if (state.busy) return;
+  state.busy = id; render();
+  var api = "/api/studio/psd-jobs/" + id, claimed = false;
+  try {
+    say("รับงาน…");
+    await Erp.api("PATCH", api, { action: "claim", machine: os.hostname() });
+    claimed = true;
+    var res = await Erp.api("GET", api), spec = res.spec, job = res.data;
+    await loadHost();
+    var tpl = await templateFile(spec.template);
+    say("โหลดรูป…");
+    var files = {}, dir = path.join(os.tmpdir(), "isg-studio", id), keys = Object.keys(spec.photos);
+    for (var i = 0; i < keys.length; i++) files[keys[i]] = (await Erp.download(spec.photos[keys[i]], dir, "photo" + keys[i])).replace(/\\/g, "/");
+    say("ใส่รูปลงแบบ… (อย่าเพิ่งใช้ Photoshop ระหว่างนี้)");
+    var outDir = path.join(OUT_ROOT, safeName(job.project_name || "งานจากเทมเพลต"));
+    fs.mkdirSync(outDir, { recursive: true });
+    var outPath = freePath(outDir, safeName(spec.name), ".psd");
+    var r = await host("isgTemplate(" + J(tpl.replace(/\\/g, "/")) + "," + J({ words: spec.words, color: spec.color }) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
+    if (!r || !r.ok) throw new Error((r && r.error) || "Photoshop ไม่ตอบ");
+    remember(id, { kind: "tpl", path: r.path || outPath, title: job.title + " · " + job.size_label, project: job.project_name });
+    await uploadPsd(id, r.path || outPath, r.missing || []);
+    claimed = false;
+    say("ใส่รูปแล้ว เปิดค้างไว้ให้แก้ต่อ · เก็บใน Google Drive แล้ว" + (r.missing && r.missing.length ? " · เครื่องนี้ไม่มีฟอนต์ " + r.missing.join(", ") : "") + " · ดูรูปก่อนส่งงานทุกครั้ง", r.missing && r.missing.length ? "warn" : "ok");
+  } catch (e) {
+    if (e.notLinked) state.linked = false;
+    say((e.notLinked ? "" : "ใส่รูปไม่สำเร็จ: ") + e.message, "bad");
+    if (claimed && !e.notLinked) { try { await Erp.api("PATCH", api, { action: "fail", error: e.message }); } catch (e2) { } }
+  } finally {
+    state.busy = null;
+    await refresh(true);
+  }
 }
 /* รอบ 13: ชิ้นจาก Freepik ที่ส่งมาจากเว็บ → วางในงานที่เปิดอยู่ (ไม่เก็บไฟล์ในระบบ) */
 var LIC = { free: "ฟรี · ต้องให้เครดิต", premium: "Premium", unknown: "ไม่ทราบสิทธิ์" };
@@ -146,6 +202,7 @@ async function refresh(quiet) {
   try {
     var j = await Erp.api("GET", "/api/studio/ps" + (state.all ? "?all=1" : ""));
     state.queue = j.data || [];
+    try { var tj = await Erp.api("GET", "/api/studio/psd-jobs?queue=1" + (state.all ? "&all=1" : "")); state.tpl = tj.data || []; } catch (et) { state.tpl = []; }
     try { var f = await Erp.api("GET", "/api/studio/freepik/sends?queue=1" + (state.all ? "&all=1" : "")); state.fp = f.data || []; } catch (ef) { state.fp = []; }
     if (j.me && j.me.name) state.name = j.me.name;
     if (!quiet) say("");
@@ -204,13 +261,13 @@ async function build(id) {
 
 async function uploadPsd(id, file, fontsMissing) {
   say("อัป PSD ขึ้น Drive…");
-  var d = await Erp.api("POST", "/api/studio/ps/" + id + "/drive", {});
+  var d = await Erp.api("POST", jobApi(id) + "/drive", {});
   var fileId = await Erp.uploadResumable(d.data.upload_url, file, function (sent, total) {
     say("อัป PSD ขึ้น Drive… " + Math.round((sent / total) * 100) + "%");
   });
   var body = { action: "done", psd_file_id: fileId };
   if (fontsMissing) body.fonts_missing = fontsMissing;
-  await Erp.api("PATCH", "/api/studio/ps/" + id, body);
+  await Erp.api("PATCH", jobApi(id), body);
   remember(id, { uploadedAt: new Date().toISOString(), driveId: fileId });
 }
 
@@ -244,7 +301,7 @@ async function sendPng(id) {
     say("ส่ง PNG เข้าคลังรูป…");
     var a = await Erp.postFile("/api/assets", out, { title: (r.title || "Studio") + " (final)", tags: "Studio final", source: "studio" });
     if (!a.data || !a.data.id) throw new Error("คลังรูปไม่ส่งรหัสกลับมา");
-    await Erp.api("PATCH", "/api/studio/ps/" + id, { action: "png", png_asset_id: a.data.id });
+    await Erp.api("PATCH", jobApi(id), { action: "png", png_asset_id: a.data.id });
     remember(id, { pngAt: new Date().toISOString() });
     say("ส่ง PNG ให้ตรวจแล้ว — หัวหน้าดูได้ในป๊อป \"ส่งไป Photoshop\" ของแบบร่างนี้", "ok");
   } catch (e) { say(e.message, "bad"); }
@@ -284,6 +341,7 @@ document.addEventListener("click", function (ev) {
   else if (t.id === "mine") { state.all = false; refresh(); }
   else if (t.id === "all") { state.all = true; refresh(); }
   else if (t.dataset.build) build(t.dataset.build);
+  else if (t.dataset.tpl) buildTpl(t.dataset.tpl);
   else if (t.dataset.save) saveBack(t.dataset.save);
   else if (t.dataset.png) sendPng(t.dataset.png);
   else if (t.dataset.open) openLocal(t.dataset.open);

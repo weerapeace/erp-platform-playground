@@ -1,0 +1,56 @@
+/**
+ * 🖼 คลังเทมเพลต Photoshop (Creative Studio)
+ * GET  /api/studio/psd-templates            → { data: PsdTemplate[], can }  ที่เปิดใช้ + ร่าง (ร่างเห็นเฉพาะคนที่แก้/อนุมัติได้) · ?trash=1 = ถังขยะ
+ * POST /api/studio/psd-templates            → { code, name, name_en, note, note_en, lesson, sizes, source }  ส่งเทมเพลตเข้าคลังเป็น "ร่าง" รออนุมัติ
+ *   รหัส (code) เดิม = รุ่นใหม่ (version_no + 1) ตัวที่ใช้อยู่ไม่เปลี่ยนจนกว่าจะอนุมัติ
+ * สิทธิ์ studio.view (ดู) · studio.edit (ส่ง) · audit
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { writeAuditFor } from "@/lib/audit";
+import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
+import { driveFileMeta } from "@/lib/google-drive";
+import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW } from "@/lib/creative-studio";
+import { PSD_TEMPLATES_TABLE, cleanCode, cleanTplEdit, cleanTplSizes } from "@/lib/studio-psd-templates";
+import { loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
+
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
+  const [edit, approve, manage] = await Promise.all([apiCan(request, STUDIO_EDIT), apiCan(request, STUDIO_APPROVE), apiCan(request, STUDIO_MANAGE)]);
+  const trash = new URL(request.url).searchParams.get("trash") === "1";
+  if (trash && !edit) return bad("ไม่มีสิทธิ์ดูถังขยะ", 403);
+  try {
+    return NextResponse.json({ data: await loadPsdTemplates(supabaseAdmin(), { drafts: edit || approve, trash }), can: { edit, approve, manage }, error: null });
+  } catch (e) { return bad(friendlyDbError((e as Error).message), 500); }
+}
+
+export async function POST(request: NextRequest): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  const code = cleanCode(body.code);
+  if (!code) return bad("รหัสเทมเพลตใช้ได้เฉพาะ a-z 0-9 และขีดกลาง");
+  const ed = cleanTplEdit({ name: body.name ?? "", name_en: body.name_en, note: body.note, note_en: body.note_en, lesson: body.lesson });
+  if (!ed.ok) return bad(ed.error);
+  const z = cleanTplSizes(body.sizes);
+  if (!z.ok) return bad(z.error);
+  for (const s of z.sizes) {
+    const meta = await driveFileMeta(s.psd_file_id).catch(() => null);
+    if (!meta) return bad(`ไม่พบไฟล์ PSD ขนาด ${s.label} ใน Google Drive`, 404);
+    s.psd_bytes = meta.size ?? s.psd_bytes;
+  }
+  const admin = supabaseAdmin();
+  const { data: last } = await admin.from(PSD_TEMPLATES_TABLE).select("version_no").eq("code", code).order("version_no", { ascending: false }).limit(1).maybeSingle();
+  const version = (Number((last as { version_no?: number } | null)?.version_no) || 0) + 1;
+  const source = ["claude", "codex", "staff"].includes(String(body.source)) ? String(body.source) : "claude";
+  const { data: ins, error } = await admin.from(PSD_TEMPLATES_TABLE).insert({ code, version_no: version, ...ed.patch, sizes: z.sizes, status: "draft", source, submitted_by: await requestUserId(request) }).select("id").single();
+  if (error || !ins) return bad(friendlyDbError(error?.message ?? ""));
+  const id = (ins as { id: string }).id;
+  await writeAuditFor(request, admin, { action: "create", entityType: PSD_TEMPLATES_TABLE, entityId: id, metadata: { code, version_no: version, name: ed.patch.name, source, sizes: z.sizes.map((s) => s.key) } });
+  return NextResponse.json({ data: (await loadPsdTemplates(admin, { ids: [id] }))[0] ?? null, error: null });
+}

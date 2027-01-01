@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "3"; }
+function isgVersion() { return "4"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -421,5 +421,81 @@ function isgExportPng(path, outPng) {
   } finally {
     if (opened && d) d.close(SaveOptions.DONOTSAVECHANGES);
     if (keep) { try { app.activeDocument = keep; } catch (e) { } }
+  }
+}
+
+/* ---------- เทมเพลต Photoshop: โยนรูปลงแบบ (คลังเทมเพลต Creative Studio · 2027-01-01) ----------
+   TP = ตัวเดียวกับสคริปต์ "ISG-โยนรูป.jsx" (ต้นฉบับ photoshop-templates/src/throw.jsx) — แก้ที่ต้นฉบับแล้วก๊อปมา */
+var TP=(function(){
+ function c(s){return charIDToTypeID(s)} function s(x){return stringIDToTypeID(x)}
+ function px(u){return typeof u==="number"?u:u.as("px")}
+ function B(l){var b=l.bounds;return [px(b[0]),px(b[1]),px(b[2]),px(b[3])]}
+ function col(h){var k=new SolidColor();k.rgb.hexValue=h.replace("#","");return k}
+ function rgb(h){var k=col(h).rgb,d=new ActionDescriptor();d.putDouble(c("Rd  "),k.red);d.putDouble(c("Grn "),k.green);d.putDouble(c("Bl  "),k.blue);return d}
+ function walk(o,f){for(var i=0;i<o.layers.length;i++){var l=o.layers[i];if(l.typename==="LayerSet")walk(l,f);else f(l)}}
+ function scan(doc){var r={slots:{},texts:[],main:[],color:null,missing:[]};walk(doc,function(l){var m=/^\[รูป (\d)\]/.exec(l.name);if(m&&!r.slots[m[1]])r.slots[m[1]]=l;
+  if(l.kind===LayerKind.TEXT&&/^\[ข้อความ\]/.test(l.name))r.texts.push(l);if(l.name.indexOf("{สีหลัก}")>=0){r.main.push(l);if(!r.color&&l.kind===LayerKind.TEXT)try{r.color="#"+l.textItem.color.rgb.hexValue}catch(e){}}});
+  function rank(l){if(/หัวเรื่อง/.test(l.name))return 0;if(/คำกลาง|สติกเกอร์/.test(l.name))return 1;return 2} var a=[[],[],[]];for(var i=0;i<r.texts.length;i++)a[rank(r.texts[i])].push(r.texts[i]);r.texts=a[0].concat(a[1],a[2]);return r}
+ function fonts(r){var have={},i,o=[],seen={};for(i=0;i<app.fonts.length;i++)have[app.fonts[i].postScriptName]=1;for(i=0;i<r.texts.length;i++){var f="";try{f=r.texts[i].textItem.font}catch(e){}if(f&&!have[f]&&!seen[f]){seen[f]=1;o.push(f)}}return o}
+ // รูป → เลเยอร์พิกเซลเต็มเอกสาร (ตัดขอบ) ในเอกสารแยก แล้วค่อยก๊อปเข้า
+ // ห้ามกลับไปใช้ Place + resize + rasterize: Photoshop 2027 ทำรูปเสียเป็นแผ่น 1024 px (ดำ/ชมพู/เหลือง) เจอ 2027-01-01
+ function putPhoto(doc,file){var W=px(doc.width),H=px(doc.height),n=app.documents.length,src=app.open(new File(file)),mine=app.documents.length>n,t=null,l;
+  try{app.activeDocument=src;t=src.duplicate("slot-photo",true);if(t.mode!==DocumentMode.RGB)t.changeMode(ChangeMode.RGB);if(t.bitsPerChannel!==BitsPerChannelType.EIGHT)t.bitsPerChannel=BitsPerChannelType.EIGHT;
+   try{t.convertProfile("sRGB IEC61966-2.1",Intent.RELATIVECOLORIMETRIC,true,true)}catch(x){}t.flatten();
+   var w=px(t.width),h=px(t.height),k=Math.max(W/w,H/h);t.resizeImage(new UnitValue(Math.max(W,Math.round(w*k)),"px"),new UnitValue(Math.max(H,Math.round(h*k)),"px"),72,ResampleMethod.BICUBIC);t.resizeCanvas(new UnitValue(W,"px"),new UnitValue(H,"px"),AnchorPosition.MIDDLECENTER);
+   l=t.activeLayer.duplicate(doc,ElementPlacement.PLACEATBEGINNING)}finally{if(t)t.close(SaveOptions.DONOTSAVECHANGES);if(mine)src.close(SaveOptions.DONOTSAVECHANGES)}
+  app.activeDocument=doc;l=doc.layers[0];l.name="รูปที่โยนเข้ามา";var b=B(l);if(b[0]!==0||b[1]!==0)l.translate(-b[0],-b[1]);return l}
+ // ใส่รูปลง Smart Object — ทุกจุดที่ใช้รูปเดียวกันเปลี่ยนพร้อมกัน ตำแหน่ง/เกรดสี/เอฟเฟกต์อยู่ครบ
+ function fill(doc,layer,file){app.activeDocument=doc;doc.activeLayer=layer;var n=app.documents.length;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument;
+  if(app.documents.length===n||so===doc)throw new Error("เปิดช่องรูปไม่ได้: "+layer.name);
+  try{for(var i=so.layers.length-1;i>=0;i--)if(so.layers[i].name==="รูปที่โยนเข้ามา")so.layers[i].remove();
+   putPhoto(so,file);
+   so.close(SaveOptions.SAVECHANGES)}catch(e){try{so.close(SaveOptions.DONOTSAVECHANGES)}catch(x){}throw e}
+  app.activeDocument=doc}
+ function setText(l,str){var t=l.textItem,v=str.replace(/\r\n|\n/g,"\r");if(t.contents===v)return;var a=B(l);t.contents=v;var b=B(l),w=a[2]-a[0],nw=b[2]-b[0],h=a[3]-a[1],nh=b[3]-b[1];
+  if(/หัวเรื่อง|สติกเกอร์/.test(l.name)&&nw>0){var k=Math.min(w/nw,1.35);if(k<1||/หัวเรื่อง/.test(l.name))l.resize(k*100,k*100,AnchorPosition.MIDDLECENTER);b=B(l);l.translate((a[0]+a[2]-b[0]-b[2])/2,/บน/.test(l.name)?a[3]-b[3]:a[1]-b[1])}}
+ function setColor(doc,ls,h){for(var i=0;i<ls.length;i++){var l=ls[i];if(l.kind===LayerKind.TEXT){l.textItem.color=col(h);continue}doc.activeLayer=l;var r=new ActionReference(),d=new ActionDescriptor(),t=new ActionDescriptor();
+   if(l.kind===LayerKind.SOLIDFILL){r.putEnumerated(s("contentLayer"),c("Ordn"),c("Trgt"));d.putReference(c("null"),r);t.putObject(c("Clr "),c("RGBC"),rgb(h));d.putObject(c("T   "),s("solidColorLayer"),t)}
+   else{r.putProperty(c("Prpr"),c("Lefx"));r.putEnumerated(c("Lyr "),c("Ordn"),c("Trgt"));d.putReference(c("null"),r);t.putUnitDouble(c("Scl "),c("#Prc"),100);var f=new ActionDescriptor();f.putBoolean(c("enab"),true);f.putEnumerated(c("Md  "),c("BlnM"),c("Nrml"));f.putUnitDouble(c("Opct"),c("#Prc"),100);f.putObject(c("Clr "),c("RGBC"),rgb(h));t.putObject(c("SoFi"),c("SoFi"),f);d.putObject(c("T   "),c("Lefx"),t)}
+   executeAction(c("setd"),d,DialogModes.NO)}}
+ function jpg(doc,f){var o=new JPEGSaveOptions();o.quality=11;doc.saveAs(new File(f),o,true,Extension.LOWERCASE)}
+ function build(doc,r){var w=new Window("dialog","ISG โยนรูป"),files={},k;w.alignChildren="fill";
+  var miss=fonts(r);if(miss.length){var m=w.add("statictext",undefined,"เครื่องนี้ไม่มีฟอนต์: "+miss.join(", ")+" (ตัวหนังสือจะหน้าตาเปลี่ยน)",{multiline:true});m.preferredSize=[520,36]}
+  var p=w.add("panel",undefined,"1. เลือกรูป");p.alignChildren="left";for(k in r.slots)(function(n){var g=p.add("group"),b=g.add("button",undefined,"รูป "+n+"…"),t=g.add("statictext",undefined,"ยังไม่เลือก (ใช้รูปเดิม)");t.preferredSize.width=380;b.onClick=function(){var f=File.openDialog("เลือกรูป "+n,"รูป:*.jpg;*.jpeg;*.png;*.psd;*.tif;*.tiff;*.webp");if(f){files[n]=f;t.text=decodeURI(f.name)}}})(k);
+  var q=w.add("panel",undefined,"2. แก้คำ (ไม่แก้ก็ได้)"),ed=[];q.alignChildren="left";var cols=q.add("group"),L=[cols.add("group"),cols.add("group")];cols.alignChildren=["left","top"];L[0].orientation=L[1].orientation="column";
+  for(var i=0;i<r.texts.length;i++){var g=L[i<Math.ceil(r.texts.length/2)?0:1].add("group"),n=r.texts[i].name.replace("[ข้อความ] ","").replace(" {สีหลัก}","");var s1=g.add("statictext",undefined,n);s1.preferredSize.width=150;var e=g.add("edittext",undefined,r.texts[i].textItem.contents.replace(/\r/g," / "));e.preferredSize.width=170;ed.push(e)}
+  var z=w.add("panel",undefined,"3. สีหลัก (รหัสสี)");z.orientation="row";var hx=z.add("edittext",undefined,r.color||"#4a12ff");hx.preferredSize.width=100;z.add("statictext",undefined,"เช่น #4a12ff ม่วง · #1e6fe0 ฟ้า · #c8102e แดง");
+  var ck=w.add("checkbox",undefined,"บันทึก JPG ให้เลยหลังใส่รูป");ck.value=true;var a=w.add("group");a.alignment="right";a.add("button",undefined,"ยกเลิก",{name:"cancel"});a.add("button",undefined,"ใส่ลงแบบ",{name:"ok"});
+  return {win:w,read:function(){var t=[];for(var i=0;i<ed.length;i++)t.push(ed[i].text.replace(/ ?\/ ?/g,"\r"));return {files:files,texts:t,color:hx.text,jpg:ck.value}}}}
+ function apply(doc,r,v){var k,i,ch=[];for(i=0;i<r.texts.length;i++)if(v.texts&&v.texts[i]!==undefined)setText(r.texts[i],v.texts[i]);
+  if(v.color&&/^#?[0-9a-f]{6}$/i.test(v.color)&&(!r.color||v.color.replace("#","").toLowerCase()!==r.color.replace("#","").toLowerCase()))setColor(doc,r.main,v.color);
+  for(k in v.files)if(r.slots[k])fill(doc,r.slots[k],v.files[k])}
+ // ใส่ตามชื่อเลเยอร์ (แผง ISG Studio / คิวจากเว็บ): words = { "<ชื่อเลเยอร์>": "คำ" }
+ function applyNamed(doc,r,v){var i,k,w=[],no=[];for(i=0;i<r.texts.length;i++){w.push(undefined);if(v.words&&v.words.hasOwnProperty(r.texts[i].name))w[i]=v.words[r.texts[i].name]}
+  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);apply(doc,r,{texts:w,color:v.color,files:v.files});return no}
+ return {putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
+/** เปิด PSD เทมเพลต (สำเนาในเครื่อง) → ใส่รูป/คำ/สี → บันทึกเป็นไฟล์งานใหม่ ค้างเปิดไว้ให้แก้ต่อ
+    job = { words: { "<ชื่อเลเยอร์>": "คำ" }, color: "#rrggbb" | null } · files = { "1": path } */
+function isgTemplate(tplPath, job, files, outPath) {
+  var oldRU = app.preferences.rulerUnits, oldTU = app.preferences.typeUnits, oldDlg = app.displayDialogs, doc = null;
+  app.preferences.rulerUnits = Units.PIXELS; app.preferences.typeUnits = TypeUnits.PIXELS; app.displayDialogs = DialogModes.NO;
+  try {
+    var f = new File(tplPath);
+    if (!f.exists) return isgJson({ ok: false, error: "ไม่พบไฟล์เทมเพลตในเครื่อง" });
+    doc = app.open(f);
+    var o = new PhotoshopSaveOptions(); o.layers = true; o.embedColorProfile = true;
+    var out = new File(outPath); if (!out.parent.exists) out.parent.create();
+    doc.saveAs(out, o, false); /* แยกจากเทมเพลตก่อน กันเขียนทับไฟล์ต้นแบบ */
+    var r = TP.scan(doc), n = 0, k;
+    for (k in r.slots) n++;
+    if (!n) throw new Error("ไฟล์นี้ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])");
+    var missing = TP.fonts(r), warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, files: files });
+    app.activeDocument = doc; doc.save();
+    return isgJson({ ok: true, path: doc.fullName.fsName, missing: missing, warnings: warn, slots: n });
+  } catch (e) {
+    try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (x) { }
+    return isgJson({ ok: false, error: String(e.message || e), line: e.line || null });
+  } finally {
+    app.preferences.rulerUnits = oldRU; app.preferences.typeUnits = oldTU; app.displayDialogs = oldDlg;
   }
 }
