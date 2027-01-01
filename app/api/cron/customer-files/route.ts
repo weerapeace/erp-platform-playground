@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { isTrustedCron } from "@/lib/cron-auth";
-import { recordWorkerRun } from "@/lib/ai-office-runs";
+import { recordIdleRun, recordWorkerRun } from "@/lib/ai-office-runs";
 import { finishCustomerFileBatch, loadCustomerFilesSettings, processCustomerFile } from "@/lib/customer-files-server";
 import { lineFetcherForGroup } from "@/lib/customer-files-line";
 
@@ -33,7 +33,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     const { data: rows } = await admin.from("customer_file_items").select("id, group_id, submission_id, status")
       .in("status", ["queued", "pending_drive"]).lt("updated_at", minuteAgo).order("created_at").limit(30);
-    if (!rows?.length) return NextResponse.json({ ok: true, done: 0 });
+    if (!rows?.length) {
+      await recordIdleRun(admin, "customer-files", 5, "ไม่มีไฟล์ค้าง");
+      return NextResponse.json({ ok: true, done: 0 });
+    }
 
     const st = await loadCustomerFilesSettings(admin);
     const started = Date.now();

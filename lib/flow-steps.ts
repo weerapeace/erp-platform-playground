@@ -63,7 +63,7 @@ export const LIVE_TRIGGERS: Record<string, { files: string[]; step: string }> = 
   prep_ready:      { files: ["app/api/mo/material/route.ts"],               step: "prep" },
   wo_issued:       { files: ["app/api/mo/work-orders/route.ts"],            step: "wo" },
   wo_submitted:    { files: ["app/api/mo/submissions/route.ts"],            step: "sub" },
-  qc_failed:       { files: ["app/api/qc-warehouse/items/route.ts"],        step: "qc" },
+  qc_failed:       { files: ["lib/qc-warehouse-actions.ts"],        step: "qc" },
   invoice_created: { files: ["app/api/sales-orders/route.ts"],              step: "bill" },
   bn_created:      { files: ["app/api/billing-notes/flow-rules.ts"], step: "bn" },   // เรียกจาก billing-notes POST + batch
   payment_in:      { files: ["app/api/billing-notes/[id]/transition/route.ts"], step: "bn" },

@@ -241,7 +241,8 @@ export async function buildOfficeLive(admin: Admin, now = Date.now()): Promise<O
     }),
 
     // ── งานตั้งเวลาที่ดูหลักฐานจากแจ้งเตือน/คลังรูป ──
-    part(["wo-due-soon", "album-reminders", "cashflow-alert", "subscriptions", "perf-watch", "platform-readiness", "platform-drift", "platform-cross-daily", "parent-computed-sync", "marketing-alert", "platform-fees", "marketing-ads", "marketing-traffic", "marketing-promos", "marketing-content", "marketing-weekly"], async () => {
+    part(["wo-due-soon", "album-reminders", "cashflow-alert", "subscriptions", "perf-watch", "platform-readiness", "platform-drift", "platform-cross-daily", "parent-computed-sync", "marketing-alert", "platform-fees", "marketing-ads", "marketing-traffic", "marketing-promos", "marketing-content", "marketing-weekly", "cat-reminders", "online-stock", "online-stock-fast", "order-promo", "customer-files"], async () => {
+      for (const id of ["cat-reminders", "online-stock", "online-stock-fast", "order-promo", "customer-files"]) workers[id] = cron(id);
       workers["marketing-weekly"] = cron("marketing-weekly");
       workers["marketing-content"] = cron("marketing-content");
       workers["marketing-promos"] = cron("marketing-promos");

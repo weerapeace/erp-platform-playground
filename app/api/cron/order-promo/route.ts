@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { isTrustedCron } from "@/lib/cron-auth";
+import { recordIdleRun, recordWorkerRun } from "@/lib/ai-office-runs";
 import { shopeeConfigured } from "@/lib/shopee";
 import { claimPromoRound } from "@/lib/stock-migration-server";
 import { getPlatformId } from "../../tiktok-shop/shared";
@@ -24,7 +25,10 @@ const WINDOW_SEC = 3600;   // ย้อน 1 ชม. — รอบไหนล�
 export async function GET(request: NextRequest) {
   if (!isTrustedCron(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const admin = supabaseAdmin();
-  if (!(await claimPromoRound(admin))) return NextResponse.json({ ok: true, skipped: "promo off / not due" });
+  if (!(await claimPromoRound(admin))) {
+    await recordIdleRun(admin, "order-promo", 5, "โหมดโปรปิดอยู่ — รอเปิดจากหน้าย้ายระบบสต๊อก");
+    return NextResponse.json({ ok: true, skipped: "promo off / not due" });
+  }
   const t0 = Date.now();
   const left = () => ROUND_END_MS - (Date.now() - t0);
   const jobs: { platform: "shopee" | "lazada"; brandId: string }[] = [];
@@ -38,5 +42,9 @@ export async function GET(request: NextRequest) {
     if (budget < 5_000) break;
     out.push(await pullShop(admin, { platform: j.platform, brandId: j.brandId, windowSec: WINDOW_SEC, budgetMs: budget }));
   }
+  const failed = out.filter((o) => !o.ok);
+  await recordWorkerRun(admin, "order-promo", failed.length && failed.length === out.length
+    ? { ok: false, error: `ดึงไม่สำเร็จทั้ง ${failed.length} ร้าน: ${failed[0].error ?? "ไม่ทราบสาเหตุ"}` }
+    : { ok: true, warn: failed.length > 0, summary: `ดึง ${out.length} ร้าน · ออเดอร์ใหม่ ${out.reduce((n, o) => n + (o.created ?? 0), 0)}${failed.length ? ` · ไม่สำเร็จ ${failed.length} ร้าน` : ""}` });
   return NextResponse.json({ ok: true, pulled: out.map((o) => ({ platform: o.platform, brand_id: o.brand_id, ok: o.ok, created: o.created, updated: o.updated, error: o.error })) });
 }

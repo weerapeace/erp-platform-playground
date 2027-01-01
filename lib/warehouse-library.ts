@@ -8,6 +8,7 @@
 import { ITEM_DEF, ITEM_KINDS, PART_KIND_LABEL, PART_STYLES, groupBBox, itemColor, type GroupPiece, type GroupSpec, type ItemOver, type WhFloorItem, type WhItemKind, type WhPartKind } from "@/lib/warehouse-layout";
 import { WH_CATALOG, WH_CAT_BY_KEY, MOUNT_KIND, CEIL_H, type WhCatItem } from "@/lib/warehouse-catalog";
 import { WH_PRESETS } from "@/lib/warehouse-presets";
+import { homeCatalog } from "@/lib/shop-home";
 import { SHOP_CATALOG, CATALOG_BY_KEY, type CatalogItem, type LibModel, type PlanData } from "@/lib/shop-planner";
 
 export type LibMode = "obj" | "open" | "light";
@@ -101,6 +102,7 @@ export const SHOP_DUP: Record<string, WhItemKind> = {
 export const shopInLibrary = (c: CatalogItem) => c.group !== "structure" && !SHOP_DUP[c.key];
 /** ชื่ออังกฤษของของร้าน (ไทยอยู่ SHOP_CATALOG.name) · ไม่มี = ใช้ชื่อไทย */
 export const SHOP_EN: Record<string, string> = {
+  ...Object.fromEntries(homeCatalog.map((c) => [c.key, c.en])),   // ของแต่งบ้าน: ชื่ออังกฤษอยู่ใน lib/shop-home แล้ว (เพิ่มชิ้นที่นั่น = มาเอง)
   "wall-shelf-120": "Wall shelf 120", "wall-shelf-90": "Wall shelf 90", "wall-cube": "Wall cube display 3×3", slatwall: "Slatwall + hooks",
   "glass-cabinet": "Glass display cabinet", gondola: "Double-sided gondola", "window-display": "Window display plinth",
   "hang-rail": "Floor hanging rail", "hang-tree": "Bag display tree", "wall-rail": "Wall hanging rail", "hang-z": "Z-rail on wheels",

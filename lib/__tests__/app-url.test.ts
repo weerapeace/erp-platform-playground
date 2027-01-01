@@ -47,7 +47,7 @@ describe("ห้ามเขียนที่อยู่เว็บเอง�
       if (e.name === "node_modules" || e.name === "__tests__" || e.name.startsWith(".")) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p, out);
-      else if (/\.(ts|tsx)$/.test(e.name)) out.push(p);
+      else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(p);
     }
     return out;
   };

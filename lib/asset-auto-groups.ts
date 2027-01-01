@@ -53,7 +53,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
   { key: "web-decor", th: "รูปตกแต่งเว็บ", en: "Website decor", icon: "i:layout-dashboard#0ea5e9",
     folders: ["storefront-brand", "storefront-hero", "storefront-videos", "storefront-images", "storefront-drops", "storefront", "website-pages", "gift-cards"] },
   { key: "design", th: "งานออกแบบ", en: "Design work", icon: "i:brush#9333ea",
-    folders: ["design_sheet", "design-sheets", "design-library", "design-inbox", "fabric-lay", "print-blocks", "vector-exports", "pattern-icons", "pattern-reverse", "belt-parts", "configurator-parts"] },
+    folders: ["design_sheet", "design-sheets", "design-library", "design-inbox", "fabric-lay", "print-blocks", "vector-exports", "pattern-icons", "pattern-reverse", "belt-parts", "configurator-parts", "box-studio", "box-studio-art"] },
   { key: "theme", th: "ธีมและพื้นหลัง", en: "Themes & backgrounds", icon: "i:palette#a855f7",
     folders: ["overview-theme", "themes", "brand-theme", "subcard-bg", "stat-card-bg", "launcher-bg", "login-bg", "tv-themes"] },
   { key: "icons", th: "ไอคอนและโลโก้", en: "Icons & logos", icon: "i:apps#0891b2",
@@ -65,7 +65,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
   { key: "ops", th: "งานคลังและหลังการขาย", en: "Warehouse & after-sales", icon: "i:truck#b45309",
     folders: ["packing-defects", "after-sales", "issue-reports", "stock-count"] },
   { key: "people", th: "รูปคนและพนักงาน", en: "People & staff", icon: "i:users#475569", folders: ["avatars", "employees", "partners", "pets"] },
-  { key: "general", th: "ทั่วไป", en: "General", icon: "i:folder#94a3b8", folders: ["learn", "help-guides", "tv-urgent", "cats", "announcements"] },
+  { key: "general", th: "ทั่วไป", en: "General", icon: "i:folder#94a3b8", folders: ["learn", "help-guides", "tv-urgent", "cats", "announcements", "misc-stuff"] },
 ];
 
 /** กลุ่ม "หน้าที่ใช้" — จาก asset_usages.module */

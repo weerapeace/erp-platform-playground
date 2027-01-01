@@ -21,7 +21,7 @@ const call = (body: unknown) => POST(req(body) as any);
 describe("ประตู MCP /api/mcp", () => {
   beforeEach(() => {
     authMock.mockReset(); runToolMock.mockReset();
-    authMock.mockResolvedValue({ ok: true, ctx: { user: { id: "u1" } } });
+    authMock.mockResolvedValue({ ok: true, ctx: { user: { id: "u1" }, token: { client: "claude_app" } } });
   });
 
   it("ไม่มี/รหัสผิด → 401 + WWW-Authenticate", async () => {

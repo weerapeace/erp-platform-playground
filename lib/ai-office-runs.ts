@@ -9,6 +9,14 @@ import { workerRunKey, type WorkerRun } from "@/lib/ai-office";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
+/**
+ * รอบที่ "ไม่มีงานให้ทำ / สวิตช์ปิดอยู่" ของตัวที่วิ่งถี่ ๆ — จดแค่ชั่วโมงละครั้ง (รอบแรกของชั่วโมง)
+ * ไม่จดเลย = ออฟฟิศทีม AI เข้าใจว่าเงียบ/หยุด · จดทุกรอบ = เขียนฐานข้อมูลเปล่า ๆ · everyMin = ความถี่ใน vercel.json
+ */
+export async function recordIdleRun(admin: Admin, id: string, everyMin: number, summary: string): Promise<void> {
+  if (new Date().getUTCMinutes() < everyMin) await recordWorkerRun(admin, id, { ok: true, summary });
+}
+
 export async function recordWorkerRun(admin: Admin, id: string, r: { ok: boolean; summary?: string; error?: string; warn?: boolean }): Promise<void> {
   try {
     const key = workerRunKey(id);

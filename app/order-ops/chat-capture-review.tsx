@@ -9,6 +9,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AiPriceTag } from "@/components/ai-price-tag";
 import { ERPModal } from "@/components/modal";
 import { LoadingState } from "@/components/state-views";
 import { ImageLightbox } from "@/components/image-lightbox";
@@ -261,6 +262,7 @@ export function ChatCaptureReview({ captureId, options, onOptionsChanged, canEdi
         <Icon value="i:camera" /> {t(`จากรูปแชท · ${cap?.images.length ?? 0} รูป`, `From chat pictures · ${cap?.images.length ?? 0}`)}
         <span className="flex-1" />
         {newImages > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">{t(`มีรูปใหม่ ${newImages} รูป`, `${newImages} new picture(s)`)}</span>}
+        {canEdit && id && (cap?.images.length ?? 0) > 0 && <AiPriceTag k="ai.chat_capture" />}
         {canEdit && id && (cap?.images.length ?? 0) > 0 && (
           <button type="button" onClick={() => void read(id)} disabled={reading} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50" title={t("ให้ AI อ่านทุกรูปใหม่ — ค่าที่แก้ในฟอร์มจะถูกแทนที่", "Have AI read all pictures again — edits in the form will be replaced")}>
             <Icon value="i:refresh" className="h-3.5 w-3.5" /> {reading ? t("กำลังอ่าน…", "Reading…") : t("อ่านใหม่", "Read again")}

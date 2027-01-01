@@ -42,7 +42,7 @@ describe("ไลน์บริษัท รอบ 3 — หน้าเล็�
 
   it("ปุ่มเงินเดือน/ใบเตือน/งานเหมา = เปิดหน้าเล็กทันทีเมื่อมีรหัส LIFF · ไม่มี = postback เดิม", () => {
     const withLiff = richMenuBody("employee", DEFAULT_COMPANY_LAYOUT, { liffId: "L-1" }) as { areas: { action: { type: string; uri?: string; data?: string } }[] };
-    expect(withLiff.areas.filter((a) => a.action.type === "uri").map((a) => a.action.uri)).toEqual([liffPageLink("L-1", "payslip"), liffPageLink("L-1", "warning"), liffPageLink("L-1", "piecework")]);
+    expect(withLiff.areas.filter((a) => a.action.type === "uri").map((a) => a.action.uri)).toEqual([liffPageLink("L-1", "payslip"), liffPageLink("L-1", "warning"), liffPageLink("L-1", "piecework"), liffPageLink("L-1", "tasks")]);
     expect(withLiff.areas.some((a) => a.action.data === "cmp=help")).toBe(true);
     const noLiff = richMenuBody("employee", DEFAULT_COMPANY_LAYOUT) as { areas: { action: { type: string } }[] };
     expect(noLiff.areas.every((a) => a.action.type === "postback")).toBe(true);

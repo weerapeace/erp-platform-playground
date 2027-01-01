@@ -46,7 +46,7 @@ describe("website-cart — สินค้าแนะนำหลายชุ�
     expect(c.recsSets).toHaveLength(1);
     expect(c.recsSets[0]).toMatchObject({ on: true, title: "ซื้อคู่กัน", source: "manual", codes: ["BBP10"], limit: 4, freeShip: false, layout: "row", pageLayout: "grid", place: "bottom", when: "always", btnStyle: "outline" });
     expect(normalizeCart({ recsPos: "top" }).recsSets[0].place).toBe("top"); // ตำแหน่งเดิมทั้งตะกร้า → ชุดแรก
-    expect(c.icons.gift).toBe("🎀");
+    expect(c.icons.gift).toBe("i:gift");
     expect(c.card).toBe(false);
   });
 
@@ -72,7 +72,7 @@ describe("website-cart — สินค้าแนะนำหลายชุ�
 
   it("ไอคอน/ข้อความ ตั้งเองได้ · ว่าง = ไม่มีไอคอน", () => {
     const c = normalizeCart({ card: true, icons: { gift: "🎁", card: "" }, labels: { card: "เขียนการ์ดวันเกิด" } });
-    expect(c.icons).toMatchObject({ gift: "🎁", card: "", note: "📝" });
+    expect(c.icons).toMatchObject({ gift: "🎁", card: "", note: "i:message" });
     expect(c.labels.card).toBe("เขียนการ์ดวันเกิด");
     expect(c.card).toBe(true);
   });

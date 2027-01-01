@@ -1,4 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+// ตัวแจ้งมุมจอโหลดต่อไปถึงตัวเชื่อมฐานข้อมูล — เทสต์นี้ไม่ใช้ จึงจำลองไว้ (ไม่ต้องมีค่าเชื่อมต่อจริง)
+vi.mock("@/lib/supabase-browser", () => ({ supabaseBrowser: {} }));
+
 import { evalExpression, looksLikeFormula } from "@/lib/calc-expression";
 import { dateShortcuts, endOfMonthYmd } from "@/lib/date";
 import { pushRecentColor } from "@/lib/recent-colors";

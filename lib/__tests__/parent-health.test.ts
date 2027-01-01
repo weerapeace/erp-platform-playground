@@ -50,7 +50,7 @@ describe("หมวด: นับหมวดกลางด้วย", () => {
 describe("parent-health — สูตรผลิต (bom-health)", () => {
   it("ต้องแก้ = แดง พร้อมลิงก์ · ควรดูอย่างเดียว = เหลือง · ไม่ส่ง = ไม่เช็ก", () => {
     const red = parentHealthChecks({ ...OK, bomErrors: 3, bomWarnings: 5, bomHealthHref: "/master/bom/health?parent=p1" });
-    expect(red).toEqual([{ key: "bom_errors", level: "required", label: "สูตรผลิตมีจุดต้องแก้ 3 รายการ", href: "/master/bom/health?parent=p1" }]);
+    expect(red).toEqual([{ key: "bom_errors", level: "required", label: "สูตรผลิตมีจุดต้องแก้ 3 รายการ", label_en: "BOM has 3 issue(s) to fix", href: "/master/bom/health?parent=p1" }]);
     expect(parentHealthChecks({ ...OK, bomErrors: 0, bomWarnings: 2 })[0]).toMatchObject({ key: "bom_warnings", level: "suggest" });
     expect(parentHealthChecks(OK)).toEqual([]);
   });

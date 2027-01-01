@@ -19,7 +19,7 @@ describe("แผงเมนูใหญ่: แม่แบบตั้งต�
   it("B = ไอคอน · กลุ่ม · จุดสี", () => {
     const p = megaPreset("B", { categories: cats });
     expect(p.blocks.map((b) => [b.kind, b.style])).toEqual([["links", "icon"], ["groups", "plain"], ["links", "dot"]]);
-    expect(p.blocks[0].links[0].icon).toBe("handbag");
+    expect(p.blocks[0].links[0].icon).toBe("i:handbag");
   });
   it("C = แท็บจากหมวด + การ์ดใช้รูปหมวด", () => {
     const p = megaPreset("C", { categories: cats });
@@ -38,7 +38,7 @@ describe("แผงเมนูใหญ่: ตัวกรองค่า", ()
     const p = normalizeMegaPanel({
       template: "Z",
       blocks: [
-        { kind: "links", span: 9, style: "weird", links: [{ label: "x", href: "javascript:alert(1)", icon: "nope", color: "red" }, { label: "" }] },
+        { kind: "links", span: 9, style: "weird", links: [{ label: "x", href: "javascript:alert(1)", icon: "i:../nope", color: "red" }, { label: "" }] },
         { kind: "products", count: 99, perRow: 0, codes: ["A1", "A1", "bad code!"] },
         ...Array.from({ length: 10 }, () => ({ kind: "feature" })),
       ],

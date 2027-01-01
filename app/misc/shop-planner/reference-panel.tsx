@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { AiPriceTag } from "@/components/ai-price-tag";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { MAX_ITEMS, type PlanData, type PlanItem } from "@/lib/shop-planner";
@@ -65,6 +66,7 @@ export function ReferencePanel({data,apply}:{data:PlanData;apply:(items:PlanItem
       </>:image&&<>
         <span>{t("ส่งรูปย่อให้ผู้ให้บริการ AI เมื่อกดวิเคราะห์ มีค่าใช้จ่ายตามการใช้งาน","Analysis sends a resized photo to the AI provider. Usage charges apply.")}</span>
         <button type="button" className={button} onClick={analyze}>{t("วิเคราะห์และดูตัวอย่าง","Analyze and preview")}</button>
+        <AiPriceTag k="ai.shop_reference" className="justify-self-center" />
       </>}
       {image&&!busy&&<button type="button" onClick={()=>{setImage("");setDraft(null);setError("")}}>{t("ล้างรูปและตัวอย่าง","Clear photo and preview")}</button>}
     </div>

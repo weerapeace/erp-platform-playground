@@ -38,7 +38,7 @@ describe("ทะเบียนผู้ช่วย", () => {
   it("ไฟล์โค้ดและหน้าที่อ้างมีอยู่จริง", () => {
     for (const w of OFFICE_WORKERS) {
       for (const f of w.files) expect(existsSync(join(ROOT, f)), `${w.id}: ${f}`).toBe(true);
-      if (w.href) expect(existsSync(join(ROOT, "app", w.href, "page.tsx")), `${w.id}: ${w.href}`).toBe(true);
+      if (w.href) expect(existsSync(join(ROOT, "app", w.href.split("?")[0], "page.tsx")), `${w.id}: ${w.href}`).toBe(true);
     }
   });
 

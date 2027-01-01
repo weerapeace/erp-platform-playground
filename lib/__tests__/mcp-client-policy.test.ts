@@ -108,7 +108,10 @@ describe("ทุก writeAudit ในเครื่องมือ MCP บอ�
       while ((i = s.indexOf("writeAudit(", i)) >= 0) {
         let d = 0, j = i + 10;
         for (; j < s.length; j++) { if (s[j] === "(") d++; else if (s[j] === ")") { d--; if (d === 0) break; } }
-        if (!/viaLabel\(|ai_client/.test(s.slice(i, j))) bad.push(`${f}:${s.slice(0, i).split("\n").length}`);
+        const call = s.slice(i, j);
+        // เขียนย่อ "via," ได้ ถ้าไฟล์นั้นประกาศ const via = viaLabel(...) ไว้ก่อนจุดนี้
+        const short = /[{,]\s*via\s*[,}]/.test(call) && /const via = viaLabel\(/.test(s.slice(0, i));
+        if (!short && !/viaLabel\(|ai_client/.test(call)) bad.push(`${f}:${s.slice(0, i).split("\n").length}`);
         i = j;
       }
     }
