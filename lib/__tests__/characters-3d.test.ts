@@ -70,8 +70,8 @@ describe("characters-3d files", () => {
   });
   it("loading runners: chosen number, opened one leads, bad settings fall back", () => {
     const keys = (lead: string, n: number, off: string[] = []) => runnersFor(lead, { n, off }).map((c) => c.key);
-    expect(keys("lace-gold", 3)).toEqual(["lace-gold", "pink-girl", "blonde-pink"]);
-    expect(keys("lace-gold", 2, ["lace-gold", "pink-girl"])).toEqual(["lace-gold", "blonde-pink"]);
+    expect(keys("qipao", 3)).toEqual(["qipao", "pink-girl", "blonde-pink"]);
+    expect(keys("qipao", 2, ["qipao", "pink-girl"])).toEqual(["qipao", "blonde-pink"]);
     expect(keys("pink-girl", 0)).toEqual([]);
     expect(cleanRunners({ n: 99, off: ["pink-girl", "x"] })).toEqual({ n: CHARACTERS.length - 1, off: ["pink-girl"] });
     expect(cleanRunners({ n: -2 })).toEqual({ n: 0, off: [] });
