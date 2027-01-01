@@ -11,6 +11,7 @@
  * สเปก 6 ธ.ค. (งานพิเศษ): แถวที่มีสลักชื่อ/ห่อ/การ์ด = ป้ายชมพู "งานพิเศษ" (แดง "ยังไม่ได้ทำ" ถ้าหน้าคำสั่งพิเศษยังไม่เสร็จ) + กรอง "เฉพาะงานพิเศษ" (ข้อเสนอ 3)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isTrialId } from "@/lib/packing-trial";
 import { packFetch } from "./trial";   // 🧪 ด่านเดียวของโหมดทดลอง (ปกติ = apiFetch)
 import { Icon } from "@/components/icon";
 import { ErrorState, LoadingState } from "@/components/state-views";
@@ -110,10 +111,17 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
       ? [...list].sort((a, b) => instFirst(a, b) || (a.ordered_at ?? "9").localeCompare(b.ordered_at ?? "9"))
       : [...list].sort(instFirst);
     // มือถือ: Instant → เลยกำหนด → ส่งวันนี้ ขึ้นก่อน (คงลำดับเดิมในกลุ่ม) · PC คงเดิม
-    return phone ? urgentFirst(sorted, (r) => urgencyOf(r, now)) : sorted;
+    //   ออเดอร์ซ้อม TRIAL-… อยู่บนสุด (โชว์ทีละ 30 ใบ ไม่งั้นหาไม่เจอ)
+    if (!phone) return sorted;
+    const ordered = urgentFirst(sorted, (r) => urgencyOf(r, now));
+    return [...ordered.filter((r) => isTrialId(r.id)), ...ordered.filter((r) => !isTrialId(r.id))];
   }, [rows, q, filter, now, view.sort, phone]);
   const SEARCH_MAX = 5;
-  const visible = searchOnly ? (q.trim() ? shown.slice(0, SEARCH_MAX) : []) : shown;
+  // มือถือ: โชว์ทีละ 30 ใบ กดดูเพิ่ม (เจ้าของเลือก 2027-01-01 ข้อเสนอ 4) · เปลี่ยนตัวกรอง/คำค้น/เรียง = เริ่มที่ 30 ใหม่
+  const PHONE_STEP = 30;
+  const [limit, setLimit] = useState(PHONE_STEP);
+  useEffect(() => { setLimit(PHONE_STEP); }, [filter, q, view.sort]);
+  const visible = searchOnly ? (q.trim() ? shown.slice(0, SEARCH_MAX) : []) : phone ? shown.slice(0, limit) : shown;
   const counts = useMemo(() => queueCounts((rows ?? []).map((r) => urgencyOf(r, now))), [rows, now]);
   const instantCount = (rows ?? []).filter((r) => isAlarmCarrier(r.carrier)).length;
   const specialCount = (rows ?? []).filter((r) => r.special).length;
@@ -226,7 +234,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
                     <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className={`truncate font-semibold text-slate-900 ${phone ? "text-base" : "text-sm"}`}>{r.order_no}</span>
-                      {due !== "none" && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${DUE_TONE[due] ?? ""}`}>{(lang === "en" ? SHIP_DUE_LABEL_EN : SHIP_DUE_LABEL)[due]}</span>}
+                      {due !== "none" && SHIP_DUE_LABEL[due] && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${DUE_TONE[due] ?? ""}`}>{(lang === "en" ? SHIP_DUE_LABEL_EN : SHIP_DUE_LABEL)[due]}</span>}
                       {r.special && (
                         <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${r.special.todo ? "bg-red-600" : "bg-pink-600"}`} title={r.special.todo ? t("งานพิเศษยังไม่เสร็จ — ต้องติ๊กให้ครบในหน้าแพ็คก่อน ถึงจะแพ็คเสร็จได้", "Special work not done — tick every task on the packing page before finishing") : t("มีงานพิเศษ — ต้องรับทราบก่อนแพ็ค", "Has special work — acknowledge before packing")}>
                           <Icon name="gift" /> {r.special.engrave ? t("สลักชื่อ", "Engrave") : t("งานพิเศษ", "Special")}{r.special.todo ? `${t(" · ยังไม่เสร็จ", " · not done")}${r.special.left ? ` ${r.special.left}` : ""}` : ""}
@@ -256,6 +264,11 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick, phone = fal
             })}
           </ul>
         )}
+      {phone && !searchOnly && !error && rows && shown.length > visible.length && (
+        <button type="button" onClick={() => setLimit((n) => n + PHONE_STEP)} className="mt-2 min-h-[48px] w-full rounded-xl border border-slate-300 bg-white text-sm font-medium text-sky-700">
+          {t(`ดูเพิ่มอีก ${Math.min(PHONE_STEP, shown.length - visible.length)} ใบ (เหลือ ${shown.length - visible.length})`, `Show ${Math.min(PHONE_STEP, shown.length - visible.length)} more (${shown.length - visible.length} left)`)}
+        </button>
+      )}
       {searchOnly && shown.length > SEARCH_MAX && q.trim() !== "" && (
         <button type="button" onClick={onShowAll} className="mt-2 w-full text-center text-sm text-sky-700 hover:underline">{t(`และอีก ${shown.length - SEARCH_MAX} ใบ — ดูคิวทั้งหมด`, `${shown.length - SEARCH_MAX} more — see whole queue`)}</button>
       )}

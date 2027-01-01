@@ -34,8 +34,10 @@ import { CopyButton } from "@/components/copy-button";   // 📋 ปุ่มค
 import { decodeEngraveSku } from "@/lib/order-ops";
 import { useToast } from "@/components/toast";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
-import { useT, useLang } from "@/components/i18n";
+import { usePageOwnsBottomBar, usePageWantsFullFrame } from "@/lib/app-shell-bar";
+import { PhoneHead, PhoneMenuSheet, PhoneTabBar, useHideAppHead, type PhoneMenuItem } from "./phone-shell";   // 📱 โครงมือถือแบบ A (2027-01-01)
+import { PackLowStockChip } from "./low-stock-chip";
+import { useT, useLang, LangToggle } from "@/components/i18n";
 import { tr, getLang } from "@/lib/lang";
 import { followupQueueId, followupReasonLabel } from "@/lib/order-followup";   // 📦 งานส่งของเพิ่ม   // 🌐 โหมดอังกฤษ (2026-12-06): JSX ใช้ t() · ข้อความในตัวจัดการเหตุการณ์ใช้ tr() (ไม่ต้องเพิ่ม deps)
 import {
@@ -55,7 +57,7 @@ import { ScreenFlash, vibrateFor, type FlashPulse } from "./screen-flash";
 import { openMyLook, useMyLook, useMyLookSection } from "@/components/my-look/store";
 import { flashColors, setSectionField } from "@/lib/my-look";
 import { CamScanFab } from "./cam-scan-fab";
-import { PhoneModeSheet, ModeChip, PairPcModal, PcPairBadge, GunBadge, GunTestCard } from "./phone-modes";
+import { PhoneModeSheet, ModeChip, modeLabel, PairPcModal, PcPairBadge, GunBadge, GunTestCard } from "./phone-modes";
 import { RemotePhone } from "./remote-phone";
 import { useRemotePc } from "./remote-link";
 import { isPhoneMode, modeCamera, newChannelId, readPair, writePair, bkkToday, needsGunTest, type PhoneMode, type RemoteCmd, type RemoteState } from "@/lib/packing-remote";
@@ -281,7 +283,15 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       url.searchParams.delete("pair"); window.history.replaceState(null, "", url.toString());
     }
   }, []);
-  usePageOwnsBottomBar(isPhone && tab === "station" && (!!active || (phoneMode === "pair" && !!phonePair)));   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
+  // 📱 กำลังแพ็คบนมือถือจอเล็ก = จอเดียวจบ: ซ่อนหัวแอป+แท็บ เหลือแต่ออเดอร์ · กล้องเป็นจอเล็กมุมขวาบน แตะขยาย (เจ้าของเลือกแบบ A 2027-01-01)
+  const focus = tabbed && tab === "station" && phoneTab === "pack" && !!active && phoneMode !== "pair";
+  useHideAppHead(focus);
+  usePageWantsFullFrame(focus);
+  const [headMenu, setHeadMenu] = useState(false);
+  const [orderMenu, setOrderMenu] = useState(false);
+  const [camBig, setCamBig] = useState<boolean | null>(null);            // null = ตามโหมด (ใช้กล้องยิงบาร์โค้ด = จอใหญ่ จะได้เล็งถูก)
+  const scrollToMe = useCallback((el: HTMLDivElement | null) => { if (el && window.matchMedia("(max-width: 639px)").matches) el.scrollIntoView({ block: "center" }); }, []);
+  usePageOwnsBottomBar(tabbed || (isPhone && tab === "station" && (!!active || (phoneMode === "pair" && !!phonePair))));   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
 
   const setAct = useCallback((a: Active | null) => { activeRef.current = a; setActive(a); }, []);
   // เสียง + ไฟเต็มจอ + สั่น (ตั้งปิดแยกกันได้ในตั้งค่าสถานี)
@@ -1033,20 +1043,27 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const show = (pt: PhoneTab) => !tabbed || phoneTab === pt;   // มือถือ: แยกแท็บ · PC/ครึ่งจอ: เห็นหมด
   const queueActiveId = active ? (active.data.followup ? followupQueueId(active.data.followup.id) : active.data.order.id) : null;
 
+  const camShown = (camOk || (camScanOnly && rec.status === "on") || ((settings.record || camScanOnly) && rec.status === "starting")) && look.showCam !== false;
+  const camPip = focus && camShown && !(camBig ?? settings.camScan);     // จอเล็ก: ย้ายด้วยคลาสเท่านั้น (ห้ามสร้าง canvas ใหม่ คลิปจะขาด)
   // ── กล้อง: มีกล้อง = ภาพสด · ไม่ใช้/เสีย = แถบเหลืองเล็ก แพ็คต่อได้ (ข้อเสนอ 5) ──
   const camera = (
     <>
-      <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 ${camOk || (camScanOnly && rec.status === "on") || ((settings.record || camScanOnly) && rec.status === "starting") ? "" : "hidden"} ${look.showCam === false ? "pointer-events-none fixed -left-[9999px] top-0 w-72 opacity-0" : ""}`}>
+      <div className={`relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900 ${camOk || (camScanOnly && rec.status === "on") || ((settings.record || camScanOnly) && rec.status === "starting") ? "" : "hidden"} ${look.showCam === false ? "pointer-events-none fixed -left-[9999px] top-0 w-72 opacity-0" : camPip ? "!fixed right-[4.25rem] top-[calc(env(safe-area-inset-top)+0.5rem)] z-[33] w-[88px] !rounded-lg" : ""}`}>
         <video ref={rec.videoRef} className="hidden" muted playsInline />
         <canvas ref={rec.canvasRef} className="block aspect-video max-h-[28vh] w-full object-contain lg:max-h-none" />
         {rec.status === "starting" && <div className="absolute inset-0 grid place-items-center text-sm text-slate-200">{t("กำลังเปิดกล้อง…", "Starting camera…")}</div>}
         {rec.recording && (
-          <div className={`absolute right-2 top-2 rounded-lg px-2.5 py-1 text-lg font-bold tabular-nums text-white ${clipSec - rec.elapsed <= 15 ? "bg-orange-500" : "bg-red-600"}`}>
+          <div className={`absolute rounded-lg font-bold tabular-nums text-white ${camPip ? "right-0.5 top-0.5 px-1 text-[11px]" : "right-2 top-2 px-2.5 py-1 text-lg"} ${clipSec - rec.elapsed <= 15 ? "bg-orange-500" : "bg-red-600"}`}>
             ● {mmss(Math.max(0, clipSec - rec.elapsed))}
           </div>
         )}
+        {focus && camShown && (
+          <button type="button" onClick={(e) => { e.currentTarget.blur(); setCamBig(camPip); }} aria-label={camPip ? t("ขยายกล้อง", "Enlarge camera") : t("ย่อกล้อง", "Shrink camera")} className="absolute inset-0">
+            {!camPip && <span className="absolute bottom-2 right-2 rounded-lg bg-black/60 px-2.5 py-1 text-xs text-white">{t("แตะเพื่อย่อ", "Tap to shrink")}</span>}
+          </button>
+        )}
       </div>
-      {!settings.record && (
+      {(!focus || camBig) && !settings.record && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <Icon name="warning" className="mt-0.5" />
           <div className="min-w-0 flex-1">{camScanOnly
@@ -1056,7 +1073,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
           </div>
         </div>
       )}
-      {settings.record && rec.status === "error" && (
+      {(!focus || camBig) && settings.record && rec.status === "error" && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <Icon name="warning" className="mt-0.5" />
           <div className="min-w-0 flex-1">
@@ -1072,8 +1089,45 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     </>
   );
 
+  // ── 📱 เมนู ⋮ บนมือถือ: ปุ่มที่ใช้ไม่บ่อย (หัวหน้า) + คำสั่งของออเดอร์ที่กำลังแพ็ค ──
+  const SECTION_LABEL: Record<string, string> = { defects: t("ของเสียรอจัดการ", "Defects"), clips: t("คลิปในเครื่องนี้", "Clips on this device"), packaging: t("บรรจุภัณฑ์", "Packaging"), settings: t("ตั้งค่าสถานี", "Station settings"), summary: t("สรุปการทำงาน", "Work summary") };
+  const openSection = (k: typeof tab) => { setTab(k); if (k === "clips") setClipsQuery(undefined); window.scrollTo(0, 0); };
+  const goPhoneTab = (k: PhoneTab) => { setTab("station"); setPhoneTab(k); setManualOpen(false); window.scrollTo(0, 0); };
+  const headItems: PhoneMenuItem[] = !tabbed ? [] : [
+    { key: "mode", icon: "i:device-mobile", label: t("แบบการใช้มือถือ", "Phone mode"), hint: modeLabel(phoneMode, t), onSelect: () => { setTab("station"); setModeSheet(true); } },
+    { key: "defects", icon: "i:alert-triangle", label: SECTION_LABEL.defects, hint: defectsCount || undefined, onSelect: () => openSection("defects") },
+    { key: "clips", icon: "i:camera", label: SECTION_LABEL.clips, onSelect: () => openSection("clips") },
+    { key: "packaging", icon: "i:box", label: SECTION_LABEL.packaging, onSelect: () => openSection("packaging") },
+    { key: "summary", icon: "i:chart-bar", label: SECTION_LABEL.summary, onSelect: () => openSection("summary") },
+    { key: "settings", icon: "i:settings", label: SECTION_LABEL.settings, onSelect: () => openSection("settings") },
+    { key: "look", icon: "i:palette", label: t("หน้าตาของฉัน", "My look"), onSelect: () => openMyLook("app") },
+    { key: "cards", icon: "i:printer", label: t("พิมพ์การ์ดคำสั่ง", "Print command cards"), href: "/print/packing-cards" },
+    ...(trial.on ? [
+      { key: "labels", icon: "i:printer", label: t("พิมพ์ใบปะหน้าตัวอย่าง", "Print sample labels"), href: "/print/packing-cards?trial=1" },
+      { key: "restart", icon: "i:refresh", label: t("เริ่มซ้อมใหม่", "Restart trial"), onSelect: () => setAskTrialRestart(true) },
+    ] : [{ key: "trial", icon: "i:flask", label: trialBusy ? t("กำลังเตรียมออเดอร์ตัวอย่าง…", "Preparing sample orders…") : t("เข้าโหมดทดลอง", "Enter trial mode"), disabled: trialBusy, onSelect: () => void enterTrial() }]),
+  ];
+  const orderItems: PhoneMenuItem[] = !focus || !active ? [] : [
+    { key: "undo", icon: "i:arrow-back-up", label: t("ย้อนการยิงล่าสุด", "Undo last scan"), disabled: !active.history.length, onSelect: undoLast },
+    { key: "type", icon: "i:keyboard", label: t("พิมพ์รหัสเอง", "Type a code"), onSelect: () => setManualOpen(true) },
+    ...(active.lines.some((l) => l.info.packaging?.length) ? [{ key: "pack", icon: "i:box", label: look.showPack ? t("ซ่อนบรรจุภัณฑ์", "Hide packaging") : t("แสดงบรรจุภัณฑ์", "Show packaging"), onSelect: () => setMyLook(setSectionField(myLook, "packing", "showPack", !look.showPack)) }] : []),
+    { key: "queue", icon: "i:list-check", label: t("ไปที่คิว (ออเดอร์นี้ยังเปิดอยู่)", "Go to queue (this order stays open)"), onSelect: () => goPhoneTab("queue") },
+    { key: "done", icon: "i:circle-check", label: t("ดูที่แพ็คแล้ววันนี้", "See packed today"), onSelect: () => goPhoneTab("done") },
+    { key: "close", icon: "i:x", label: t("ปิดออเดอร์นี้ (ไม่บันทึก)", "Close this order (don't save)"), danger: true, onSelect: () => void handleScan("*PK-SKIP") },
+  ];
+
   return (
     <div className="flex flex-col gap-3 pb-28 lg:pb-4">
+      {tabbed && !focus && <PhoneHead title={tab === "station" ? t("แพ็คสินค้า", "Pack orders") : SECTION_LABEL[tab] ?? ""} onBack={tab === "station" ? undefined : () => goPhoneTab(phoneTab)} onMenu={tab === "station" && remotePhone ? () => setHeadMenu(true) : undefined} />}
+      {tabbed && <PhoneMenuSheet open={headMenu} onClose={() => setHeadMenu(false)} title={t("เมนูแพ็คสินค้า", "Packing menu")} items={headItems} top={<><PackLowStockChip /><LangToggle className="bg-white" /></>} />}
+      {tabbed && <PhoneMenuSheet open={orderMenu && focus} onClose={() => setOrderMenu(false)} title={active?.data.order.order_no ?? ""} items={orderItems} />}
+      {tabbed && !focus && !(tab === "station" && remotePhone) && <PhoneTabBar value={tab === "station" ? phoneTab : null} packing={!!active} packed={trial.on ? `${t("แพ็คแล้ว", "Packed")} ${trialPacked}` : t("แพ็คแล้ว", "Packed")} onPick={goPhoneTab} onMenu={() => setHeadMenu(true)} />}
+      {tabbed && trial.on && !focus && (
+        <div role="status" className="sticky top-12 z-20 flex items-center gap-2 rounded-xl bg-violet-600 py-1.5 pl-3 pr-1.5 text-sm text-white">
+          <Icon name="test" /><b className="min-w-0 flex-1 truncate">{t("ทดลอง · ไม่บันทึกจริง", "Trial · nothing is saved")}</b>
+          <button type="button" onClick={() => setAskTrialExit(true)} className="min-h-[36px] rounded-lg bg-white px-3 text-xs font-semibold text-violet-800">{t("ออก", "Exit")}</button>
+        </div>
+      )}
       {/* 🪟 ครึ่งจอ: แถบบางแถบเดียวแทนหัวหน้า+แถบทดลอง+แท็บ+ป้ายสถานะ (กด เมนู = กาง/ซ่อน) */}
       {half && (
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm">
@@ -1088,7 +1142,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         </div>
       )}
       {/* 🧪 แถบม่วงโหมดทดลอง — ติดบนจอตลอด ทุกแท็บ (ครึ่งจอที่พับ = ป้ายม่วงเล็กในแถบด้านบนแทน) */}
-      {trial.on && !folded && (
+      {trial.on && !folded && !tabbed && (
         <div role="status" className="sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-violet-600 px-3 py-2 text-sm text-white shadow-md">
           <span className="inline-flex items-center gap-1.5 font-bold"><Icon name="test" /> {t("โหมดทดลอง · ไม่บันทึกจริง", "Trial mode · nothing is saved")}</span>
           <span className="text-violet-100">{t(`แพ็คแล้ว ${trialPacked} · ยิงผิด ${trialWrong}`, `Packed ${trialPacked} · Wrong scans ${trialWrong}`)}</span>
@@ -1117,7 +1171,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             <p className="text-slate-600">{t("ออกแล้ว: ล้างทุกอย่างกลับเหมือนก่อนเข้า (คลิปซ้อมถูกลบ · ตั้งค่าที่ลองเปลี่ยนคืนค่าเดิม)", "After exit: everything resets to how it was (practice clips deleted · settings you changed go back)")}</p>
           </div>
         )} />
-      <div className={`${folded ? "hidden" : "flex"} flex-wrap items-center gap-2`}>
+      <div className={`${folded || tabbed ? "hidden" : "flex"} flex-wrap items-center gap-2`}>
         <ScrollTabs activeKey={tab} className="min-w-0 flex-1">
           {([["station", t("สถานีแพ็ค", "Packing station")], ["defects", `${t("ของเสียรอจัดการ", "Defects")}${defectsCount ? ` (${defectsCount})` : ""}`], ["clips", t("คลิปในเครื่องนี้", "Clips on this device")], ["packaging", t("บรรจุภัณฑ์", "Packaging")], ["settings", t("ตั้งค่าสถานี", "Station settings")], ["summary", t("สรุปการทำงาน", "Work summary")]] as [Tab, string][]).map(([k, label]) => (
             <button key={k} data-tab-key={k} type="button" onClick={() => { setTab(k); if (k === "clips") setClipsQuery(undefined); }}
@@ -1144,11 +1198,11 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
           phone={remotePc.phone} onUnpair={unpairPc} onNewCode={newPcPair} />
       )}
       <PhoneModeSheet open={modeSheet} value={phoneMode} onPick={pickPhoneMode} onClose={() => setModeSheet(false)} />
-      {tab === "station" && isPhone && phoneMode && <ModeChip mode={phoneMode} onChange={() => setModeSheet(true)} />}
+      {tab === "station" && half && phoneMode && <ModeChip mode={phoneMode} onChange={() => setModeSheet(true)} />}
       {tab === "station" && remotePhone && (
         <RemotePhone ch={phonePair} packerName={packerName} onPair={(ch) => { setPhonePair(ch); lsSet(LS_PAIR_PHONE, writePair(ch)); }} onUnpair={unpairPhone} onSwitch={pickPhoneMode} />
       )}
-      {tab === "station" && pm === "gun" && (gunTestPending ? <GunTestCard onSkip={() => { const d = bkkToday(); lsSet(LS_GUN_TEST, d); setGunTestDay(d); }} /> : <GunBadge lastScanAt={lastScanAt} />)}
+      {tab === "station" && pm === "gun" && (!tabbed || (show("pack") && !active)) && (gunTestPending ? <GunTestCard onSkip={() => { const d = bkkToday(); lsSet(LS_GUN_TEST, d); setGunTestDay(d); }} /> : <GunBadge lastScanAt={lastScanAt} />)}
 
       {tab === "clips" && trial.on && <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800">{t(`คลิปซ้อม — เก็บในหน่วยความจำ ${TRIAL_CLIP_LIMIT} คลิปล่าสุด ออกจากโหมดแล้วหายทั้งหมด (คลิปจริงยังอยู่ ไม่ถูกแตะ)`, `Practice clips — kept in memory (latest ${TRIAL_CLIP_LIMIT}); all gone when you exit (real clips are untouched)`)}</p>}
       {tab === "clips" && <LocalClipsPanel key={`${trial.on ? "trial" : "real"}:${clipsQuery ?? ""}`} keepDays={settings.keepDays} initialQuery={clipsQuery} store={trial.on ? trialClipStore : undefined} />}
@@ -1158,7 +1212,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         clipCfg={clipConf.config} canManage={clipConf.canManage} onClipCfg={clipConf.save} onOpenClips={() => { setClipsQuery(undefined); setTab("clips"); }} />}
       {tab === "summary" && <PackSummaryTab onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
 
-      {tab === "station" && !remotePhone && !folded && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
+      {tab === "station" && !remotePhone && !folded && (!tabbed || (show("pack") && !active && pm !== "gun")) && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
       {tab === "station" && <ScreenFlash pulse={pulse} colors={lookFlash} />}
       {/* 📷 มือถือ: ปุ่มลอยยิงด้วยกล้อง (2026-12-16 ข้อเสนอ 1) — ใช้กล้องตัวที่อัดคลิป · ไม่โชว์ตอนเปิดช่องพิมพ์ */}
       {/*   แบบ C (เครื่องยิง) / แบบ A (จอเครื่องยิง) ไม่ต้องใช้ปุ่มนี้ · แบบ B = เปิด/ปิดการอ่านอย่างเดียว ไม่เปิดอัดคลิป */}
@@ -1168,24 +1222,15 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
           onUnsupported={() => toast.warning(t("เครื่องนี้อ่านบาร์โค้ดจากกล้องไม่ได้ (iPhone) — ใช้เครื่องยิง หรือกด \"พิมพ์เอง\"", "This device can't read barcodes with the camera (iPhone) — use a scanner or tap \"Type it\""))} />
       )}
 
-      {/* มือถือจอเล็ก: แท็บ แพ็ค | คิว | แพ็คแล้ว (แพ็คขึ้นก่อน · เจ้าของสั่ง 2026-12-17) — แท็บกลาง ScrollTabs */}
-      {tab === "station" && tabbed && !remotePhone && (
-        <ScrollTabs fill activeKey={phoneTab} onChange={(k) => setPhoneTab(k as PhoneTab)}
-          items={[
-            { key: "pack", label: `${active ? t("กำลังแพ็ค", "Packing") : t("แพ็ค", "Pack")}${active ? " ●" : ""}` },
-            { key: "queue", label: t("คิว", "Queue") },
-            { key: "done", label: trial.on ? `${t("แพ็คแล้ว", "Packed")} ${trialPacked}` : t("แพ็คแล้ว", "Packed") },
-          ]} />
-      )}
 
       {tab === "station" && !remotePhone && (
         // ครึ่งจอ: 2 คอลัมน์ (กล้อง 44% | ข้อมูลออเดอร์) แล้วที่เหลือเต็มกว้าง — คอลัมน์ซ้าย/ขวาเป็น contents ให้ลูกวางลงตารางเดียวกัน
         //   (กล้องห้ามย้ายไปอยู่ในตัวแม่อื่น ไม่งั้น canvas ที่อัดคลิปจะถูกสร้างใหม่)
-        <div className={half ? "grid grid-cols-[minmax(0,44%)_minmax(0,1fr)] gap-x-3 gap-y-2" : "grid gap-3 lg:grid-cols-[minmax(320px,0.9fr)_1.4fr]"}>
+        <div className={half ? "grid grid-cols-[minmax(0,44%)_minmax(0,1fr)] gap-x-3 gap-y-2" : `grid ${focus ? "gap-0" : "gap-3"} lg:grid-cols-[minmax(320px,0.9fr)_1.4fr]`}>
           {/* ซ้าย: กล้อง + ช่องยิง + คิวรอแพ็ค */}
           <div className={half ? "contents [&>*]:col-span-2" : "flex min-w-0 flex-col gap-3"}>
-            <div className={show("pack") ? `flex flex-col gap-3 ${half ? "!col-span-1 !col-start-1 !row-start-1" : ""}` : "hidden"}>{camera}</div>
-            <form onSubmit={(e) => { e.preventDefault(); const v = typed; setTyped(""); if (!v.trim() && needsAck(activeRef.current)) { ackSpecial("key"); return; } if (tabbed) { setManualOpen(false); manualRef.current?.blur(); } void handleScan(v); }} className={`gap-2 ${half ? "!row-start-2" : ""} ${(show("queue") || show("pack")) && (!tabbed || manualOpen) ? "flex" : "hidden"}`}>
+            <div className={show("pack") ? `flex flex-col gap-3 ${focus && !camPip && (camShown || camBig) ? "pb-6" : ""} ${half ? "!col-span-1 !col-start-1 !row-start-1" : ""}` : "hidden"}>{camera}</div>
+            <form onSubmit={(e) => { e.preventDefault(); const v = typed; setTyped(""); if (!v.trim() && needsAck(activeRef.current)) { ackSpecial("key"); return; } if (tabbed) { setManualOpen(false); manualRef.current?.blur(); } void handleScan(v); }} className={`gap-2 ${half ? "!row-start-2" : ""} ${focus ? "fixed inset-x-0 top-0 z-[37] border-b border-slate-200 bg-white px-3 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] shadow-lg [&_button]:min-h-[44px] [&_input]:!text-base" : ""} ${(show("queue") || show("pack")) && (!tabbed || manualOpen) ? "flex" : "hidden"}`}>
               <input ref={manualRef} value={typed} onChange={(e) => setTyped(e.target.value)}
                 onKeyDown={(e) => { const now = performance.now(); const gap = now - inputKeyAt.current; inputKeyAt.current = now; if (e.key === " " && !typed && gap > 150 && !e.repeat && needsAck(activeRef.current)) { e.preventDefault(); ackSpecial("key"); } }} placeholder={t("ยิงบาร์โค้ด หรือพิมพ์เลขออเดอร์/เลขพัสดุ แล้วกด Enter", "Scan a barcode or type the order / tracking no., then press Enter")}
                 className={`min-w-0 flex-1 rounded-lg border border-slate-300 ${half ? "border-2 border-sky-400 px-4 py-3 text-lg" : "px-3 py-2 text-sm"}`} inputMode="text" autoComplete="off" />
@@ -1206,7 +1251,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
               <div className="rounded-xl bg-red-50 px-4 py-3 text-base font-semibold text-red-800">{t(`เหลืองานพิเศษ ${specialBlock(active).length} อย่าง — ทำเสร็จแล้วแตะติ๊กด้านล่าง`, `${specialBlock(active).length} special task(s) left — tap below once done`)}</div>
             )}
             {flash && (
-              <div role="status" className={`rounded-xl px-4 py-3 text-base font-semibold ${flash.tone === "ok" ? "bg-emerald-50 text-emerald-800" : flash.tone === "error" ? "bg-red-600 text-white" : flash.tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}>
+              // มือถือตอนแพ็ค: ลอยเหนือปุ่มล่าง — ข้อความมา/หายแล้วรายการไม่ขยับ (กันแตะผิดชิ้น)
+              <div role="status" className={`rounded-xl px-4 py-3 text-base font-semibold ${focus ? `pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+6.25rem)] left-3 z-[34] shadow-lg ${pm === "gun" ? "right-3" : "right-20"}` : ""} ${flash.tone === "ok" ? "bg-emerald-50 text-emerald-800" : flash.tone === "error" ? "bg-red-600 text-white" : flash.tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}>
                 {flash.text}
               </div>
             )}
@@ -1253,24 +1299,17 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 )}
 
                 {active && <RiskyBuyerBanner risk={activeRisk} className="text-base" />}
-                {active && <OrderPanel half={half} a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")}
+                {active && <OrderPanel half={half} focus={focus} pip={camPip} noClip={focus && !camOk && rec.status !== "starting"} trialOn={trial.on} onMenu={() => setOrderMenu(true)} onNoClip={() => setCamBig((v) => !v)} a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")}
                   spUi={{ busy: spBusy, canUnlock: clipConf.canManage, onTick: (it, on) => void tickSpecial(it, on), onUnlock: (on) => void unlockSpecial(on), onRecheck: () => void recheckSpecial() }} boxes={boxes} showPack={!!look.showPack} imgSize={String(look.imgSize ?? "m")} onTogglePack={(v) => setMyLook(setSectionField(myLook, "packing", "showPack", v))} onManual={(key) => setManualFor(key)} pickKey={pickKey} onPick={(key) => { setPickKey(key); const l = active.lines.find((x) => x.key === key); say("info", tr(`เลือก ${l?.info.sku_code ?? l?.info.name ?? ""} — ยิงการ์ด "ติ๊กมือ" = ติ๊ก 1 ชิ้น`, `Selected ${l?.info.sku_code ?? l?.info.name ?? ""} — scan "Hand Tick" to tick 1 piece`)); }} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
-                {active && tabbed && !manualOpen && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={undoLast} disabled={!active.history.length} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm disabled:opacity-40"><Icon name="back" /> {t("ย้อนการยิง", "Undo scan")}</button>
-                    <button type="button" onClick={() => setManualOpen(true)} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm"><Icon name="edit" /> {t("พิมพ์เอง", "Type it")}</button>
-                  </div>
-                )}
-
                 {defectDraft && (
-                  <DefectReportPanel draft={defectDraft} onChange={setDefectDraft} codes={defectCodes.codes} orderNo={defectDraft.found_at === "packing" ? active?.data.order.order_no ?? null : null}
+                  <div ref={scrollToMe}><DefectReportPanel draft={defectDraft} onChange={setDefectDraft} codes={defectCodes.codes} orderNo={defectDraft.found_at === "packing" ? active?.data.order.order_no ?? null : null}
                     items={active ? active.lines.filter((l) => l.info.sku_code || l.info.shop_code).map((l) => ({ sku: (l.info.sku_code ?? l.info.shop_code)!, name: l.info.name, image_key: l.info.image_key })) : []}
-                    saving={defectSaving} onSave={() => void saveDefect()} onCancel={() => setDefectDraft(null)} snap={camOk ? () => recRef.current.snapshot() : undefined} />
+                    saving={defectSaving} onSave={() => void saveDefect()} onCancel={() => setDefectDraft(null)} snap={camOk ? () => recRef.current.snapshot() : undefined} /></div>
                 )}
                 {active && <OrderDefectBlock cases={blockingDefects(active.defects)} busy={defectBusy} onAction={(c, oa) => void defectOrderAction(c, oa)} />}
 
                 {active && problemOpen && (
-                  <div className="rounded-xl border-2 border-red-300 bg-red-50 p-4">
+                  <div ref={scrollToMe} className="rounded-xl border-2 border-red-300 bg-red-50 p-4">
                     <p className="font-semibold text-red-800">{t("มีปัญหาอะไร? (กดเลือก = จบออเดอร์นี้ · แก้ทีหลังได้ใน \"แพ็คแล้ววันนี้\")", "What's the problem? (choosing one finishes this order · edit later in \"Packed today\")")}</p>
                     <input value={problemNote} onChange={(e) => setProblemNote(e.target.value)} placeholder={t("หมายเหตุ (ถ้ามี)", "Note (optional)")} className="mt-2 w-full rounded-lg border border-red-200 px-3 py-2 text-sm" />
                     {/* 2026-12-16: ปุ่มไอคอนใหญ่แบบเดียวกับป๊อปติ๊กมือ (big-choice.tsx) · กดเลข 1-4 ได้ */}
@@ -1339,9 +1378,11 @@ function CheckRing({ n, qty, over }: { n: number; qty: number; over: boolean }) 
 }
 
 // ── แผงออเดอร์ที่กำลังแพ็ค ──
-function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, pickKey = null, onPick, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
+function OrderPanel({ half = false, focus = false, pip = false, noClip = false, trialOn = false, onMenu, onNoClip, a, special, spUi, station, onAck, boxes, showPack, imgSize, onTogglePack, onManual, pickKey = null, onPick, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
   /** 🪟 ครึ่งจอ: ข้อมูลออเดอร์+กล่องย่อไปวางข้างกล้อง · หมายเหตุว่าง = ไม่โชว์ · เช็กของติดเหนือปุ่มแพ็คเสร็จ */
   half?: boolean;
+  /** 📱 มือถือจอเดียวจบ: หัวออเดอร์ติดบนจอ + กล่อง/หมายเหตุย่อ + รูปใหญ่ ปุ่มใหญ่ · pip = เว้นที่ให้กล้องจอเล็ก */
+  focus?: boolean; pip?: boolean; noClip?: boolean; trialOn?: boolean; onMenu?: () => void; onNoClip?: () => void;
   a: Active; special: SpecialItem[]; station: string;
   /** 🔒 ติ๊กงานพิเศษ / ปลดล็อก (special-alert.tsx) */
   spUi: { busy: boolean; canUnlock: boolean; onTick: (it: SpecialItem, on: boolean) => void; onUnlock: (on: boolean) => void; onRecheck: () => void }; onAck: () => void; boxes: BoxSize[]; showPack: boolean; imgSize: string; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void;
@@ -1410,7 +1451,33 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
           {hasNotes && <div className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1"><p className="text-xs font-semibold text-amber-800">{t("หมายเหตุพิเศษ", "Special notes")}</p>{notesList}</div>}
         </div>
       )}
-      {!half && <div className="rounded-xl border border-slate-200 bg-white p-3">
+      {focus && (
+        <div className="sticky top-0 z-[32] -mx-3 -mt-3 border-b border-slate-200 bg-white px-3 pb-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }}>
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="break-all text-lg font-bold leading-tight text-slate-900">{o.order_no}</p>
+              <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}</p>
+            </div>
+            {pip && <span aria-hidden className="h-[50px] w-[88px] shrink-0" />}
+            <button type="button" onClick={onMenu} aria-haspopup="dialog" aria-label={t("เมนูออเดอร์", "Order menu")} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 active:bg-slate-100"><Icon value="i:dots-vertical" /></button>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+            {trialOn && <span className="rounded-full bg-violet-600 px-2 py-0.5 font-medium text-white">{t("ทดลอง", "Trial")}</span>}
+            {noClip && <button type="button" onClick={onNoClip} className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-amber-100 px-2.5 text-amber-900"><Icon name="camera" /> {t("ไม่มีคลิป", "No clip")}</button>}
+            {o.cod_amount > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">{t("เก็บปลายทาง", "COD")} ฿{o.cod_amount.toLocaleString()}</span>}
+            <span className="min-w-0 flex-1 truncate text-slate-500">{o.customer_name ?? ""}{o.tracking_no ? ` · ${o.tracking_no}` : ""}</span>
+            <OrderTimeCell orderedAt={o.ordered_at ?? null} carrier={o.carrier} />
+          </div>
+        </div>
+      )}
+      {focus && a.data.followup && (
+        <div className="rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-2 text-sm text-violet-900">
+          <p className="font-semibold"><Icon name="truck" /> {t("ส่งของเพิ่ม", "Follow-up shipment")} {a.data.followup.case_no ?? ""} <span className="font-normal">· {followupReasonLabel(a.data.followup.topic, getLang())}</span></p>
+          <p className="text-xs">{t("แพ็คเฉพาะของในรายการนี้ · ออเดอร์เดิมแพ็ค/ส่งไปแล้ว", "Pack only the items listed here · the original order was already packed/shipped")}</p>
+          {a.data.followup.address && <p className="mt-1 whitespace-pre-line text-xs text-violet-800">{t("ส่งไปที่", "Ship to")}: {a.data.followup.address}</p>}
+        </div>
+      )}
+      {!half && !focus && <div className="rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2"><p className="text-xl font-bold text-slate-900">{o.order_no}</p>{o.order_no && <CopyButton value={o.order_no} label={t("คัดลอก", "Copy")} doneLabel={t("คัดลอกแล้ว", "Copied")} title={t(`คัดลอกเลขออเดอร์ ${o.order_no}`, `Copy order no. ${o.order_no}`)} />}</div>
           <span className="flex items-center gap-2 text-sm text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}<OrderTimeCell orderedAt={o.ordered_at ?? null} carrier={o.carrier} /></span>
@@ -1437,7 +1504,20 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
       {a.gifts.length > 0 && <GiftAlert lines={a.gifts.map((g) => ({ key: g.key, gift: g.gift, qty: g.qty, count: itemCount(g), skipped: g.skipped, reason: g.reason, pick: g.pick }))}
         locked={special.length > 0 && !a.ackAt} onTick={onGiftTick} onSkip={onGiftSkip} onUnskip={onGiftUnskip} />}
 
-      {!half && <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-2 sm:grid-cols-2 sm:gap-3">
+      {focus && (
+        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <div className="flex items-center gap-2">
+            <Icon value="i:box" className="shrink-0 text-xl text-slate-500" />
+            <p className="min-w-0 flex-1">{boxName ? <><b className="text-xl text-slate-900">{boxName}</b> <span className="text-sm text-slate-500">{boxSizeText(boxInfo, lang)}</span></> : <span className="text-sm font-semibold text-amber-700">{t("ยังไม่ได้ตั้งกล่อง — เลือกกล่องที่ใช้จริง", "No box set — pick the box you actually use")}</span>}
+              {a.data.missing_box && boxName && <span className="block text-xs text-amber-700">{t("บางรายการยังไม่ได้ตั้งกล่อง", "Some items have no box set")}</span>}</p>
+            <button type="button" onClick={() => setBoxOpen((v) => !v)} aria-expanded={boxOpen} className="min-h-[40px] shrink-0 rounded-lg border border-slate-200 px-3 text-sm text-slate-700">{t("เปลี่ยน", "Change")}</button>
+          </div>
+          {boxPicker}
+        </div>
+      )}
+      {focus && hasNotes && <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2"><p className="text-xs font-semibold text-amber-800">{t("หมายเหตุพิเศษ", "Special notes")}</p>{notesList}</div>}
+
+      {!half && !focus && <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-2 sm:grid-cols-2 sm:gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-3">
           <p className="text-xs text-slate-500">{t("กล่องที่ใช้", "Box to use")} {a.boxUsed && a.boxUsed !== a.data.box?.name ? t("(เปลี่ยนเอง)", "(changed)") : t("(แนะนำ)", "(suggested)")}</p>
           {boxName ? (
@@ -1463,7 +1543,7 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
           <p className={`text-xl font-bold lg:text-2xl ${allDone ? "text-emerald-700" : "text-slate-900"}`}>{t(`เช็กแล้ว ${p.done} / ${p.total} ชิ้น`, `Checked ${p.done} / ${p.total} pcs`)}
             <span className={`ml-2 text-sm font-semibold ${allDone ? "text-emerald-700" : "text-amber-700"}`}>{allDone ? t("ครบแล้ว ปิดกล่องได้", "All here — close the box") : t(`ขาดอีก ${p.total - p.done}`, `${p.total - p.done} to go`)}</span></p>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className={focus ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
             {hasPack && <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={showPack} onChange={(e) => { onTogglePack(e.target.checked); e.target.blur(); }} /> {t("แสดงบรรจุภัณฑ์", "Show packaging")}</label>}
             <button type="button" onClick={onUndoLast} disabled={!a.history.length} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs disabled:opacity-40" title={t("Ctrl+Z หรือการ์ด ย้อนการยิง", "Ctrl+Z or the Undo Scan card")}>
               <Icon name="back" /> {t("ย้อนการยิงล่าสุด", "Undo last scan")}
@@ -1487,10 +1567,10 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
             return (
               <li key={l.key} onClick={(e) => { if (pickKey && !done && !picked && onPick && !(e.target as HTMLElement).closest("button, a, input")) onPick(l.key); }}
                 className={`flex items-center gap-3 border-l-4 px-3 py-2 ${over ? "animate-pulse border-l-red-600 bg-red-50" : picked ? "border-l-sky-600 bg-sky-50 ring-2 ring-inset ring-sky-500" : done ? "border-l-transparent bg-emerald-50" : "border-l-amber-500"} ${pickKey && !done && !picked ? "cursor-pointer" : ""}`}>
-                <HoverImage url={img ? r2ImageUrl(l.info.image_key, 480) : null} size={imgSize === "s" ? 40 : imgSize === "l" ? 84 : 56} previewSize={imgSize === "l" ? 360 : 300} rounded="rounded-lg" />
+                <HoverImage url={img ? r2ImageUrl(l.info.image_key, 480) : null} size={imgSize === "s" ? (focus ? 56 : 40) : imgSize === "l" ? (focus ? 96 : 84) : focus ? 76 : 56} previewSize={imgSize === "l" ? 360 : 300} rounded="rounded-lg" />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-slate-900">{l.info.name}</p>
-                  <p className="truncate text-xs text-slate-500">
+                  <p className={`${focus ? "line-clamp-2" : "truncate"} text-sm font-medium text-slate-900`}>{l.info.name}</p>
+                  <p className={`${focus ? "break-words" : "truncate"} text-xs text-slate-500`}>
                     {(l.info.guessed ? l.info.shop_code ?? l.info.sku_code : l.info.sku_code ?? l.info.shop_code) ?? "-"}{l.info.color ? ` · ${l.info.color}` : ""}
                     {l.info.guessed && <span className="ml-1 text-slate-500" title={t("ระบบเดาให้ตอนแสดงเท่านั้น ยังไม่ได้บันทึกการจับคู่", "Guessed for display only — the match isn't saved")}>→ {l.info.guess_code ? `${l.info.guess_code} ` : ""}({l.info.guessed === "listing" ? t("เดาจากสินค้าที่จับคู่ในร้าน", "guessed from shop listing") : t("เดาจากรหัส", "guessed from code")})</span>}
                     {l.info.swap_from && <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-rose-50 px-1.5 font-medium text-rose-700" title={t("ออเดอร์พิเศษ: เปลี่ยนสินค้า — ห้ามหยิบตัวเดิม", "Special order: item changed — don't pick the old one")}><Icon value="i:refresh" /> {t("เปลี่ยนจาก", "Changed from")} {l.info.swap_from}</span>}
@@ -1512,12 +1592,12 @@ function OrderPanel({ half = false, a, special, spUi, station, onAck, boxes, sho
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => onMinus(l.key)} disabled={n === 0} aria-label={t("ลดจำนวน 1 ชิ้น", "Remove 1 piece")} className="h-7 w-7 rounded-lg border border-slate-200 text-sm disabled:opacity-30">−</button>
+                    <button type="button" onClick={() => onMinus(l.key)} disabled={n === 0} aria-label={t("ลดจำนวน 1 ชิ้น", "Remove 1 piece")} className={`${focus ? `h-10 w-10 ${n === 0 ? "hidden" : ""}` : "h-7 w-7"} rounded-lg border border-slate-200 text-sm disabled:opacity-30`}>−</button>
                     <CheckRing n={n} qty={l.qty} over={over} />
                   </div>
                   {!done && <span className="text-xs font-semibold text-amber-700">{t(`ขาดอีก ${l.qty - n}`, `${l.qty - n} to go`)}</span>}
                   {!done && (
-                    <button type="button" onClick={(e) => { e.currentTarget.blur(); onManual(l.key); }} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:border-slate-400">{t("ติ๊กมือ", "Tick by hand")}</button>
+                    <button type="button" onClick={(e) => { e.currentTarget.blur(); onManual(l.key); }} className={`rounded-lg border border-slate-200 text-slate-600 hover:border-slate-400 ${focus ? "min-h-[40px] px-3 text-sm" : "px-2.5 py-1 text-xs"}`}>{t("ติ๊กมือ", "Tick by hand")}</button>
                   )}
                 </div>
               </li>
