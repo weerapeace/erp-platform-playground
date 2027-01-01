@@ -29,6 +29,7 @@
  *   หัว: ตัวตั้งเทียบ (รูป/ชื่อ/ราคาในระบบ) + "N จาก M ร้านข้อมูลไม่ตรง" + "อัปเดตทั้งหมด" (เปิดหน้าอัปเดตให้ตรงทีละร้านที่ไม่ตรงต่อกันไป)
  * เจ้าของเลือก 2026-12-16 (ลงทีละร้าน ข1-ข4 · เปิดจากงาน app/tasks/task-listing-shops-modal → perShop):
  *   perShop = ซ่อน "ลงทุกร้าน" · ลงร้านนี้เสร็จ → ตัวช่วยมีปุ่ม "ไปร้านถัดไป" (นับถอยหลังเมื่อสำเร็จหมด)
+ *   ทุกโหมด (เจ้าของเลือก 2027-01-01): "ลงร้านนี้" ข้ามหน้าเลือกร้าน + มีปุ่ม "ไปร้านถัดไป" (นอกหน้างาน = กดเอง ไม่นับถอยหลัง) · ร้านถัดไปข้อมูลเก่า = เช็กกับร้านก่อน
  *   ทุกโหมด: ร้านที่ยังไม่ลง → ป้าย "ต่างจาก <ร้านที่ลงแล้ว>: ชื่อ · รายละเอียด" + "ใช้เหมือน…" · ปุ่มคัดลอกชื่อ/รายละเอียดไปร้านที่ยังไม่ลง
  *     (เขียนลงร่างผ่าน PATCH /api/product-platforms เดิม · ประวัติ auditDiff ฝั่ง API · ย้อนกลับในแจ้งผล · ไม่ส่งขึ้นร้าน)
  * ของกลาง: /api/product-platforms (guardApi products.platforms.view) · MatchSystemDialog · ProductPlatformManager · PlatformDraftEditorModal · AddToPlatformWizard · ListingDrawer · ListingLinks
@@ -689,14 +690,20 @@ export function ParentPlatformsTab({ parentId, perShop = false }: { parentId: st
         <ListingDrawer listingId={openListing} canPublish={canPublish} onClose={() => { setOpenListing(null); void load(); }} />
       )}
       {addOn && parentId && (
-        <AddToPlatformWizard key={addOn} open skipPick={perShop && addOn !== "__all"} parents={[{ id: parentId, code: parent?.code ?? "", name: parent?.name_th || parent?.name_platform || null }]}
+        <AddToPlatformWizard key={addOn} open skipPick={addOn !== "__all"} parents={[{ id: parentId, code: parent?.code ?? "", name: parent?.name_th || parent?.name_platform || null }]}
           initialPlatformCodes={addOn === "__all" ? allCodes : [addOn]} onClose={() => setAddOn(null)}
           onDone={() => { const c = addOn; setTriedCodes((s) => (s.includes(c) ? s : [...s, c])); void load(); }}
           next={(() => {
             // ลงทีละร้าน: ร้านถัดไปที่ยังไม่ลง (ไม่นับร้านที่เพิ่งทำรอบนี้)
-            if (!perShop || addOn === "__all") return undefined;
+            if (addOn === "__all") return undefined;
             const nx = shown.find((p) => allCodes.includes(p.code) && p.code !== addOn && !triedCodes.includes(p.code));
-            return nx ? { label: nx.name_th, onGo: () => setAddOn(nx.code) } : undefined;
+            if (!nx) return undefined;
+            // ข้อมูลร้านเก่าเกิน 2 ชม. = เช็กกับร้านก่อนเหมือนปุ่ม "เช็กก่อนลง" (กันลงซ้ำ) · นับถอยหลังไปเอง = เฉพาะที่เปิดจากงาน
+            const nxStale = SHOP_CHECKABLE.has(nx.code) && !!accounts[nx.id]?.is_active && isCatalogStale(freshness[nx.code] ?? null, Date.now());
+            return { label: nx.name_th, auto: perShop, onGo: () => {
+              if (!nxStale) { setAddOn(nx.code); return; }
+              setAddOn(null); toast.info(tr(`กำลังเช็กกับ ${nx.name_th} ก่อนลง…`, `Checking with ${nx.name_th} before listing…`)); void checkShop(nx, true);
+            } };
           })()} />
       )}
       {draftPf && parentId && (

@@ -17,6 +17,7 @@ import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
 import { HoverPreview } from "@/components/hover-image";
@@ -68,6 +69,7 @@ export function ListingImageGrid({ images, onChange, canEdit, max, platformName,
   /** ข้อความเพิ่มใต้ตาราง (กติการูปของร้าน) */
   note?: string;
 }) {
+  const t = useT();
   const drag = useDragReorder((from, to) => onChange(moveItem(images, from, to)), { group: dragGroup });
   return (
     <div className="space-y-2">
@@ -78,16 +80,16 @@ export function ListingImageGrid({ images, onChange, canEdit, max, platformName,
             <div key={`${ref}-${i}`} {...(canEdit ? drag.rowProps(i) : {})}
               className={`group relative aspect-square overflow-hidden rounded-lg border bg-slate-50 ${isNew ? "border-violet-300" : "border-slate-200"} ${canEdit ? drag.rowCls(i) : ""}`}>
               <HoverPreview url={listingImgSrc(ref, 800)} previewW={420}>
-                <button type="button" onClick={() => onOpen(i)} {...(canEdit ? drag.holdProps(i) : {})} title={canEdit ? "ชี้ = ดูรูปใหญ่ · กดค้างแล้วลาก = เรียงลำดับ" : undefined} className="block aspect-square w-full"><img src={listingImgSrc(ref, 240)} alt="" loading="lazy" draggable={false} className="pointer-events-none h-full w-full object-cover" /></button>
+                <button type="button" onClick={() => onOpen(i)} {...(canEdit ? drag.holdProps(i) : {})} title={canEdit ? t("ชี้ = ดูรูปใหญ่ · กดค้างแล้วลาก = เรียงลำดับ", "Hover = larger image · press and drag = reorder") : undefined} className="block aspect-square w-full"><img src={listingImgSrc(ref, 240)} alt="" loading="lazy" draggable={false} className="pointer-events-none h-full w-full object-cover" /></button>
               </HoverPreview>
-              {i === 0 && <span className="absolute left-1 top-1 rounded-full bg-white/90 px-1.5 text-[10px] text-violet-700">ปก</span>}
-              {isNew && <span className="absolute right-1 top-1 rounded-full bg-violet-600 px-1.5 text-[10px] text-white">ใหม่</span>}
+              {i === 0 && <span className="absolute left-1 top-1 rounded-full bg-white/90 px-1.5 text-[10px] text-violet-700">{t("ปก", "Cover")}</span>}
+              {isNew && <span className="absolute right-1 top-1 rounded-full bg-violet-600 px-1.5 text-[10px] text-white">{t("ใหม่", "New")}</span>}
               {canEdit && (
                 <div className="absolute inset-x-0 bottom-0 flex items-center gap-0.5 bg-white/90 px-0.5 py-0.5 text-xs transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                  <DragHandle {...drag.handleProps(i)} title="ลากเพื่อเรียงลำดับ" />
-                  {i !== 0 && <button type="button" onClick={() => onChange(moveItem(images, i, 0))} title="ตั้งเป็นปก" aria-label="ตั้งเป็นปก" className="rounded px-0.5 text-violet-700 hover:bg-violet-50"><Icon name="star" /></button>}
-                  <button type="button" disabled={images.length <= 1} onClick={() => onChange(images.filter((_, k) => k !== i))} aria-label="เอารูปนี้ออก"
-                    title={images.length <= 1 ? "ต้องเหลืออย่างน้อย 1 รูป" : "เอารูปนี้ออก"} className="ml-auto rounded px-0.5 text-rose-600 hover:bg-rose-50 disabled:opacity-30"><Icon name="delete" /></button>
+                  <DragHandle {...drag.handleProps(i)} title={t("ลากเพื่อเรียงลำดับ", "Drag to reorder")} />
+                  {i !== 0 && <button type="button" onClick={() => onChange(moveItem(images, i, 0))} title={t("ตั้งเป็นปก", "Set as cover")} aria-label={t("ตั้งเป็นปก", "Set as cover")} className="rounded px-0.5 text-violet-700 hover:bg-violet-50"><Icon name="star" /></button>}
+                  <button type="button" disabled={images.length <= 1} onClick={() => onChange(images.filter((_, k) => k !== i))} aria-label={t("เอารูปนี้ออก", "Remove this image")}
+                    title={images.length <= 1 ? t("ต้องเหลืออย่างน้อย 1 รูป", "At least 1 image must remain") : t("เอารูปนี้ออก", "Remove this image")} className="ml-auto rounded px-0.5 text-rose-600 hover:bg-rose-50 disabled:opacity-30"><Icon name="delete" /></button>
                 </div>
               )}
             </div>
@@ -95,13 +97,13 @@ export function ListingImageGrid({ images, onChange, canEdit, max, platformName,
         })}
         {canEdit && images.length < max && (
           <button type="button" disabled={!canAdd} onClick={onAdd}
-            title={canAdd ? "เลือกรูปจากคลังรูปของสินค้าในระบบ" : "จับคู่สินค้าในระบบก่อน ถึงจะเพิ่มรูปจากระบบได้"}
+            title={canAdd ? t("เลือกรูปจากคลังรูปของสินค้าในระบบ", "Choose from this product's images in the system") : t("จับคู่สินค้าในระบบก่อน ถึงจะเพิ่มรูปจากระบบได้", "Match the system product first to add images from the system")}
             className="flex aspect-square flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed border-slate-300 p-1 text-center text-[11px] leading-tight text-slate-500 hover:bg-slate-50 disabled:opacity-40">
-            <Icon name="add" />เพิ่มรูป
+            <Icon name="add" />{t("เพิ่มรูป", "Add image")}
           </button>
         )}
       </div>
-      <p className="text-[11px] text-slate-400">{platformName} รับ 1–{max} รูป · รูปแรก = ปก · ชี้ที่รูป = ดูรูปใหญ่ · กดค้างที่รูปแล้วลากเพื่อเรียง (หรือลากที่หูจับ) · รูปป้าย “ใหม่” = จากคลังรูปในระบบ (ส่งตอนกดบันทึก){note ? ` · ${note}` : ""}</p>
+      <p className="text-[11px] text-slate-400">{t(`${platformName} รับ 1–${max} รูป · รูปแรก = ปก · ชี้ที่รูป = ดูรูปใหญ่ · กดค้างที่รูปแล้วลากเพื่อเรียง (หรือลากที่หูจับ) · รูปป้าย “ใหม่” = จากคลังรูปในระบบ (ส่งตอนกดบันทึก)`, `${platformName} accepts 1–${max} images · first image = cover · hover = larger image · press and drag to reorder (or drag the handle) · “New” images = from the system library (sent on save)`)}{note ? ` · ${note}` : ""}</p>
     </div>
   );
 }
@@ -111,7 +113,7 @@ export function ListingImageGrid({ images, onChange, canEdit, max, platformName,
  * ปุ่ม "อัปโหลดจากเครื่อง / คลังรูปทั้งหมด" (เจ้าของเลือก 2026-11-23 ข้อ 3) = คลังรูปกลาง AssetPicker (แท็บอัปโหลด) → รูปเข้าคลังด้วย ใช้ซ้ำร้านอื่นได้ → ได้ "r2:<key>" เหมือนรูปในระบบ
  *   ปิดได้ด้วย allowLibrary={false}
  */
-export function ListingImagePicker({ open, onClose, mode, title, description, shopImages, shopLabel = "รูปสินค้าบนร้าน", showShop, matchedParent, matchedCode, sysImages, isUsed, full, onPick, storageKey = "listing-drawer-image-picker", allowLibrary = true }: {
+export function ListingImagePicker({ open, onClose, mode, title, description, shopImages, shopLabel: shopLabelProp, showShop, matchedParent, matchedCode, sysImages, isUsed, full, onPick, storageKey = "listing-drawer-image-picker", allowLibrary = true }: {
   open: boolean;
   onClose: () => void;
   mode: "product" | "variant";
@@ -135,6 +137,8 @@ export function ListingImagePicker({ open, onClose, mode, title, description, sh
   /** ปุ่มอัปโหลดจากเครื่อง / เลือกจากคลังรูปทั้งหมด (ค่าเริ่ม เปิด) */
   allowLibrary?: boolean;
 }) {
+  const t = useT();
+  const shopLabel = shopLabelProp ?? t("รูปสินค้าบนร้าน", "Product images on the shop");
   const [lib, setLib] = useState(false);
   const pickAssets = (assets: AssetRow[]) => {
     const refs = assets.map((a) => a.r2_key).filter((k): k is string => !!k).map(systemImageRef);
@@ -148,8 +152,8 @@ export function ListingImagePicker({ open, onClose, mode, title, description, sh
           {allowLibrary && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2">
               <button type="button" disabled={mode === "product" && !!full} onClick={() => setLib(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="upload" />อัปโหลดจากเครื่อง / คลังรูปทั้งหมด</button>
-              <span className="text-[11px] text-slate-500">รูปที่อัปโหลดเข้าคลังรูปกลางด้วย — ใช้ซ้ำกับร้านอื่นได้</span>
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="upload" />{t("อัปโหลดจากเครื่อง / คลังรูปทั้งหมด", "Upload from device / all images")}</button>
+              <span className="text-[11px] text-slate-500">{t("รูปที่อัปโหลดเข้าคลังรูปกลางด้วย — ใช้ซ้ำกับร้านอื่นได้", "Uploads also go to the central library — reusable on other shops")}</span>
             </div>
           )}
           {(mode === "variant" || showShop) && (shopImages?.length ?? 0) > 0 && (
@@ -162,7 +166,7 @@ export function ListingImagePicker({ open, onClose, mode, title, description, sh
                     <button key={`p-${i}`} type="button" disabled={used || (mode === "product" && !!full)} onClick={() => onPick(ref)}
                       className="relative aspect-square overflow-hidden rounded-lg border border-slate-200 hover:ring-2 hover:ring-violet-300 disabled:opacity-40 disabled:hover:ring-0">
                       <img src={listingImgSrc(ref, 300)} alt="" loading="lazy" className="h-full w-full object-cover" />
-                      {used && <span className="absolute inset-x-0 bottom-0 bg-white/90 text-center text-[10px] text-slate-600">เพิ่มแล้ว</span>}
+                      {used && <span className="absolute inset-x-0 bottom-0 bg-white/90 text-center text-[10px] text-slate-600">{t("เพิ่มแล้ว", "Added")}</span>}
                     </button>
                   );
                 })}
@@ -170,10 +174,10 @@ export function ListingImagePicker({ open, onClose, mode, title, description, sh
             </div>
           )}
           <div>
-            <div className="mb-1 text-xs text-slate-500">คลังรูปของสินค้าในระบบ{matchedCode ? ` (${matchedCode})` : ""}</div>
-            {!matchedParent ? <p className="text-xs text-amber-700">ยังไม่จับคู่สินค้าในระบบ — จับคู่ก่อนถึงจะใช้รูปจากระบบได้</p>
-              : sysImages == null ? <LoadingState label="กำลังโหลดรูปในระบบ…" />
-              : sysImages.length === 0 ? <p className="text-xs text-slate-500">สินค้าในระบบยังไม่มีรูป</p>
+            <div className="mb-1 text-xs text-slate-500">{t("คลังรูปของสินค้าในระบบ", "Product images in the system")}{matchedCode ? ` (${matchedCode})` : ""}</div>
+            {!matchedParent ? <p className="text-xs text-amber-700">{t("ยังไม่จับคู่สินค้าในระบบ — จับคู่ก่อนถึงจะใช้รูปจากระบบได้", "Not matched to a system product yet — match it first to use system images")}</p>
+              : sysImages == null ? <LoadingState label={t("กำลังโหลดรูปในระบบ…", "Loading system images…")} />
+              : sysImages.length === 0 ? <p className="text-xs text-slate-500">{t("สินค้าในระบบยังไม่มีรูป", "The system product has no images yet")}</p>
               : (
                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
                   {sysImages.map((im) => {
@@ -184,7 +188,7 @@ export function ListingImagePicker({ open, onClose, mode, title, description, sh
                       <button key={im.key} type="button" disabled={disabled} onClick={() => onPick(ref)}
                         className="relative aspect-square overflow-hidden rounded-lg border border-slate-200 hover:ring-2 hover:ring-violet-300 disabled:opacity-40 disabled:hover:ring-0">
                         <img src={r2ImageUrl(im.key, 300) ?? ""} alt="" loading="lazy" className="h-full w-full object-cover" />
-                        {used && <span className="absolute inset-x-0 bottom-0 bg-white/90 text-center text-[10px] text-slate-600">เพิ่มแล้ว</span>}
+                        {used && <span className="absolute inset-x-0 bottom-0 bg-white/90 text-center text-[10px] text-slate-600">{t("เพิ่มแล้ว", "Added")}</span>}
                       </button>
                     );
                   })}

@@ -17,6 +17,7 @@ import { MoneyInput } from "@/components/money-input";
 import { SearchableSelect } from "@/components/searchable-select";
 import { HoverPreview } from "@/components/hover-image";
 import { listingImgSrc } from "@/components/platform-catalog/listing-images";
+import { useT } from "@/components/i18n";
 
 /** แก้ค้างต่อ SKU: ราคา (null = กลับไปราคาจากระบบ) · ชื่อสี ("" = กลับไปชื่อจากระบบ) · รูปสี ("" = กลับไปรูปอัตโนมัติ · เฉพาะ single) */
 export type VariantEdit = { price: Record<string, number | null>; name: Record<string, string>; img: Record<string, string> };
@@ -64,6 +65,7 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
   header?: ReactNode;
   footnote?: ReactNode;
 }) {
+  const t = useT();
   const hasColor = colorLabel != null;
   const dirty = Object.keys(edit.price).length + Object.keys(edit.name).length + Object.keys(edit.img).length > 0;
   const anyCustom = rows.some((v) => v.price_custom || v.color_custom || (imageMode === "single" && v.image_custom));
@@ -100,21 +102,21 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
     <div className="leading-tight">
       {canEdit ? (
         <div className="flex items-center gap-1">
-          <MoneyInput value={priceOf(v) == null ? "" : String(priceOf(v))} onChange={(raw) => setPrice(v, raw)} placeholder="ราคา" formula={false}
+          <MoneyInput value={priceOf(v) == null ? "" : String(priceOf(v))} onChange={(raw) => setPrice(v, raw)} placeholder={t("ราคา", "Price")} formula={false}
             className={`h-8 w-24 rounded-md border px-2 text-right text-sm ${priceCustom(v) ? "border-violet-400 bg-violet-50" : !priceOf(v) ? "border-rose-300" : "border-slate-200"}`} />
           <span className="text-xs text-slate-500">฿</span>
-          {priceCustom(v) && <button type="button" onClick={() => setEdit((e) => ({ ...e, price: { ...e.price, [v.sku_id]: null } }))} title={`กลับไปใช้ราคาจากระบบ (${baht(v.price_base)}฿)`} aria-label="กลับไปใช้ราคาจากระบบ" className="rounded p-0.5 text-slate-500 hover:bg-slate-100"><Icon name="back" /></button>}
+          {priceCustom(v) && <button type="button" onClick={() => setEdit((e) => ({ ...e, price: { ...e.price, [v.sku_id]: null } }))} title={t(`กลับไปใช้ราคาจากระบบ (${baht(v.price_base)}฿)`, `Back to the system price (${baht(v.price_base)}฿)`)} aria-label={t("กลับไปใช้ราคาจากระบบ", "Back to the system price")} className="rounded p-0.5 text-slate-500 hover:bg-slate-100"><Icon name="back" /></button>}
         </div>
-      ) : <span className={v.price ? "font-medium" : "text-rose-600"}>{v.price ? `${baht(v.price)}฿` : "ไม่มีราคา"}</span>}
-      {(priceCustom(v) || v.price_note) && <span className={`block text-[11px] ${priceCustom(v) ? "text-violet-700" : "text-slate-400"}`}>{[priceCustom(v) ? `ระบบ ${baht(v.price_base)}฿` : null, v.price_note].filter(Boolean).join(" · ")}</span>}
+      ) : <span className={v.price ? "font-medium" : "text-rose-600"}>{v.price ? `${baht(v.price)}฿` : t("ไม่มีราคา", "No price")}</span>}
+      {(priceCustom(v) || v.price_note) && <span className={`block text-[11px] ${priceCustom(v) ? "text-violet-700" : "text-slate-400"}`}>{[priceCustom(v) ? t(`ระบบ ${baht(v.price_base)}฿`, `System ${baht(v.price_base)}฿`) : null, v.price_note].filter(Boolean).join(" · ")}</span>}
     </div>
   );
   const colorCell = (v: VariantTableRow) => !hasColor ? null : canEdit ? (
     <div className="flex min-w-0 items-center gap-1">
       <div className={`min-w-0 flex-1 rounded-md ${nameCustom(v) ? "ring-2 ring-violet-300" : ""}`}>
-        <SearchableSelect value={nameOf(v)} options={colorOpts} onChange={(c) => setName(v, c)} onCreate={(q) => setName(v, q)} createLabel="ใช้ชื่อนี้" placeholder="ชื่อสี" />
+        <SearchableSelect value={nameOf(v)} options={colorOpts} onChange={(c) => setName(v, c)} onCreate={(q) => setName(v, q)} createLabel={t("ใช้ชื่อนี้", "Use this name")} placeholder={t("ชื่อสี", "Color name")} />
       </div>
-      {nameCustom(v) && <button type="button" onClick={() => setName(v, v.color_base ?? "")} title={`กลับไปใช้ชื่อจากระบบ (${v.color_base ?? "-"})`} aria-label="กลับไปใช้ชื่อสีจากระบบ" className="rounded p-0.5 text-slate-500 hover:bg-slate-100"><Icon name="back" /></button>}
+      {nameCustom(v) && <button type="button" onClick={() => setName(v, v.color_base ?? "")} title={t(`กลับไปใช้ชื่อจากระบบ (${v.color_base ?? "-"})`, `Back to the system name (${v.color_base ?? "-"})`)} aria-label={t("กลับไปใช้ชื่อสีจากระบบ", "Back to the system color name")} className="rounded p-0.5 text-slate-500 hover:bg-slate-100"><Icon name="back" /></button>}
     </div>
   ) : <span className="truncate">{nameOf(v)}</span>;
   const imgCell = (v: VariantTableRow) => {
@@ -125,33 +127,33 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
       </HoverPreview>
     );
     const body = imageMode === "single"
-      ? (refs[0] ? thumb(refs[0], 0, "h-10 w-10") : <span className="flex h-10 w-10 items-center justify-center rounded border border-dashed border-rose-300 text-[10px] text-rose-500">ไม่มีรูป</span>)
+      ? (refs[0] ? thumb(refs[0], 0, "h-10 w-10") : <span className="flex h-10 w-10 items-center justify-center rounded border border-dashed border-rose-300 text-[10px] text-rose-500">{t("ไม่มีรูป", "No image")}</span>)
       : refs.length
         ? <div className="flex flex-wrap gap-1">{refs.map((r, i) => thumb(r, i, "h-8 w-8"))}{!!v.images_more && <span className="flex h-8 items-center px-1 text-[11px] text-slate-400">+{v.images_more}</span>}</div>
-        : <span className="flex h-8 items-center rounded border border-dashed border-rose-300 px-1.5 text-[11px] text-rose-500">ไม่มีรูป</span>;
+        : <span className="flex h-8 items-center rounded border border-dashed border-rose-300 px-1.5 text-[11px] text-rose-500">{t("ไม่มีรูป", "No image")}</span>;
     return (
       <div className="relative min-w-0">
         {canEdit && onImageClick ? (
-          <button type="button" onClick={() => onImageClick(v)} title={imageTitle ?? "เลือกรูป"} className={`block rounded p-0.5 text-left ${imgCustom(v) ? "ring-2 ring-violet-400" : "hover:bg-violet-50"}`}>{body}</button>
+          <button type="button" onClick={() => onImageClick(v)} title={imageTitle ?? t("เลือกรูป", "Choose image")} className={`block rounded p-0.5 text-left ${imgCustom(v) ? "ring-2 ring-violet-400" : "hover:bg-violet-50"}`}>{body}</button>
         ) : body}
-        {imageMode === "single" && canEdit && imgCustom(v) && <button type="button" onClick={() => resetImg(v)} title="กลับไปใช้รูปอัตโนมัติ (ปก SKU)" aria-label="กลับไปใช้รูปอัตโนมัติ" className="absolute -right-1.5 -top-1.5 rounded-full bg-white p-0.5 text-[10px] text-slate-500 shadow hover:text-slate-800"><Icon name="cancel" /></button>}
-        {imageMode === "all" && refs.length > 0 && <span className="mt-0.5 block text-[10px] text-slate-400">ส่ง {refs.length.toLocaleString()} รูป{v.images_more ? <span className="text-amber-700"> · ตัดออก {v.images_more.toLocaleString()} รูป (เกินที่ร้านรับ)</span> : null}</span>}
-        {imageMode === "all" && v.image_custom && <span className="mt-0.5 block text-[10px] text-violet-700">เลือกเอง</span>}
+        {imageMode === "single" && canEdit && imgCustom(v) && <button type="button" onClick={() => resetImg(v)} title={t("กลับไปใช้รูปอัตโนมัติ (ปก SKU)", "Back to the automatic image (SKU cover)")} aria-label={t("กลับไปใช้รูปอัตโนมัติ", "Back to the automatic image")} className="absolute -right-1.5 -top-1.5 rounded-full bg-white p-0.5 text-[10px] text-slate-500 shadow hover:text-slate-800"><Icon name="cancel" /></button>}
+        {imageMode === "all" && refs.length > 0 && <span className="mt-0.5 block text-[10px] text-slate-400">{t(`ส่ง ${refs.length.toLocaleString()} รูป`, `Sending ${refs.length.toLocaleString()} images`)}{v.images_more ? <span className="text-amber-700"> · {t(`ตัดออก ${v.images_more.toLocaleString()} รูป (เกินที่ร้านรับ)`, `${v.images_more.toLocaleString()} images left out (over the shop limit)`)}</span> : null}</span>}
+        {imageMode === "all" && v.image_custom && <span className="mt-0.5 block text-[10px] text-violet-700">{t("เลือกเอง", "Chosen manually")}</span>}
       </div>
     );
   };
-  const stockCell = <span className="inline-flex items-center gap-1 text-slate-400" title="ล็อกไว้ที่ 0 — BigSeller ยังคุมสต๊อกอยู่ · ใส่สต๊อกหลังเลิกใช้ BigSeller"><Icon name="lock" />{stock}</span>;
+  const stockCell = <span className="inline-flex items-center gap-1 text-slate-400" title={t("ล็อกไว้ที่ 0 — BigSeller ยังคุมสต๊อกอยู่ · ใส่สต๊อกหลังเลิกใช้ BigSeller", "Locked at 0 — BigSeller still controls stock · add stock after BigSeller is retired")}><Icon name="lock" />{stock}</span>;
 
   return (
     <div className="rounded-xl border border-slate-200 p-3 text-sm">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-600">ตัวเลือก & ราคา ({rows.length.toLocaleString()} SKU)</span>
+        <span className="text-xs font-medium text-slate-600">{t("ตัวเลือก & ราคา", "Options & prices")} ({rows.length.toLocaleString()} SKU)</span>
         {canEdit && (dirty ? (
           <div className="flex gap-1.5">
-            <button type="button" disabled={saving || badPrice} onClick={save} className="h-7 rounded-md bg-violet-600 px-2 text-xs text-white hover:bg-violet-700 disabled:opacity-50">บันทึกลงร่าง {platformName}</button>
-            <button type="button" onClick={() => setEdit(() => NO_VARIANT_EDIT)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">ยกเลิก</button>
+            <button type="button" disabled={saving || badPrice} onClick={save} className="h-7 rounded-md bg-violet-600 px-2 text-xs text-white hover:bg-violet-700 disabled:opacity-50">{t(`บันทึกลงร่าง ${platformName}`, `Save to ${platformName} draft`)}</button>
+            <button type="button" onClick={() => setEdit(() => NO_VARIANT_EDIT)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
           </div>
-        ) : anyCustom ? <button type="button" disabled={saving} onClick={onRevertAll} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">กลับไปใช้ค่าจากระบบทั้งหมด</button> : null)}
+        ) : anyCustom ? <button type="button" disabled={saving} onClick={onRevertAll} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{t("กลับไปใช้ค่าจากระบบทั้งหมด", "Reset all to system values")}</button> : null)}
       </div>
       {header}
       {/* ตัวเลือกที่ไม่มีรูป — เตือนก่อนส่ง (สเปก 6 ธ.ค. ส่วน 2 ข้อ 5) · Shopee/TikTok ทิ้งรูปตัวเลือกทั้งชุดถ้ามีตัวไหนไม่มีรูป */}
@@ -159,9 +161,9 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
         <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <Icon name="warning" className="mt-0.5 shrink-0" />
           <span>
-            {noImgRows.length.toLocaleString()} ตัวเลือกยังไม่มีรูป ({noImgRows.slice(0, 6).map((v) => v.code).join(", ")}{noImgRows.length > 6 ? " …" : ""}) —{" "}
-            {imageMode === "single" ? `${platformName} จะไม่ใส่รูปตัวเลือกให้เลยทั้งชุด ถ้ามีตัวไหนไม่มีรูป` : "ตัวเลือกนี้จะขึ้นร้านโดยไม่มีรูป"}
-            {canEdit && onImageClick ? " · กดช่องรูปเพื่อเลือก" : " · เพิ่มรูปให้ SKU ในระบบก่อน"}
+            {t(`${noImgRows.length.toLocaleString()} ตัวเลือกยังไม่มีรูป`, `${noImgRows.length.toLocaleString()} options have no image`)} ({noImgRows.slice(0, 6).map((v) => v.code).join(", ")}{noImgRows.length > 6 ? " …" : ""}) —{" "}
+            {imageMode === "single" ? t(`${platformName} จะไม่ใส่รูปตัวเลือกให้เลยทั้งชุด ถ้ามีตัวไหนไม่มีรูป`, `${platformName} will skip all option images if any option has none`) : t("ตัวเลือกนี้จะขึ้นร้านโดยไม่มีรูป", "These options will be listed without an image")}
+            {canEdit && onImageClick ? t(" · กดช่องรูปเพื่อเลือก", " · click the image cell to choose one") : t(" · เพิ่มรูปให้ SKU ในระบบก่อน", " · add images to the SKU in the system first")}
           </span>
         </div>
       )}
@@ -170,12 +172,12 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
         <table className="w-full text-xs">
           <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] text-slate-500">
             <tr>
-              <th className="px-2 py-1.5 text-left font-normal">{imageMode === "single" ? "รูปสี" : "รูปของตัวเลือก"}</th>
+              <th className="px-2 py-1.5 text-left font-normal">{imageMode === "single" ? t("รูปสี", "Color image") : t("รูปของตัวเลือก", "Option images")}</th>
               <th className="px-2 py-1.5 text-left font-normal">SKU</th>
               {hasColor && <th className="px-2 py-1.5 text-left font-normal">{colorLabel}</th>}
               {otherLabels.map((l) => <th key={l} className="px-2 py-1.5 text-left font-normal">{l}</th>)}
-              <th className="px-2 py-1.5 text-left font-normal">ราคาตั้ง</th>
-              <th className="px-2 py-1.5 text-right font-normal">สต๊อก</th>
+              <th className="px-2 py-1.5 text-left font-normal">{t("ราคาตั้ง", "List price")}</th>
+              <th className="px-2 py-1.5 text-right font-normal">{t("สต๊อก", "Stock")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -205,8 +207,8 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
         ))}
       </div>
       <div className="mt-1 text-[11px] text-slate-400">
-        แก้ที่นี่ = ใช้กับ {platformName} เท่านั้น (ไม่แก้ระบบ) · ชื่อสีเริ่มจาก Color Platform [TH] · สต๊อกล็อก 0 จนกว่าจะเลิกใช้ BigSeller{footnote ? <> · {footnote}</> : null}
-        {badPrice && <span className="text-rose-600"> · รับเฉพาะราคาเต็มบาท</span>}
+        {t(`แก้ที่นี่ = ใช้กับ ${platformName} เท่านั้น (ไม่แก้ระบบ) · ชื่อสีเริ่มจาก Color Platform [TH] · สต๊อกล็อก 0 จนกว่าจะเลิกใช้ BigSeller`, `Edits here apply to ${platformName} only (system data unchanged) · color names start from Color Platform [TH] · stock locked at 0 until BigSeller is retired`)}{footnote ? <> · {footnote}</> : null}
+        {badPrice && <span className="text-rose-600"> · {t("รับเฉพาะราคาเต็มบาท", "Whole-baht prices only")}</span>}
       </div>
     </div>
   );

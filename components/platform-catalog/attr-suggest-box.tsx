@@ -12,6 +12,8 @@
 import { useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { suggestAttrsFromText, type SuggestHit } from "@/lib/attr-suggest";
 import type { TtsAttrField, TtsAttrState } from "@/lib/tiktok-attrs";
 
@@ -32,9 +34,9 @@ export async function fetchAiAttrHits(ai: AttrSuggestAi, fields: TtsAttrField[])
       fields: fields.map((f) => ({ id: f.id, name: f.name, required: f.required, multiple: f.multiple, customizable: f.customizable, numeric: f.numeric, options: f.options.map((o) => ({ id: o.id, name: o.name })) })),
     }) });
     const j = await r.json().catch(() => ({ hits: [], error: `HTTP ${r.status}` })) as { hits: SuggestHit[]; error: string | null };
-    if (j.error) return { hits: [], error: r.status === 401 ? "ไม่มีสิทธิ์ใช้ AI — ขอสิทธิ์จากผู้ดูแลระบบ" : j.error };
+    if (j.error) return { hits: [], error: r.status === 401 ? tr("ไม่มีสิทธิ์ใช้ AI — ขอสิทธิ์จากผู้ดูแลระบบ", "No permission to use AI — ask an administrator") : j.error };
     return { hits: j.hits ?? [], error: null };
-  } catch (e) { return { hits: [], error: (e as Error).message || "AI ตอบไม่ได้" }; }
+  } catch (e) { return { hits: [], error: (e as Error).message || tr("AI ตอบไม่ได้", "AI could not answer") }; }
 }
 
 export function useAttrSuggest(opts: { fields: TtsAttrField[]; values: TtsAttrState; text: () => string; ai: AttrSuggestAi | null }): AttrSuggestState {
@@ -73,26 +75,28 @@ export function applyAttrHits(values: TtsAttrState, hits: SuggestHit[]): { next:
 }
 
 export function AttrSuggestButtons({ s, disabled }: { s: AttrSuggestState; disabled?: boolean }) {
+  const t = useT();
   return (
     <div className="flex flex-wrap gap-1.5">
       <button type="button" disabled={disabled || s.busy} onClick={s.runText}
-        title="อ่านชื่อ + รายละเอียดสินค้า แล้วหาคำที่ตรงกับตัวเลือกของร้าน (ฟรี · เติมเฉพาะช่องที่ว่าง · ตรวจก่อนใส่)"
-        className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 text-[11px] text-amber-800 hover:bg-amber-100 disabled:opacity-50"><Icon name="search" />แนะนำจากชื่อ/รายละเอียด (ฟรี)</button>
+        title={t("อ่านชื่อ + รายละเอียดสินค้า แล้วหาคำที่ตรงกับตัวเลือกของร้าน (ฟรี · เติมเฉพาะช่องที่ว่าง · ตรวจก่อนใส่)", "Reads the product name + description and finds words matching the shop options (free · fills empty fields only · check before applying)")}
+        className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 text-[11px] text-amber-800 hover:bg-amber-100 disabled:opacity-50"><Icon name="search" />{t("แนะนำจากชื่อ/รายละเอียด (ฟรี)", "Suggest from name/description (free)")}</button>
       {s.canAi && (
         <button type="button" disabled={disabled || s.busy} onClick={() => void s.runAi()}
-          title="ให้ AI อ่านชื่อ + รายละเอียด + รูป แล้วเดาค่าช่องที่ว่าง (มีค่าใช้จ่ายเล็กน้อย · ตรวจก่อนใส่)"
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 text-[11px] text-violet-800 hover:bg-violet-100 disabled:opacity-50"><Icon name="ai" />{s.busy ? "AI กำลังอ่าน…" : "ให้ AI ช่วยเติม"}</button>
+          title={t("ให้ AI อ่านชื่อ + รายละเอียด + รูป แล้วเดาค่าช่องที่ว่าง (มีค่าใช้จ่ายเล็กน้อย · ตรวจก่อนใส่)", "AI reads the name + description + images and guesses empty fields (small cost · check before applying)")}
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 text-[11px] text-violet-800 hover:bg-violet-100 disabled:opacity-50"><Icon name="ai" />{s.busy ? t("AI กำลังอ่าน…", "AI is reading…") : t("ให้ AI ช่วยเติม", "Fill with AI")}</button>
       )}
     </div>
   );
 }
 
 export function AttrSuggestPanel({ s, onApply }: { s: AttrSuggestState; onApply: (hits: SuggestHit[], source: AttrSuggestSource) => void }) {
+  const t = useT();
   if (s.error) {
     return (
       <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
         <Icon name="warning" className="mt-0.5 shrink-0" /><span className="min-w-0 flex-1">{s.error}</span>
-        <button type="button" onClick={s.clear} className="shrink-0 underline">ปิด</button>
+        <button type="button" onClick={s.clear} className="shrink-0 underline">{t("ปิด", "Close")}</button>
       </div>
     );
   }
@@ -100,15 +104,15 @@ export function AttrSuggestPanel({ s, onApply }: { s: AttrSuggestState; onApply:
   const ai = s.source === "ai";
   return (
     <div className={`rounded-lg border px-3 py-2 text-xs ${ai ? "border-violet-200 bg-violet-50 text-violet-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
-      {s.hits.length === 0 ? <span>{ai ? "AI ไม่แน่ใจค่าของช่องที่ว่าง (หรือทุกช่องมีค่าแล้ว) — กรอกเองได้" : "ไม่เจอคำที่ตรงกับตัวเลือกในชื่อ/รายละเอียด (หรือช่องที่เจอมีค่าอยู่แล้ว)"}</span> : (
+      {s.hits.length === 0 ? <span>{ai ? t("AI ไม่แน่ใจค่าของช่องที่ว่าง (หรือทุกช่องมีค่าแล้ว) — กรอกเองได้", "AI is unsure about the empty fields (or all are filled) — fill them yourself") : t("ไม่เจอคำที่ตรงกับตัวเลือกในชื่อ/รายละเอียด (หรือช่องที่เจอมีค่าอยู่แล้ว)", "No words matching the options in the name/description (or those fields already have values)")}</span> : (
         <>
-          <div className="mb-1 font-medium">{ai ? <><Icon name="ai" /> AI เดา · ตรวจก่อน — {s.hits.length} ช่อง</> : `เจอคำในชื่อ/รายละเอียด ${s.hits.length} ช่อง`} (เติมเฉพาะช่องที่ว่าง แล้วกดบันทึกลงร่าง)</div>
+          <div className="mb-1 font-medium">{ai ? <><Icon name="ai" /> {t(`AI เดา · ตรวจก่อน — ${s.hits.length} ช่อง`, `AI guess · check first — ${s.hits.length} fields`)}</> : t(`เจอคำในชื่อ/รายละเอียด ${s.hits.length} ช่อง`, `Matches in name/description: ${s.hits.length} fields`)} {t("(เติมเฉพาะช่องที่ว่าง แล้วกดบันทึกลงร่าง)", "(fills empty fields only, then save to draft)")}</div>
           <ul className="space-y-0.5">{s.hits.map((h) => <li key={h.fieldId}><span className="opacity-70">{h.fieldName}:</span> {h.values.map((x) => x.name).join(", ")}</li>)}</ul>
         </>
       )}
       <div className="mt-1.5 flex gap-2">
-        {s.hits.length > 0 && <button type="button" onClick={() => { onApply(s.hits!, s.source!); s.clear(); }} className={`h-7 rounded-md px-2.5 text-white ${ai ? "bg-violet-600 hover:bg-violet-700" : "bg-amber-600 hover:bg-amber-700"}`}>ใส่ทั้งหมด</button>}
-        <button type="button" onClick={s.clear} className="h-7 rounded-md border border-current/30 px-2.5 hover:bg-white/50">{s.hits.length ? "ไม่ใช้" : "ปิด"}</button>
+        {s.hits.length > 0 && <button type="button" onClick={() => { onApply(s.hits!, s.source!); s.clear(); }} className={`h-7 rounded-md px-2.5 text-white ${ai ? "bg-violet-600 hover:bg-violet-700" : "bg-amber-600 hover:bg-amber-700"}`}>{t("ใส่ทั้งหมด", "Apply all")}</button>}
+        <button type="button" onClick={s.clear} className="h-7 rounded-md border border-current/30 px-2.5 hover:bg-white/50">{s.hits.length ? t("ไม่ใช้", "Dismiss") : t("ปิด", "Close")}</button>
       </div>
     </div>
   );

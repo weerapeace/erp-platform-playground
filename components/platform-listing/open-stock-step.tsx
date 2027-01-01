@@ -20,7 +20,9 @@ import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { StockAdjustModal, type AdjustRow } from "@/components/online-stock/adjust-modal";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { OPEN_STOCK_ADJUST_HREF, OPEN_STOCK_ADJUST_NOTE, OPEN_STOCK_ADJUST_REASON, OPEN_STOCK_ADJUST_SOURCE, afterDisplayLabels, isOpenStockShop, openStockFallbackLabel, openStockSummary, type OpenStockApiParent, type OpenStockApiRow } from "@/lib/listing-open-stock";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
+import { OPEN_STOCK_ADJUST_HREF, OPEN_STOCK_ADJUST_NOTE, OPEN_STOCK_ADJUST_REASON, OPEN_STOCK_ADJUST_SOURCE, afterDisplayLabels, isOpenStockShop, openStockFallbackLabel, openStockSummaryUi, type OpenStockApiParent, type OpenStockApiRow } from "@/lib/listing-open-stock";
 import type { AfterDisplay } from "@/lib/platform-add-plan";
 
 export type OpenStockShopRef = { code: string; name_th: string; icon_key: string | null };
@@ -31,9 +33,10 @@ const API_CHUNK = 50;   // ตรงกับ MAX_PARENTS ของ API
 
 /** ตัวเลือก ปิดไว้ก่อน / เปิดขายเลย ของร้านหนึ่ง (ปุ่มกลม) */
 export function DisplayChoice({ code, value, onChange, label }: { code: string; value: AfterDisplay; onChange: (v: AfterDisplay) => void; label: string }) {
+  const t = useT();
   const l = afterDisplayLabels(code);
   return (
-    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={`${label}: หลังลงร้านเสร็จ`}>
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t(`${label}: หลังลงร้านเสร็จ`, `${label}: after listing`)}>
       {(["hide", "onsale"] as const).map((v) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
           className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs ${value === v ? (v === "onsale" ? "border-emerald-400 bg-emerald-50 text-emerald-800" : "border-violet-400 bg-violet-50 text-violet-800") : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
@@ -46,11 +49,11 @@ export function DisplayChoice({ code, value, onChange, label }: { code: string; 
 
 type RowStatus = "ready" | "zero" | "unset";
 const statusOf = (r: OpenStockApiRow, send: number): RowStatus => (r.on_hand == null ? "unset" : send >= 1 ? "ready" : "zero");
-const STATUS_CHIP: Record<RowStatus, { label: string; cls: string }> = {
-  ready: { label: "พร้อม", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  zero: { label: "หมด", cls: "bg-amber-50 text-amber-800 border-amber-200" },
-  unset: { label: "ยังไม่ตั้ง", cls: "bg-rose-50 text-rose-700 border-rose-200" },
-};
+const statusChip = (s: RowStatus): { label: string; cls: string } => ({
+  ready: { label: tr("พร้อม", "Ready"), cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  zero: { label: tr("หมด", "Out"), cls: "bg-amber-50 text-amber-800 border-amber-200" },
+  unset: { label: tr("ยังไม่ตั้ง", "Not set"), cls: "bg-rose-50 text-rose-700 border-rose-200" },
+})[s];
 
 /** โหลดยอดของหลายสินค้า (แบ่งรอบละ 50) */
 async function fetchOpenStock(parentIds: string[], shops: string[]): Promise<OpenStockApiParent[]> {
@@ -74,6 +77,7 @@ export function OpenStockStep({ parents, shops, displayOf, setDisplayOf, onData 
   /** ยอดล่าสุด (ให้ขั้นยืนยัน/ผลลัพธ์ใช้สรุป) */
   onData?: (rows: OpenStockApiParent[]) => void;
 }) {
+  const t = useT();
   const { can } = useAuth();
   const canAdjust = can("stock.adjust" as Parameters<typeof can>[0]);
   const wide = useMediaQuery("(min-width: 640px)");
@@ -92,7 +96,7 @@ export function OpenStockStep({ parents, shops, displayOf, setDisplayOf, onData 
     try {
       const rows = await fetchOpenStock(parentKey.split(","), shopKey.split(","));
       setData(rows); onData?.(rows);
-    } catch (e) { setErr((e as Error).message || "โหลดยอดสต๊อกไม่สำเร็จ"); }
+    } catch (e) { setErr((e as Error).message || tr("โหลดยอดสต๊อกไม่สำเร็จ", "Could not load stock")); }
     finally { setLoading(false); }
   }, [parentKey, shopKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [load]);
@@ -114,25 +118,25 @@ export function OpenStockStep({ parents, shops, displayOf, setDisplayOf, onData 
   const toAdjust = (rs: OpenStockApiRow[]): AdjustRow[] => rs.map((r) => ({ sku_id: r.sku_id, code: r.code, erp: r.on_hand }));
 
   const columns: MiniColumn<OpenStockApiRow>[] = [
-    { key: "opt", header: "ตัวเลือก", width: "1.6fr", cell: (r) => (
+    { key: "opt", header: t("ตัวเลือก", "Option"), width: "1.6fr", cell: (r) => (
       <div className="min-w-0">
         <div className="truncate">{r.label || r.code}</div>
-        <div className="font-mono text-[11px] text-slate-400">{r.code}{r.is_set ? " · ชุด (คิดจากชิ้น)" : ""}</div>
+        <div className="font-mono text-[11px] text-slate-400">{r.code}{r.is_set ? t(" · ชุด (คิดจากชิ้น)", " · set (from its pieces)") : ""}</div>
       </div>
     ) },
-    { key: "on_hand", header: "คลังออนไลน์", align: "right", width: "6rem", cell: (r) => r.on_hand == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums">{n0(r.on_hand)}</span> },
-    ...(wide ? [{ key: "pending", header: "รอส่ง", align: "right", width: "5rem", cell: (r: OpenStockApiRow) => r.on_hand == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums text-slate-500">{n0(r.pending)}</span> } as MiniColumn<OpenStockApiRow>] : []),
+    { key: "on_hand", header: t("คลังออนไลน์", "Online stock"), align: "right", width: "6rem", cell: (r) => r.on_hand == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums">{n0(r.on_hand)}</span> },
+    ...(wide ? [{ key: "pending", header: t("รอส่ง", "To ship"), align: "right", width: "5rem", cell: (r: OpenStockApiRow) => r.on_hand == null ? <span className="text-slate-300">—</span> : <span className="tabular-nums text-slate-500">{n0(r.pending)}</span> } as MiniColumn<OpenStockApiRow>] : []),
     ...(uniform || !wide
-      ? [{ key: "send", header: "ใส่ขึ้นร้าน", align: "right", width: "6rem", cell: (r: OpenStockApiRow) => <span className="font-medium tabular-nums">{n0(r.send[firstShop] ?? 0)}</span> } as MiniColumn<OpenStockApiRow>]
+      ? [{ key: "send", header: t("ใส่ขึ้นร้าน", "Send to shop"), align: "right", width: "6rem", cell: (r: OpenStockApiRow) => <span className="font-medium tabular-nums">{n0(r.send[firstShop] ?? 0)}</span> } as MiniColumn<OpenStockApiRow>]
       : colShops.map((s) => ({ key: `send_${s.code}`, header: s.name_th, align: "right", width: "5.5rem", cell: (r: OpenStockApiRow) => <span className="font-medium tabular-nums">{n0(r.send[s.code] ?? 0)}</span> }) as MiniColumn<OpenStockApiRow>)),
-    { key: "st", header: "", width: "5.5rem", align: "right", cell: (r) => { const c = STATUS_CHIP[statusOf(r, r.send[firstShop] ?? 0)]; return <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] ${c.cls}`}>{c.label}</span>; } },
+    { key: "st", header: "", width: "5.5rem", align: "right", cell: (r) => { const c = statusChip(statusOf(r, r.send[firstShop] ?? 0)); return <span className={`inline-flex h-6 items-center rounded-full border px-2 text-[11px] ${c.cls}`}>{c.label}</span>; } },
   ];
 
   return (
     <div className="space-y-4 text-sm">
       {/* 1) หลังลงร้านเสร็จ ต่อร้าน */}
       <section className="space-y-2">
-        <div className="text-xs font-medium text-slate-500">หลังลงร้านเสร็จ</div>
+        <div className="text-xs font-medium text-slate-500">{t("หลังลงร้านเสร็จ", "After listing")}</div>
         <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
           {stockShops.map((s) => {
             const bad = displayOf(s.code) === "onsale" ? (data ?? []).filter((p) => p.plans[s.code] && !p.plans[s.code].canOpen) : [];
@@ -142,32 +146,32 @@ export function OpenStockStep({ parents, shops, displayOf, setDisplayOf, onData 
                 <DisplayChoice code={s.code} value={displayOf(s.code)} onChange={(v) => setDisplayOf(s.code, v)} label={s.name_th} />
                 {bad.length > 0 && (
                   <p className="basis-full text-xs text-amber-800">
-                    <Icon name="warning" /> {bad.length === (data ?? []).length && bad.length > 1 ? `ทุกสินค้า` : bad.slice(0, 3).map((p) => p.code).join(", ") + (bad.length > 3 ? ` และอีก ${bad.length - 3}` : "")}: {bad[0].plans[s.code].reason} — {openStockFallbackLabel(s.code)}
+                    <Icon name="warning" /> {bad.length === (data ?? []).length && bad.length > 1 ? t("ทุกสินค้า", "All products") : bad.slice(0, 3).map((p) => p.code).join(", ") + (bad.length > 3 ? t(` และอีก ${bad.length - 3}`, ` and ${bad.length - 3} more`) : "")}: {bad[0].plans[s.code].reason} — {openStockFallbackLabel(s.code)}
                   </p>
                 )}
               </div>
             );
           })}
         </div>
-        {!onsaleShops.length && <p className="text-xs text-slate-500">ไม่ได้เลือกเปิดขาย — ลงแบบปิดไว้ (ไม่ใส่สต๊อกขึ้นร้าน) · ดูยอดด้านล่างไว้ก่อนได้</p>}
+        {!onsaleShops.length && <p className="text-xs text-slate-500">{t("ไม่ได้เลือกเปิดขาย — ลงแบบปิดไว้ (ไม่ใส่สต๊อกขึ้นร้าน) · ดูยอดด้านล่างไว้ก่อนได้", "Not opening for sale — listed as hidden (no stock sent) · you can still check the stock below")}</p>}
       </section>
 
       {/* 2) ยอดที่จะใส่ขึ้นร้าน */}
       <section className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1 text-xs text-slate-500">ยอดที่จะใส่ = ยอดพร้อมขายจากสต๊อกรวม (คลังออนไลน์ − รอส่ง − ยอดกันไว้ของร้าน) · ตอนลงจริงระบบคิดยอดใหม่อีกรอบ</div>
+          <div className="min-w-0 flex-1 text-xs text-slate-500">{t("ยอดที่จะใส่ = ยอดพร้อมขายจากสต๊อกรวม (คลังออนไลน์ − รอส่ง − ยอดกันไว้ของร้าน) · ตอนลงจริงระบบคิดยอดใหม่อีกรอบ", "Stock to send = sellable stock (online stock − to ship − reserved for the shop) · it is calculated again when listing")}</div>
           {allEmpty.length > 0 && (canAdjust ? (
-            <button type="button" onClick={() => setAdjust(toAdjust(allEmpty))} className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-xs text-white hover:bg-violet-700"><Icon name="add" />เพิ่มสต๊อก ({n0(allEmpty.length)})</button>
+            <button type="button" onClick={() => setAdjust(toAdjust(allEmpty))} className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-xs text-white hover:bg-violet-700"><Icon name="add" />{t("เพิ่มสต๊อก", "Add stock")} ({n0(allEmpty.length)})</button>
           ) : (
-            <a href={OPEN_STOCK_ADJUST_HREF} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50"><Icon name="open" />ไปเพิ่มที่หน้าสต๊อกรวม</a>
+            <a href={OPEN_STOCK_ADJUST_HREF} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50"><Icon name="open" />{t("ไปเพิ่มที่หน้าสต๊อกรวม", "Add it on the stock page")}</a>
           ))}
-          <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50 disabled:opacity-50"><Icon name="refresh" className={loading ? "animate-spin" : ""} />โหลดยอดใหม่</button>
+          <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50 disabled:opacity-50"><Icon name="refresh" className={loading ? "animate-spin" : ""} />{t("โหลดยอดใหม่", "Reload stock")}</button>
         </div>
-        {!canAdjust && allEmpty.length > 0 && <p className="text-[11px] text-slate-400">คุณไม่มีสิทธิ์ปรับสต๊อก — ให้ผู้ดูแลสต๊อกเพิ่มยอด แล้วกด &quot;โหลดยอดใหม่&quot;</p>}
+        {!canAdjust && allEmpty.length > 0 && <p className="text-[11px] text-slate-400">{t("คุณไม่มีสิทธิ์ปรับสต๊อก — ให้ผู้ดูแลสต๊อกเพิ่มยอด แล้วกด \"โหลดยอดใหม่\"", "You can't adjust stock — ask the stock manager to add it, then press \"Reload stock\"")}</p>}
 
-        {err ? <ErrorState title="โหลดยอดสต๊อกไม่สำเร็จ" hint={err} onRetry={() => void load()} retrying={loading} />
-          : !data ? <LoadingState label="กำลังคิดยอดสต๊อก..." />
-          : !data.length ? <p className="text-xs text-slate-500">ไม่มีสินค้าที่จะลงจริงรอบนี้</p>
+        {err ? <ErrorState title={t("โหลดยอดสต๊อกไม่สำเร็จ", "Could not load stock")} hint={err} onRetry={() => void load()} retrying={loading} />
+          : !data ? <LoadingState label={t("กำลังคิดยอดสต๊อก...", "Calculating stock...")} />
+          : !data.length ? <p className="text-xs text-slate-500">{t("ไม่มีสินค้าที่จะลงจริงรอบนี้", "No products to list this time")}</p>
           : (
             <div className="space-y-2">
               {data.map((p) => {
@@ -181,19 +185,19 @@ export function OpenStockStep({ parents, shops, displayOf, setDisplayOf, onData 
                       className="flex w-full items-center gap-2 px-3 py-2 text-left" aria-expanded={isOpen}>
                       <Icon name={isOpen ? "chevron-down" : "chevron-right"} />
                       <span className="min-w-0 flex-1 truncate"><span className="font-medium">{p.code}</span>{ref?.name ? <span className="text-slate-500"> · {ref.name}</span> : null}</span>
-                      {plan && <span className={`shrink-0 text-xs ${plan.total > 0 ? "text-slate-500" : "text-rose-700"}`}>{openStockSummary(plan)}</span>}
+                      {plan && <span className={`shrink-0 text-xs ${plan.total > 0 ? "text-slate-500" : "text-rose-700"}`}>{openStockSummaryUi(plan)}</span>}
                     </button>
                     {isOpen && (
                       <div className="space-y-2 border-t border-slate-100 px-3 py-2">
                         {empty.length > 0 && (
                           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
                             <Icon name="warning" />
-                            <span className="min-w-0 flex-1">{n0(empty.length)} ใน {n0(p.rows.length)} ตัวเลือกยังไม่มียอด — เพิ่มสต๊อกก่อน แล้วระบบลงตามยอดที่มี (ตัวที่ยอด 0 ลงไปด้วยแต่ขึ้น &quot;หมด&quot;)</span>
-                            {canAdjust && <button type="button" onClick={() => setAdjust(toAdjust(empty))} className="h-7 rounded-md border border-amber-300 bg-white px-2 hover:bg-amber-100">เพิ่มสต๊อกตัวนี้</button>}
+                            <span className="min-w-0 flex-1">{t(`${n0(empty.length)} ใน ${n0(p.rows.length)} ตัวเลือกยังไม่มียอด — เพิ่มสต๊อกก่อน แล้วระบบลงตามยอดที่มี (ตัวที่ยอด 0 ลงไปด้วยแต่ขึ้น "หมด")`, `${n0(empty.length)} of ${n0(p.rows.length)} options have no stock — add stock first and it is listed as is (options with 0 are listed but show as sold out)`)}</span>
+                            {canAdjust && <button type="button" onClick={() => setAdjust(toAdjust(empty))} className="h-7 rounded-md border border-amber-300 bg-white px-2 hover:bg-amber-100">{t("เพิ่มสต๊อกตัวนี้", "Add stock for this")}</button>}
                           </div>
                         )}
-                        {p.rows.some((r) => r.is_set) && <p className="text-[11px] text-slate-500">ชุดสินค้า: ยอดคิดจากชิ้นในชุด — เพิ่มสต๊อกที่ชิ้น ไม่ใช่ที่ชุด</p>}
-                        <MiniTable rows={p.rows} rowKey={(r) => r.sku_id} columns={columns} dense hideToolbar emptyText="ไม่มีตัวเลือกที่ขายได้ (ปิดใช้/ไม่ขายทั้งหมด)" />
+                        {p.rows.some((r) => r.is_set) && <p className="text-[11px] text-slate-500">{t("ชุดสินค้า: ยอดคิดจากชิ้นในชุด — เพิ่มสต๊อกที่ชิ้น ไม่ใช่ที่ชุด", "Product set: stock comes from its pieces — add stock to the pieces, not the set")}</p>}
+                        <MiniTable rows={p.rows} rowKey={(r) => r.sku_id} columns={columns} dense hideToolbar emptyText={t("ไม่มีตัวเลือกที่ขายได้ (ปิดใช้/ไม่ขายทั้งหมด)", "No sellable options (all disabled or not for sale)")} />
                       </div>
                     )}
                   </div>

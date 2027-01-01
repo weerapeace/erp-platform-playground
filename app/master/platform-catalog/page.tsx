@@ -1651,7 +1651,7 @@ export default function PlatformCatalogPage() {
         onPick={(ps) => { setAddPick(false); setAddFor(ps); }}
         onGoMatch={(listingId) => { setAddPick(false); setFilter("all"); setPendingOpen(listingId); if (view !== "match") setView("match"); }} />}
       {addFor && (
-        <AddToPlatformWizard open parents={addFor} brandId={brandId || null} initialPlatformCodes={platformCode ? [platformCode] : undefined}
+        <AddToPlatformWizard open parents={addFor} brandId={brandId || null} initialPlatformCodes={platformCode ? [platformCode] : undefined} skipPick={!!platformCode && addFor.length === 1}
           onClose={() => setAddFor(null)} onDone={() => { void reloadCurrent(); }} />
       )}
       <ListingDrawer listingId={openListing?.id ?? null} onClose={() => setOpenListing(null)} canPublish={canPublish} onChanged={onListingChanged}

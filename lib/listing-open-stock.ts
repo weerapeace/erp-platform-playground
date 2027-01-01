@@ -12,6 +12,8 @@
 export type OpenStockAvail = { on_hand: number | null; pending: number; buffer: number; send: number; is_set: boolean };
 export type OpenStockRow = { code: string; sku_id: string | null; label: string | null; avail: OpenStockAvail | null };
 
+import { tr } from "./lang";
+
 export type OpenStockPlan = {
   /** รหัส SKU → ยอดที่จะใส่ขึ้นร้าน (ทุกตัวเลือกที่ส่ง · 0 = ขึ้นหมด) */
   bySku: Record<string, number>;
@@ -35,12 +37,18 @@ export const isOpenStockShop = (v: unknown): v is OpenStockShop => (OPEN_STOCK_S
 export type OpenStockApiRow = { code: string; sku_id: string; label: string | null; on_hand: number | null; pending: number; is_set: boolean; send: Record<string, number> };
 export type OpenStockApiParent = { parent_id: string; code: string; brand_id: string | null; rows: OpenStockApiRow[]; plans: Record<string, OpenStockPlan> };
 
+/** สรุปยอดตามภาษาหน้าจอ (ฝั่ง server ใช้ openStockSummary ไทยตามเดิม) */
+export const openStockSummaryUi = (p: OpenStockPlan): string => {
+  const n = Object.keys(p.bySku).length;
+  return tr(openStockSummary(p), [`${n} options`, `${p.total.toLocaleString()} pieces`, p.zero.length ? `${p.zero.length} out` : "", p.unset.length ? `${p.unset.length} not set` : ""].filter(Boolean).join(" · "));
+};
+
 /** ป้ายตัวเลือก "หลังลงร้านเสร็จ" ของร้าน — TikTok ปิด = ร่างใน Seller Center (ข้อ 4) */
 export function afterDisplayLabels(code: string): { hide: string; onsale: string } {
-  return code === "tiktok" ? { hide: "ร่างใน Seller Center", onsale: "เปิดขายเลย" } : { hide: "ปิดไว้ก่อน", onsale: "เปิดขายเลย" };
+  return code === "tiktok" ? { hide: tr("ร่างใน Seller Center", "Draft in Seller Center"), onsale: tr("เปิดขายเลย", "Open for sale") } : { hide: tr("ปิดไว้ก่อน", "Keep hidden"), onsale: tr("เปิดขายเลย", "Open for sale") };
 }
 /** เปิดขายไม่ได้ (ยอดไม่พอ) → ตัวส่งของลงแบบไหนแทน */
-export const openStockFallbackLabel = (code: string): string => (code === "tiktok" ? "ลงเป็นร่างใน Seller Center แทน" : "ลงแบบปิดขายไว้ก่อน");
+export const openStockFallbackLabel = (code: string): string => (code === "tiktok" ? tr("ลงเป็นร่างใน Seller Center แทน", "it will be a draft in Seller Center instead") : tr("ลงแบบปิดขายไว้ก่อน", "it will be listed as hidden for now"));
 
 /** หน้าเพิ่ม/ปรับสต๊อกรวม (ไม่มีสิทธิ์ปรับในป๊อป = ปุ่มพาไปหน้านี้) */
 export const OPEN_STOCK_ADJUST_HREF = "/master/online-stock?tab=stock";

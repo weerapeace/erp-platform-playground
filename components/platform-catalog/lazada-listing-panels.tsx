@@ -22,6 +22,8 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { sanitizeRichHtml } from "@/lib/sanitize-html";
 import { MoneyInput } from "@/components/money-input";
@@ -790,8 +792,8 @@ export function useLazadaAttrDefs(brandId: string | null, categoryId: string | n
     setSt({ key, defs: null, error: null, loading: true });
     apiFetch(`/api/lazada/category-attributes?brand_id=${encodeURIComponent(brandId!)}&category_id=${encodeURIComponent(categoryId!)}`)
       .then((r) => r.json())
-      .then((j: { attributes?: LazadaAttrDef[]; error?: string | null }) => setSt((cur) => (cur.key !== key ? cur : { key, defs: Array.isArray(j.attributes) ? lazAttrDefsWithExtras(j.attributes) : null, error: j.error ?? (Array.isArray(j.attributes) ? null : "ดึงรายการช่องไม่สำเร็จ"), loading: false })))
-      .catch(() => setSt((cur) => (cur.key !== key ? cur : { key, defs: null, error: "ดึงรายการช่องของหมวดจาก Lazada ไม่สำเร็จ — ลองใหม่", loading: false })));
+      .then((j: { attributes?: LazadaAttrDef[]; error?: string | null }) => setSt((cur) => (cur.key !== key ? cur : { key, defs: Array.isArray(j.attributes) ? lazAttrDefsWithExtras(j.attributes) : null, error: j.error ?? (Array.isArray(j.attributes) ? null : tr("ดึงรายการช่องไม่สำเร็จ", "Failed to get the field list")), loading: false })))
+      .catch(() => setSt((cur) => (cur.key !== key ? cur : { key, defs: null, error: tr("ดึงรายการช่องของหมวดจาก Lazada ไม่สำเร็จ — ลองใหม่", "Could not get category fields from Lazada — try again"), loading: false })));
   }, [key, brandId, categoryId, st]);
   const mine = st.key === key;
   return { defs: mine ? st.defs : null, error: mine ? st.error : null, loading: mine && st.loading, load };
@@ -806,22 +808,23 @@ const MULTI = new Set(["multiSelect", "multiEnumInput"]);
  * suggested = ค่าที่ระบบแนะนำ (ป้าย "แนะนำ") — ยังไม่ส่งจนกดบันทึก
  */
 export function LazadaAttrField({ def, value, base, can, onChange, suggested }: { def: LazadaAttrDef; value: string; base: string; can: boolean; onChange: (v: string) => void; suggested?: string[] }) {
+  const t = useT();
   const changed = lazNormAttr(def, value) !== lazNormAttr(def, base);
   const empty = !lazNormAttr(def, value);
   const ring = changed ? "border-violet-400 bg-violet-50" : def.required && empty ? "border-rose-300 bg-rose-50" : "border-slate-200";
   const norm = lazNormAttr(def, value);
   let control: ReactNode;
-  if (!can) control = <div className="min-h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800">{lazAttrDisplay(def, value) || <span className="text-slate-400">(ว่าง)</span>}</div>;
+  if (!can) control = <div className="min-h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800">{lazAttrDisplay(def, value) || <span className="text-slate-400">{t("(ว่าง)", "(empty)")}</span>}</div>;
   else if ((def.input_type === "singleSelect" || def.input_type === "enumInput") && def.choices.length) {
     const known = !norm || def.choices.some((c) => c.en === norm);
     const free = def.input_type === "enumInput";
     control = (
       <div className={`rounded-md ${changed ? "ring-2 ring-violet-300" : def.required && empty ? "ring-2 ring-rose-200" : ""}`}>
-        <SearchableSelect value={norm} onChange={(v) => onChange(v)} placeholder={free ? "เลือก หรือพิมพ์เอง" : "— เลือก —"}
-          onCreate={free ? (q) => onChange(q.trim()) : undefined} createLabel="ใช้ค่าที่พิมพ์"
+        <SearchableSelect value={norm} onChange={(v) => onChange(v)} placeholder={free ? t("เลือก หรือพิมพ์เอง", "Choose or type") : t("— เลือก —", "— Select —")}
+          onCreate={free ? (q) => onChange(q.trim()) : undefined} createLabel={t("ใช้ค่าที่พิมพ์", "Use typed value")}
           options={[
-            ...(norm ? [{ value: "", label: "— ไม่เลือก (ล้างค่า) —" }] : []),
-            ...(!known ? [{ value: norm, label: free ? norm : `(ค่าเดิม: ${value})` }] : []),
+            ...(norm ? [{ value: "", label: t("— ไม่เลือก (ล้างค่า) —", "— None (clear) —") }] : []),
+            ...(!known ? [{ value: norm, label: free ? norm : t(`(ค่าเดิม: ${value})`, `(current: ${value})`) }] : []),
             ...def.choices.map((c) => ({ value: c.en, label: c.name || c.en, searchText: c.en })),
           ]} />
       </div>
@@ -841,7 +844,7 @@ export function LazadaAttrField({ def, value, base, can, onChange, suggested }: 
     control = (
       <>
         <input value={def.choices.length ? lazAttrDisplay(def, value) : value} list={listId} onChange={(e) => onChange(e.target.value)}
-          inputMode={def.input_type === "numeric" ? "decimal" : undefined} placeholder={MULTI.has(def.input_type) ? "หลายค่าคั่นด้วย ," : def.choices.length ? "พิมพ์ หรือเลือกจากรายการ" : ""}
+          inputMode={def.input_type === "numeric" ? "decimal" : undefined} placeholder={MULTI.has(def.input_type) ? t("หลายค่าคั่นด้วย ,", "Separate multiple values with ,") : def.choices.length ? t("พิมพ์ หรือเลือกจากรายการ", "Type or choose from the list") : ""}
           className={`h-9 w-full rounded-lg border px-3 text-sm ${ring}`} />
         {listId && <datalist id={listId}>{def.choices.map((c) => <option key={c.en} value={c.name || c.en} />)}</datalist>}
       </>
@@ -852,11 +855,11 @@ export function LazadaAttrField({ def, value, base, can, onChange, suggested }: 
       <span className="mb-1 flex items-center gap-1 text-xs text-slate-500">
         {def.required && <span className="text-rose-500">*</span>}{def.label}
         {def.is_key_prop && <span className="rounded bg-sky-50 px-1 text-[10px] font-medium text-sky-700">KEY</span>}
-        {can && !!suggested?.length && !MULTI.has(def.input_type) && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-800">แนะนำ</span>}
+        {can && !!suggested?.length && !MULTI.has(def.input_type) && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-800">{t("แนะนำ", "Suggested")}</span>}
       </span>
       {control}
-      {can && changed && <span className="mt-0.5 block text-[11px] text-violet-700">เดิม: {lazAttrDisplay(def, base) || "(ว่าง)"}</span>}
-      {can && !changed && def.required && empty && <span className="mt-0.5 block text-[11px] text-rose-600">ช่องจำเป็น — ยังว่าง</span>}
+      {can && changed && <span className="mt-0.5 block text-[11px] text-violet-700">{t("เดิม:", "Was:")} {lazAttrDisplay(def, base) || t("(ว่าง)", "(empty)")}</span>}
+      {can && !changed && def.required && empty && <span className="mt-0.5 block text-[11px] text-rose-600">{t("ช่องจำเป็น — ยังว่าง", "Required — still empty")}</span>}
     </label>
   );
 }

@@ -676,7 +676,7 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
 
       {rm.dialog}
       {addFor && (
-        <AddToPlatformWizard open parents={addFor} brandId={brandId || null} sources={copySources}
+        <AddToPlatformWizard open parents={addFor} brandId={brandId || null} sources={copySources} skipPick={!copySources && !!platformCode && addFor.length === 1}
           initialPlatformCodes={copySources ? ["line_shopping"] : platformCode ? [platformCode] : []}
           onClose={() => { setAddFor(null); setCopySources(undefined); setSelected(new Set()); }} onDone={() => void load()} />
       )}

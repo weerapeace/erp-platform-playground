@@ -26,6 +26,8 @@
  *   Lazada ยังไม่เปิดลงจริง (LAZADA_CREATE_LIVE) → ดูก่อนส่ง + บันทึกร่าง · ร้านใหม่ = เพิ่มแถวในทะเบียน + หน้าดูก่อนส่งของร้านนั้น
  * ขาดหมวด (ร้านอื่น — บันทึกร่าง): แก้ได้ในแถวเลย ./category-fix (เลือก/เพิ่มหมวดกลาง · จับคู่หมวดกลางกับร้าน + ปุ่มแนะนำฟรี) · ตั้งหมวดกลางทีเดียวหลายตัว
  *   = BulkCategoryDialog เดิม · บันทึกแล้วตรวจใหม่ให้เอง + "ย้อนกลับ" ในแจ้งผล (เจ้าของเลือก 2026-11-24)
+ * ลงร้านเดียว (เจ้าของเลือก 2027-01-01 แบบ A + ข้อ 1-4): ปุ่ม "ลงร้านนี้" ส่ง skipPick + initialPlatformCodes 1 ร้าน → เหลือ 3 ขั้น (ไม่มีหน้าติ๊กร้าน)
+ *   ชื่อหน้าต่างบอกร้าน · วิธีลง (ลงบนร้าน / บันทึกร่าง) อยู่แถบชื่อร้าน · "ลงทุกร้าน"/หลายสินค้า = มีหน้าเลือกร้านตามเดิม · 2 ภาษา t()/tr()
  * กันซ้ำ: ข้ามตัวที่มีบนร้านแล้ว (on_shop / ร่างมีรหัส) · ลงจริงทีละตัว · server ล็อกระหว่างสร้าง · ลงจริง > 20 ต้องพิมพ์ยืนยัน
  * สิทธิ์: บันทึกร่าง = products.platforms.edit · ลงจริง = products.platforms.publish · สร้างงาน = tasks.create
  */
@@ -55,12 +57,13 @@ import type { PushedState } from "@/lib/push-open";
 import { ResultBurst, resultTone } from "@/components/result-burst";
 import type { ParentSkuPickerValue } from "@/components/pickers";
 import {
-  ADD_CONFIRM_WORD, ADD_DECISION_LABEL, ADD_MAX_ITEMS, categoryGap, decideAdd, isCategoryMissingLabel, isOnShop, missingList, needsTypedConfirm, parseAfterDisplayPref, summarizePlan,
+  ADD_CONFIRM_WORD, addDecisionLabel, ADD_MAX_ITEMS, categoryGap, decideAdd, isCategoryMissingLabel, isOnShop, missingList, needsTypedConfirm, parseAfterDisplayPref, summarizePlan,
   type AddDecision, type AddReadinessRow, type AfterDisplay,
 } from "@/lib/platform-add-plan";
 import { CategoryFix, patchProductPlatforms, type FixSaved } from "./category-fix";
 import { WordHitsBanner } from "@/components/platform-catalog/banned-words-check";
 import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { publishNeedsStockFill } from "@/lib/online-stock-fill";
 import type { WordHit } from "@/lib/banned-words";
 
@@ -93,9 +96,10 @@ const hasDisplayChoice = (code: string): boolean => { const c = creatorOf(code);
 
 /** ตัวเลือก "หลังลงร้านเสร็จ" ของร้านหนึ่ง (ปิดไว้ก่อน / เปิดขายทันที) */
 function AfterDisplayChoice({ value, onChange, label }: { value: AfterDisplay; onChange: (v: AfterDisplay) => void; label: string }) {
+  const t = useT();
   return (
-    <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap" role="radiogroup" aria-label={`${label}: เปิดหรือปิดขายหลังลง`}>
-      {([["hide", "ปิดไว้ก่อน (ตรวจบนร้านแล้วค่อยเปิด)"], ["onsale", "เปิดขายทันที"]] as const).map(([v, l]) => (
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap" role="radiogroup" aria-label={t(`${label}: เปิดหรือปิดขายหลังลง`, `${label}: open or hide after listing`)}>
+      {([["hide", t("ปิดไว้ก่อน (ตรวจบนร้านแล้วค่อยเปิด)", "Keep hidden (check on the shop, then open)")], ["onsale", t("เปิดขายทันที", "Open for sale right away")]] as const).map(([v, l]) => (
         <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
           className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs ${value === v ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
           <span className={`h-3 w-3 shrink-0 rounded-full border ${value === v ? "border-[4px] border-violet-600" : "border-slate-300"}`} />{l}
@@ -104,7 +108,12 @@ function AfterDisplayChoice({ value, onChange, label }: { value: AfterDisplay; o
     </div>
   );
 }
-const STEPS = ["เลือกร้าน", "ดูและแก้รายละเอียด", "สต๊อก", "ยืนยัน"];
+/** ชื่อขั้น (เรียกตอนวาด = สลับภาษาได้) · จำนวนขั้นคงที่ใช้ STEP_LAST */
+const stepLabels = () => [tr("เลือกร้าน", "Choose shops"), tr("ดูและแก้รายละเอียด", "Review and edit"), tr("สต๊อก", "Stock"), tr("ยืนยัน", "Confirm")];
+const STEP_LAST = 4;
+
+/** ทำไมร้านนี้ยังไม่เปิดลงจริง (ทะเบียนตัวสร้าง · 2 ภาษา) */
+const creatorReason = (code: string): string => { const c = creatorOf(code); return tr(c?.notLiveReason ?? "", c?.notLiveReasonEn ?? c?.notLiveReason ?? ""); };
 
 /** ผลการลง → ปุ่ม "ไปร้านถัดไป" (ลงทีละร้าน · เจ้าของเลือก 2026-12-16 ข้อ ข3) · สำเร็จหมด = นับถอยหลัง 4 วิ แล้วไปเอง (กด "อยู่หน้านี้" ได้) */
 function NextShopFooter({ next, auto, onClose }: { next?: { label: string; onGo: () => void }; auto: boolean; onClose: () => void }) {
@@ -141,11 +150,12 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   initialPlatformCodes?: string[];
   /** ลงร้านอื่นจากรายการบนร้าน: parent id → รายการต้นทาง (ไม่ส่ง = ลงจากข้อมูลในระบบตามเดิม) */
   sources?: Record<string, CopySourceRef>;
-  /** ลงทีละร้าน: ร้านถัดไปที่ยังไม่ลง → ปุ่มในหน้าผล (ไม่ส่ง = ปุ่มปิดอย่างเดียวตามเดิม) */
-  next?: { label: string; onGo: () => void };
-  /** ลงทีละร้าน: ร้านถูกเลือกมาแล้ว → ข้ามขั้น "เลือกร้าน" ไปหน้าดู/แก้ของร้านนั้นเลย */
+  /** ลงทีละร้าน: ร้านถัดไปที่ยังไม่ลง → ปุ่มในหน้าผล (ไม่ส่ง = ปุ่มปิดอย่างเดียวตามเดิม) · auto = นับถอยหลังแล้วไปเองเมื่อสำเร็จหมด */
+  next?: { label: string; onGo: () => void; auto?: boolean };
+  /** กดลงร้านเดียว (ส่ง initialPlatformCodes มา 1 ร้าน): ข้ามขั้น "เลือกร้าน" → เหลือ 3 ขั้น · วิธีลง (ลงบนร้าน/บันทึกร่าง) ย้ายไปแถบชื่อร้าน */
   skipPick?: boolean;
 }) {
+  const t = useT();
   const { can } = useAuth();
   const toast = useToast();
   // เปิดหน้าใหม่ให้เช็กหลังส่งขึ้นร้าน (ของกลาง components/push-open · เจ้าของเลือก 2026-11-21 แบบ A) · Shop ID ต่อร้าน = ลิงก์หน้าสินค้า Shopee
@@ -222,8 +232,18 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   const realOk = (p: Pf) => !!liveCreateEndpoint(p.code) && canPublish;
 
   const realOn = (p: Pf) => real.has(p.code) && realOk(p);
+  // ลงร้านเดียว (เจ้าของเลือก 2027-01-01 แบบ A): ไม่มีขั้นเลือกร้าน · หาร้านที่ส่งมาไม่เจอ = กลับไปใช้หน้าเลือกร้านตามเดิม
+  const soloCode = skipPick && initialPlatformCodes.length === 1 ? initialPlatformCodes[0] : null;
+  const soloPf = soloCode ? (pfs ?? []).find((p) => p.code === soloCode) ?? null : null;
+  const solo = !!soloCode && (!pfs || !!soloPf);
+  /** เปลี่ยนวิธีลง ลงบนร้าน/บันทึกร่าง · เปลี่ยนหลังผ่านขั้นสต๊อกแล้ว = พากลับไปดูขั้นสต๊อก (บันทึกร่างอย่างเดียวระบบข้ามขั้นนั้นให้เอง) */
+  const setMode = (code: string, v: string) => {
+    setReal((s) => { const n = new Set(s); if (v === "real") n.add(code); else n.delete(code); return n; });
+    if (step > 3) setStep(3);
+  };
   // ร้านที่มีหน้า "ดูก่อนส่ง": เลือกลงจริงไว้ (LINE) หรือมีตัวสร้างแต่ยังไม่เปิดลงจริง (Lazada — ดูก่อนส่ง + บันทึกร่าง)
-  const showPreview = (p: Pf) => hasCreatePreview(p.code) && (realOn(p) || !creatorOf(p.code)?.live);
+  // ลงร้านเดียว: คงหน้าดู/แก้ไว้เสมอ (สลับเป็น "บันทึกร่าง" แล้วช่องที่กำลังแก้ต้องไม่หาย)
+  const showPreview = (p: Pf) => hasCreatePreview(p.code) && (realOn(p) || !creatorOf(p.code)?.live || solo);
   const previewPfs = pickedPfs.filter(showPreview);
   const linePf = previewPfs.find((p) => p.code === "line_shopping" && realOn(p)) ?? null;
   const othersPfs = pickedPfs.filter((p) => !previewPfs.includes(p));
@@ -242,7 +262,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
       const m = Object.fromEntries(res);
       setRows(m);
       return m;
-    } catch (e) { setCheckErr((e as Error).message || "ตรวจไม่สำเร็จ"); return null; }
+    } catch (e) { setCheckErr((e as Error).message || tr("ตรวจไม่สำเร็จ", "Check failed")); return null; }
     finally { setChecking(false); }
   }, [list, pickedPfs]);
 
@@ -272,7 +292,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
         const j = await apiFetch("/api/platform-listing/copy", { method: "POST", body: JSON.stringify({ listing_id: src.listing_id, target: "line_shopping", action: "apply" }) }).then((r) => r.json()) as { error: string | null };
         if (j.error) setCopyErr((m) => ({ ...m, [id]: j.error as string }));
         else { copiedRef.current.add(id); setCopyErr((m) => { const n = { ...m }; delete n[id]; return n; }); }
-      } catch (e) { setCopyErr((m) => ({ ...m, [id]: (e as Error).message || "คัดลอกไม่สำเร็จ" })); }
+      } catch (e) { setCopyErr((m) => ({ ...m, [id]: (e as Error).message || t("คัดลอกไม่สำเร็จ", "Copy failed") })); }
       setCopying({ done: i + 1, total: todo.length });
       // เว้นจังหวะ — Lazada จำกัดความถี่การดึงสด
       if (src.platform_code === "lazada" && i < todo.length - 1) await new Promise((r) => setTimeout(r, 400));
@@ -282,7 +302,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
 
   const goNext = async () => {
     if (step === 1) {
-      if (!pickedPfs.length) { toast.warning("เลือกร้านอย่างน้อย 1 ร้าน"); return; }
+      if (!pickedPfs.length) { toast.warning(t("เลือกร้านอย่างน้อย 1 ร้าน", "Choose at least 1 shop")); return; }
       setStep(2);
       const m = await check();
       // ทุกร้านที่มีหน้าดูก่อนส่ง (LINE / Lazada …): เตรียมร่างก่อน
@@ -331,7 +351,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   // คำต้องห้าม (2026-12-01 ข้อ 8): ขั้นยืนยัน → ตรวจชื่อ/รายละเอียดของตัวที่จะลง · คำที่ร้านแบน = ต้องติ๊กยอมรับก่อนลง
   const [wordHits, setWordHits] = useState<Record<string, WordHit[]>>({});
   const [wordsOk, setWordsOk] = useState(false);
-  const scanKey = step === STEPS.length ? plan.filter((x) => x.decision === "publish" || x.decision === "prepare").map((x) => `${x.row.id}|${x.pf.code}`).join(",") : "";
+  const scanKey = step === STEP_LAST ? plan.filter((x) => x.decision === "publish" || x.decision === "prepare").map((x) => `${x.row.id}|${x.pf.code}`).join(",") : "";
   useEffect(() => {
     setWordsOk(false);
     if (!scanKey) { setWordHits({}); return; }
@@ -369,13 +389,13 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
       }
       if (filled.length) await check();
     }
-    toast.action(filled.length ? `${message} · ใส่หมวดลงร่างที่เตรียมไว้ ${filled.length.toLocaleString()} รายการ` : message, "ย้อนกลับ", () => {
+    toast.action(filled.length ? t(`${message} · ใส่หมวดลงร่างที่เตรียมไว้ ${filled.length.toLocaleString()} รายการ`, `${message} · category added to ${filled.length.toLocaleString()} prepared drafts`) : message, t("ย้อนกลับ", "Undo"), () => {
       void (async () => {
         try {
           await undo();
           for (const f of filled) await patchProductPlatforms({ parent_sku_id: f.parentId, platform_id: f.platformId, category_path: "" });
-          toast.success("ย้อนกลับแล้ว");
-        } catch (e) { toast.error(`ย้อนกลับไม่สำเร็จ: ${(e as Error).message}`); }
+          toast.success(t("ย้อนกลับแล้ว", "Undone"));
+        } catch (e) { toast.error(t(`ย้อนกลับไม่สำเร็จ: ${(e as Error).message}`, `Undo failed: ${(e as Error).message}`)); }
         await check();
       })();
     });
@@ -405,10 +425,11 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
     setPvState((s) => ({ ...s, [`line_shopping:${pv.parent_id}`]: pv.missing.length + pv.blockers.filter((b) => !b.startsWith("มีบน LINE")).length }));
   }, []);
 
+  const confirmWord = t(ADD_CONFIRM_WORD, "CONFIRM");
   // ---------- ขั้น 3: ลง ----------
   const run = async () => {
-    if (needTyped && typed.trim() !== ADD_CONFIRM_WORD) { toast.warning(`พิมพ์ "${ADD_CONFIRM_WORD}" ก่อนลงจริง`); return; }
-    if (banWordCount && !wordsOk) { toast.warning("มีคำที่ร้านแบน — แก้ข้อความก่อน หรือติ๊ก \"ลงต่อทั้งที่มีคำนี้\""); return; }
+    if (needTyped && typed.trim() !== confirmWord) { toast.warning(t(`พิมพ์ "${confirmWord}" ก่อนลงจริง`, `Type "${confirmWord}" before listing`)); return; }
+    if (banWordCount && !wordsOk) { toast.warning(t("มีคำที่ร้านแบน — แก้ข้อความก่อน หรือติ๊ก \"ลงต่อทั้งที่มีคำนี้\"", "Contains words the shop bans — edit the text or tick \"List anyway\"")); return; }
     // ⚠️ ต้องอยู่ก่อน await แรก (ยังอยู่ในจังหวะกด) — เปิดแท็บรอไว้ ส่งเสร็จพาไปหน้าที่เลือก (ปิดฟีเจอร์ = ไม่เปิดอะไร)
     const pushSession = pushOpen.prepare(plan.filter((x) => x.decision === "publish" && liveCreateEndpoint(x.pf.code)).map((x) => ({ code: x.pf.code })));
     setRunning(true); stopRef.current = false;
@@ -419,7 +440,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
       // 1) บันทึกร่าง (ทุกตัวที่ไม่ข้าม) — ร่างคือสิ่งที่ "ลงจริง" ใช้ส่งขึ้นร้าน
       const prepTotal = plan.filter((x) => x.decision === "prepare" || x.decision === "publish").length;
       let done = 0;
-      setProgress({ done: 0, total: prepTotal, label: "กำลังบันทึกร่าง" });
+      setProgress({ done: 0, total: prepTotal, label: t("กำลังบันทึกร่าง", "Saving drafts") });
       for (const p of pickedPfs) {
         const mine = plan.filter((x) => x.pf.code === p.code && (x.decision === "prepare" || x.decision === "publish"));
         for (let i = 0; i < mine.length; i += 100) {
@@ -428,56 +449,56 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
           const keepDraft = previewPfs.includes(p) || (copyMode && p.code === "line_shopping");
           const r = await apiFetch("/api/product-platforms/prepare", { method: "POST", body: JSON.stringify({ platform_code: p.code, parent_sku_ids: chunk.map((x) => x.row.id), price_rule: rule, overwrite: keepDraft ? false : overwrite }) });
           const j = await r.json();
-          if (j.error) { for (const x of chunk) res.push({ parent_id: x.row.id, platform: p.name_th, ok: false, text: `บันทึกร่างไม่สำเร็จ: ${j.error}` }); }
+          if (j.error) { for (const x of chunk) res.push({ parent_id: x.row.id, platform: p.name_th, ok: false, text: t(`บันทึกร่างไม่สำเร็จ: ${j.error}`, `Draft not saved: ${j.error}`) }); }
           else {
             for (const it of (j.results ?? []) as { parent_sku_id: string; result: string; ready: boolean; blockers?: string[] }[]) {
               const x = chunk.find((c) => c.row.id === it.parent_sku_id);
               if (!x) continue;
-              if (it.result === "skipped_listed") { res.push({ parent_id: x.row.id, platform: p.name_th, ok: true, text: "มีบนร้านแล้ว — ข้าม" }); continue; }
+              if (it.result === "skipped_listed") { res.push({ parent_id: x.row.id, platform: p.name_th, ok: true, text: t("มีบนร้านแล้ว — ข้าม", "Already on the shop — skipped") }); continue; }
               if (x.decision === "publish" && it.ready) toCreate.push({ pf: p, id: x.row.id });
-              else res.push({ parent_id: x.row.id, platform: p.name_th, ok: true, text: it.ready ? "บันทึกร่างแล้ว · พร้อมลง" : ((it.blockers ?? []).length ? `บันทึกร่างแล้ว · ยังขาด ${(it.blockers ?? []).length} ข้อ` : "บันทึกร่างแล้ว · ยังขาดข้อมูล") });
+              else res.push({ parent_id: x.row.id, platform: p.name_th, ok: true, text: it.ready ? t("บันทึกร่างแล้ว · พร้อมลง", "Draft saved · ready to list") : ((it.blockers ?? []).length ? t(`บันทึกร่างแล้ว · ยังขาด ${(it.blockers ?? []).length} ข้อ`, `Draft saved · ${(it.blockers ?? []).length} items missing`) : t("บันทึกร่างแล้ว · ยังขาดข้อมูล", "Draft saved · information missing")) });
             }
           }
-          done += chunk.length; setProgress({ done, total: prepTotal, label: "กำลังบันทึกร่าง" });
+          done += chunk.length; setProgress({ done, total: prepTotal, label: t("กำลังบันทึกร่าง", "Saving drafts") });
         }
       }
       // 2) ลงจริง ทีละตัว (กันกดรัว + server ล็อกซ้ำอีกชั้น) · กดหยุดได้ระหว่างทาง
-      setProgress({ done: 0, total: toCreate.length, label: "กำลังลงบนร้าน" });
+      setProgress({ done: 0, total: toCreate.length, label: t("กำลังลงบนร้าน", "Listing on the shop") });
       for (let i = 0; i < toCreate.length; i++) {
         const { pf, id } = toCreate[i];
-        if (stopRef.current) { res.push({ parent_id: id, platform: pf.name_th, ok: false, text: "หยุดก่อนลง (บันทึกร่างไว้แล้ว)" }); continue; }
+        if (stopRef.current) { res.push({ parent_id: id, platform: pf.name_th, ok: false, text: t("หยุดก่อนลง (บันทึกร่างไว้แล้ว)", "Stopped before listing (draft saved)") }); continue; }
         const endpoint = liveCreateEndpoint(pf.code);
-        if (!endpoint) { res.push({ parent_id: id, platform: pf.name_th, ok: true, text: "บันทึกร่างแล้ว · ร้านนี้ยังไม่เปิดลงจริง" }); continue; }
+        if (!endpoint) { res.push({ parent_id: id, platform: pf.name_th, ok: true, text: t("บันทึกร่างแล้ว · ร้านนี้ยังไม่เปิดลงจริง", "Draft saved · live listing is not open for this shop") }); continue; }
         // กำลังทำตัวไหน (โชว์ระหว่างรอ) — TikTok ฝากรูป + สร้างฉบับร่าง ใช้เวลาหลายวินาที
-        setProgress({ done: i, total: toCreate.length, label: "กำลังลงบนร้าน", current: `${nameOf(id)} → ${pf.name_th}`, hint: creatorOf(pf.code)?.mode === "draft" ? "ตรวจข้อมูล → ฝากรูป → สร้างฉบับร่าง → บันทึกในระบบ (ประมาณ 10–20 วินาทีต่อสินค้า)"
-          : pf.code === "shopee" ? `ตรวจข้อมูล → ฝากรูป → สร้างสินค้า (ปิดขาย) → รอ Shopee 6 วิ → สร้างตัวเลือก → บันทึกในระบบ (ประมาณ 20–30 วินาทีต่อสินค้า · เหลือ ${toCreate.length - i} ตัว ≈ ${Math.ceil(((toCreate.length - i) * 25) / 60)} นาที · เปิดหน้านี้ค้างไว้)` : undefined });
+        setProgress({ done: i, total: toCreate.length, label: t("กำลังลงบนร้าน", "Listing on the shop"), current: `${nameOf(id)} → ${pf.name_th}`, hint: creatorOf(pf.code)?.mode === "draft" ? t("ตรวจข้อมูล → ฝากรูป → สร้างฉบับร่าง → บันทึกในระบบ (ประมาณ 10–20 วินาทีต่อสินค้า)", "Check data → upload images → create draft → save in the system (about 10–20 seconds per product)")
+          : pf.code === "shopee" ? t(`ตรวจข้อมูล → ฝากรูป → สร้างสินค้า (ปิดขาย) → รอ Shopee 6 วิ → สร้างตัวเลือก → บันทึกในระบบ (ประมาณ 20–30 วินาทีต่อสินค้า · เหลือ ${toCreate.length - i} ตัว ≈ ${Math.ceil(((toCreate.length - i) * 25) / 60)} นาที · เปิดหน้านี้ค้างไว้)`, `Check data → upload images → create product (hidden) → wait 6 s for Shopee → create options → save in the system (about 20–30 seconds per product · ${toCreate.length - i} left ≈ ${Math.ceil(((toCreate.length - i) * 25) / 60)} min · keep this page open)`) : undefined });
         try {
           const r = await apiFetch(endpoint, { method: "POST", body: JSON.stringify({ parent_sku_id: id, display: displayOf(pf.code), ...(displayOf(pf.code) === "onsale" ? { stock: "erp" } : {}) }) });
           const j = await r.json();
           const steps = Array.isArray(j.steps) ? (j.steps as CreateStep[]) : undefined;
-          if (j.error || j.ok === false) res.push({ parent_id: id, platform: pf.name_th, ok: false, text: `ลงไม่สำเร็จ: ${j.error ?? "ไม่ทราบสาเหตุ"}`, steps });
+          if (j.error || j.ok === false) res.push({ parent_id: id, platform: pf.name_th, ok: false, text: t(`ลงไม่สำเร็จ: ${j.error ?? "ไม่ทราบสาเหตุ"}`, `Not listed: ${j.error ?? "unknown reason"}`), steps });
           else {
             // รูปในรายละเอียด (ทดลอง) — พลาดไม่ทำให้ลงไม่สำเร็จ แค่บอกให้รู้
             const di = j.desc_images as { ok: boolean; present: number; total: number; error: string | null } | null | undefined;
-            const diText = di ? (di.ok ? ` · รูปในรายละเอียด ${di.present} รูป` : ` · รูปในรายละเอียดไม่สำเร็จ (${di.error ?? "ไม่ทราบสาเหตุ"})`) : "";
+            const diText = di ? (di.ok ? t(` · รูปในรายละเอียด ${di.present} รูป`, ` · ${di.present} images in the description`) : t(` · รูปในรายละเอียดไม่สำเร็จ (${di.error ?? "ไม่ทราบสาเหตุ"})`, ` · description images failed (${di.error ?? "unknown reason"})`)) : "";
             // ของขวัญ: LINE ไม่รับผ่าน API (ทดสอบ 2026-11-10) → เตือนให้ไปติ๊กเอง พร้อมค่าที่ตั้งใจไว้
             const gf = j.gift as { manual?: boolean; want?: { status: string; categories: string[] } } | null | undefined;
-            const gfText = gf?.manual && gf.want ? ` · ของขวัญ: ไปติ๊กเองใน LINE (${gf.want.status === "gift_only" ? "เฉพาะของขวัญ" : "เปิด"}${gf.want.categories.length ? ` · ${gf.want.categories.join(", ")}` : ""})` : "";
+            const gfText = gf?.manual && gf.want ? t(` · ของขวัญ: ไปติ๊กเองใน LINE (${gf.want.status === "gift_only" ? "เฉพาะของขวัญ" : "เปิด"}${gf.want.categories.length ? ` · ${gf.want.categories.join(", ")}` : ""})`, ` · Gift: tick it yourself in LINE (${gf.want.status === "gift_only" ? "gift only" : "on"}${gf.want.categories.length ? ` · ${gf.want.categories.join(", ")}` : ""})`) : "";
             const dp = j.display as { ok: boolean; status: "onsale" | "hide"; error?: string | null } | null | undefined;
-            const dpText = dp ? (dp.ok ? (dp.status === "onsale" ? (pf.code === "tiktok" ? " · ส่งเปิดขายแล้ว (TikTok ตรวจสินค้าก่อนขึ้นขาย)" : " · เปิดขายแล้ว") : " · ปิดขายไว้") : ` · เปิดขายไม่สำเร็จ (ยังปิดขายอยู่)${dp.error ? `: ${dp.error}` : ""}`) : "";
+            const dpText = dp ? (dp.ok ? (dp.status === "onsale" ? (pf.code === "tiktok" ? t(" · ส่งเปิดขายแล้ว (TikTok ตรวจสินค้าก่อนขึ้นขาย)", " · sent for sale (TikTok reviews it before it goes live)") : t(" · เปิดขายแล้ว", " · on sale")) : t(" · ปิดขายไว้", " · hidden")) : t(` · เปิดขายไม่สำเร็จ (ยังปิดขายอยู่)${dp.error ? `: ${dp.error}` : ""}`, ` · could not open for sale (still hidden)${dp.error ? `: ${dp.error}` : ""}`)) : "";
             // สถานะบนร้านหลังส่ง → หน้าสินค้าพร้อมไหม (ร่าง/ปิดขาย/Lazada รอตรวจ = เปิด Seller Center แทน)
             // สต๊อกจากระบบ (ขั้น "สต๊อก") — ใช้ยอดเท่าไร / ทำไมไม่ได้เปิดขาย
             const os = j.open_stock as { used: boolean; summary: string; reason: string | null } | null | undefined;
-            const osText = os ? (os.used ? ` · สต๊อกจากระบบ: ${os.summary}` : ` · ไม่ได้เปิดขาย: ${os.reason ?? "ยอดสต๊อกไม่พอ"}`) : "";
+            const osText = os ? (os.used ? t(` · สต๊อกจากระบบ: ${os.summary}`, ` · system stock: ${os.summary}`) : t(` · ไม่ได้เปิดขาย: ${os.reason ?? "ยอดสต๊อกไม่พอ"}`, ` · not opened for sale: ${os.reason ?? "not enough stock"}`)) : "";
             const state: PushedState = j.draft ? "draft" : pf.code === "lazada" || pf.code === "tiktok" ? "review" : !dp ? "live" : dp.ok && dp.status === "onsale" ? "live" : "hidden";
             const link = { code: pf.code, productId: j.product_id ? String(j.product_id) : null, state, stockFromErp: !!os?.used };
-            if (j.draft) { res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `สร้างฉบับร่างบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""} · ยังไม่ขึ้นขาย — ตรวจ/กรอกช่องที่เหลือ/แก้สต๊อกเป็นจำนวนจริง (ร่างใส่ไว้ 1 ชิ้น) แล้วกดเผยแพร่ในหลังร้าน${osText}${Array.isArray(j.warnings) && j.warnings.length ? ` · ${(j.warnings as string[]).slice(0, 2).join(" · ")}` : ""}` }); }
-            else res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `ลงบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""}${dpText}${osText}${gfText}${diText}` });
+            if (j.draft) { res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `${t("สร้างฉบับร่างบนร้านแล้ว", "Draft created on the shop")}${j.product_id ? ` (#${j.product_id})` : ""}${t(" · ยังไม่ขึ้นขาย — ตรวจ/กรอกช่องที่เหลือ/แก้สต๊อกเป็นจำนวนจริง (ร่างใส่ไว้ 1 ชิ้น) แล้วกดเผยแพร่ในหลังร้าน", " · not on sale yet — check it, fill in the rest, set the real stock (the draft has 1 piece), then publish in the seller center")}${osText}${Array.isArray(j.warnings) && j.warnings.length ? ` · ${(j.warnings as string[]).slice(0, 2).join(" · ")}` : ""}` }); }
+            else res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `${t("ลงบนร้านแล้ว", "Listed on the shop")}${j.product_id ? ` (#${j.product_id})` : ""}${dpText}${osText}${gfText}${diText}` });
           }
-        } catch (e) { res.push({ parent_id: id, platform: pf.name_th, ok: false, text: `ลงไม่สำเร็จ: ${(e as Error).message}` }); }
-        setProgress({ done: i + 1, total: toCreate.length, label: "กำลังลงบนร้าน" });
+        } catch (e) { res.push({ parent_id: id, platform: pf.name_th, ok: false, text: t(`ลงไม่สำเร็จ: ${(e as Error).message}`, `Not listed: ${(e as Error).message}`) }); }
+        setProgress({ done: i + 1, total: toCreate.length, label: t("กำลังลงบนร้าน", "Listing on the shop") });
       }
-      for (const x of plan) if (x.decision.startsWith("skip")) res.push({ parent_id: x.row.id, platform: x.pf.name_th, ok: x.decision === "skip_listed", text: ADD_DECISION_LABEL[x.decision] });
+      for (const x of plan) if (x.decision.startsWith("skip")) res.push({ parent_id: x.row.id, platform: x.pf.name_th, ok: x.decision === "skip_listed", text: addDecisionLabel(x.decision) });
     } finally {
       setRunning(false);
       setOutcomes(res);
@@ -493,22 +514,32 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   const nameOf = (id: string) => { const p = list.find((x) => x.id === id); return p ? `${p.code}${p.name ? ` · ${p.name}` : ""}` : id; };
   const fails = outcomes?.filter((o) => !o.ok) ?? [];
   const stockFillParents = [...new Set((outcomes ?? []).filter((o) => publishNeedsStockFill({ ok: o.ok, code: o.code, stock_from_erp: o.stockFromErp }) && o.productId).map((o) => o.parent_id))];
-  const lineFail = fails.some((o) => o.text.startsWith("ลงไม่สำเร็จ"));
-  const title = outcomes ? "ผลการลงสินค้า" : copyMode ? `ลงร้านอื่นจาก ${sourceNames} · ${list.length.toLocaleString()} สินค้า` : `ลงสินค้า · ${list.length.toLocaleString()} สินค้า`;
+  const lineFail = fails.some((o) => o.text.startsWith("ลงไม่สำเร็จ") || o.text.startsWith("Not listed"));
+  const title = outcomes ? (soloPf ? t(`ผลการลงสินค้า: ${soloPf.name_th}`, `Listing result: ${soloPf.name_th}`) : t("ผลการลงสินค้า", "Listing result"))
+    : copyMode ? t(`ลงร้านอื่นจาก ${sourceNames} · ${list.length.toLocaleString()} สินค้า`, `List on another shop from ${sourceNames} · ${list.length.toLocaleString()} products`)
+    : soloPf ? t(`ลงสินค้า: ${soloPf.name_th}`, `List product: ${soloPf.name_th}`)
+    : t(`ลงสินค้า · ${list.length.toLocaleString()} สินค้า`, `List products · ${list.length.toLocaleString()}`);
+  const STEPS = stepLabels();
+  // ลงร้านเดียว = ตัดขั้น "เลือกร้าน" ออกจากแถบขั้นตอน (เลขขั้นในโค้ดยังเป็น 2-4 เหมือนเดิม)
+  const firstStep = solo ? 2 : 1;
+  const visSteps = STEPS.slice(firstStep - 1);
+  const visStep = Math.max(1, step - firstStep + 1);
 
   const footer = outcomes ? (
-    <NextShopFooter next={next} auto={fails.length === 0} onClose={onClose} />
+    <NextShopFooter next={next} auto={next?.auto !== false && fails.length === 0} onClose={onClose} />
   ) : (
     <div className="flex items-center justify-between gap-2">
-      <button type="button" onClick={goBack} disabled={step === 1 || running} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:invisible">ย้อนกลับ</button>
-      <span className="text-xs text-slate-500">ขั้น {step}/{STEPS.length} · {STEPS[step - 1]}</span>
-      {step < STEPS.length ? (
-        <button type="button" onClick={() => void goNext()} disabled={checking || preparing || !!copying || (step === 1 && !pfs)} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">{step === 2 ? (stockShops.length ? "ถัดไป: สต๊อก" : "ถัดไป: ยืนยัน") : step === 3 ? "ถัดไป: ยืนยัน" : "ถัดไป"}</button>
+      {solo && step <= 2
+        ? <button type="button" onClick={onClose} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50">{t("ปิด", "Close")}</button>
+        : <button type="button" onClick={goBack} disabled={step === 1 || running} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:invisible">{t("ย้อนกลับ", "Back")}</button>}
+      <span className="text-xs text-slate-500">{t("ขั้น", "Step")} {visStep}/{visSteps.length} · {visSteps[visStep - 1]}</span>
+      {step < STEP_LAST ? (
+        <button type="button" onClick={() => void goNext()} disabled={checking || preparing || !!copying || (step === 1 && (!pfs || solo))} className="h-9 shrink-0 whitespace-nowrap px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">{step === 2 ? (stockShops.length ? t("ถัดไป: สต๊อก", "Next: Stock") : t("ถัดไป: ยืนยัน", "Next: Confirm")) : step === 3 ? t("ถัดไป: ยืนยัน", "Next: Confirm") : t("ถัดไป", "Next")}</button>
       ) : running ? (
-        <button type="button" onClick={() => { stopRef.current = true; }} className="h-9 px-4 text-sm rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50">หยุด</button>
+        <button type="button" onClick={() => { stopRef.current = true; }} className="h-9 px-4 text-sm rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50">{t("หยุด", "Stop")}</button>
       ) : (
         <button type="button" onClick={() => void run()} disabled={!canEdit || summary.publish + summary.prepare === 0} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">
-          {summary.publish > 0 ? `ลงสินค้า (${summary.publish.toLocaleString()} ลงจริง)` : `บันทึกร่าง (${summary.prepare.toLocaleString()})`}
+          {summary.publish > 0 ? t(`ลงสินค้า (${summary.publish.toLocaleString()} ลงจริง)`, `List (${summary.publish.toLocaleString()} live)`) : t(`บันทึกร่าง (${summary.prepare.toLocaleString()})`, `Save drafts (${summary.prepare.toLocaleString()})`)}
         </button>
       )}
     </div>
@@ -518,30 +549,55 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
     <>
       <ERPModal open={open} onClose={() => { if (!running) onClose(); }} title={title} size="lg" footer={footer}
         closeOnBackdrop={false} hasUnsavedChanges={running} storageKey="add-to-platform-wizard"
-        description={parents.length > ADD_MAX_ITEMS ? `เลือกมา ${parents.length.toLocaleString()} ตัว — ลงได้ครั้งละ ${ADD_MAX_ITEMS} ตัว (ใช้ ${ADD_MAX_ITEMS} ตัวแรก)` : undefined}>
+        description={parents.length > ADD_MAX_ITEMS ? t(`เลือกมา ${parents.length.toLocaleString()} ตัว — ลงได้ครั้งละ ${ADD_MAX_ITEMS} ตัว (ใช้ ${ADD_MAX_ITEMS} ตัวแรก)`, `${parents.length.toLocaleString()} selected — up to ${ADD_MAX_ITEMS} at a time (the first ${ADD_MAX_ITEMS} are used)`) : undefined}>
         {!outcomes && (
-          <ol className="flex items-center gap-1.5 mb-3 text-xs">
-            {STEPS.map((s, i) => (
-              <li key={s} className={`inline-flex items-center gap-1.5 ${i + 1 === step ? "text-violet-700 font-medium" : i + 1 < step ? "text-emerald-700" : "text-slate-400"}`}>
-                <span className={`h-5 w-5 rounded-full border inline-flex items-center justify-center ${i + 1 === step ? "border-violet-400 bg-violet-50" : i + 1 < step ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}`}>{i + 1 < step ? <Icon name="done" /> : i + 1}</span>
-                {s}{i < STEPS.length - 1 && <span className="w-4 h-px bg-slate-200 ml-1" />}
+          <ol className="flex flex-wrap items-center gap-1.5 mb-3 text-xs">
+            {visSteps.map((s, i) => (
+              <li key={s} className={`inline-flex items-center gap-1.5 ${i + 1 === visStep ? "text-violet-700 font-medium" : i + 1 < visStep ? "text-emerald-700" : "text-slate-400"}`}>
+                <span className={`h-5 w-5 rounded-full border inline-flex items-center justify-center ${i + 1 === visStep ? "border-violet-400 bg-violet-50" : i + 1 < visStep ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}`}>{i + 1 < visStep ? <Icon name="done" /> : i + 1}</span>
+                {s}{i < visSteps.length - 1 && <span className="w-4 h-px bg-slate-200 ml-1" />}
               </li>
             ))}
           </ol>
+        )}
+        {/* ลงร้านเดียว: ชื่อร้าน + วิธีลง (เดิมอยู่ในขั้นเลือกร้าน) */}
+        {!outcomes && soloPf && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-violet-200 bg-violet-50/40 px-3 py-2">
+            <span className="inline-flex min-w-fit flex-1 items-center gap-2 whitespace-nowrap text-sm font-medium"><PlatformIcon code={soloPf.code} iconKey={soloPf.icon_key} size={20} />{soloPf.name_th}</span>
+            {realOk(soloPf) && canEdit ? (
+              <select value={real.has(soloPf.code) ? "real" : "draft"} disabled={running || checking || preparing} onChange={(e) => setMode(soloPf.code, e.target.value)}
+                aria-label={t("วิธีลง", "How to list")} className="h-10 rounded-md border border-slate-200 bg-white px-2 text-sm disabled:opacity-50 sm:h-8 sm:text-xs">
+                <option value="real">{creatorOf(soloPf.code)?.mode === "draft" ? t("ลงเป็นฉบับร่างบนร้าน", "Create a draft on the shop") : t("ลงบนร้านจริง", "List on the shop")}</option>
+                <option value="draft">{t("บันทึกร่างอย่างเดียว", "Save draft only")}</option>
+              </select>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">{liveCreateEndpoint(soloPf.code) && !canPublish ? t("บันทึกร่าง · ลงจริงต้องมีสิทธิ์ลงขาย", "Draft only · listing needs the publish permission") : t("บันทึกร่าง", "Save draft")}</span>
+            )}
+            {!hasCreatePreview(soloPf.code) && canEdit && (
+              <label className="flex items-center gap-2 text-xs text-slate-500">{t("ร่างเดิม", "Existing draft")}
+                <select value={overwrite ? "1" : "0"} disabled={running} onChange={(e) => setOverwrite(e.target.value === "1")} className="h-10 rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-800 sm:h-8 sm:text-xs">
+                  <option value="0">{t("เติมเฉพาะช่องที่ว่าง", "Fill empty fields only")}</option>
+                  <option value="1">{t("เขียนทับด้วยข้อมูลในระบบ", "Overwrite with system data")}</option>
+                </select>
+              </label>
+            )}
+            {creatorOf(soloPf.code) && !creatorOf(soloPf.code)!.live && <p className="basis-full text-[11px] text-slate-500">{creatorReason(soloPf.code)}</p>}
+            {!canEdit && <p className="basis-full text-xs text-rose-700">{t("คุณไม่มีสิทธิ์บันทึกร่าง/ลงสินค้า (ดูได้อย่างเดียว)", "You can't save drafts or list products (view only)")}</p>}
+          </div>
         )}
 
         {outcomes ? (
           <div className="space-y-2">
             {/* แอนิเมชันบอกผล (ของกลาง ResultBurst) — สำเร็จหมด / ไม่สำเร็จหมด / บางส่วน */}
             <ResultBurst key={`rb-${outcomes.length}-${fails.length}`} tone={resultTone(outcomes.length - fails.length, fails.length)}
-              title={fails.length === 0 ? "ลงสำเร็จทั้งหมด" : fails.length === outcomes.length ? "ลงไม่สำเร็จ" : `สำเร็จ ${(outcomes.length - fails.length).toLocaleString()} · ไม่สำเร็จ ${fails.length.toLocaleString()}`}
-              detail={fails.length > 0 ? "ดูเหตุผลของแต่ละตัวด้านล่าง" : undefined} />
+              title={fails.length === 0 ? t("ลงสำเร็จทั้งหมด", "All listed") : fails.length === outcomes.length ? t("ลงไม่สำเร็จ", "Not listed") : t(`สำเร็จ ${(outcomes.length - fails.length).toLocaleString()} · ไม่สำเร็จ ${fails.length.toLocaleString()}`, `${(outcomes.length - fails.length).toLocaleString()} succeeded · ${fails.length.toLocaleString()} failed`)}
+              detail={fails.length > 0 ? t("ดูเหตุผลของแต่ละตัวด้านล่าง", "See the reason for each one below") : undefined} />
             <div className="flex flex-wrap gap-3 text-sm">
-              <span className="text-emerald-700">สำเร็จ {(outcomes.length - fails.length).toLocaleString()}</span>
-              {fails.length > 0 && <span className="text-rose-700">ไม่สำเร็จ {fails.length.toLocaleString()}</span>}
+              <span className="text-emerald-700">{t("สำเร็จ", "Succeeded")} {(outcomes.length - fails.length).toLocaleString()}</span>
+              {fails.length > 0 && <span className="text-rose-700">{t("ไม่สำเร็จ", "Failed")} {fails.length.toLocaleString()}</span>}
             </div>
             {lineFail && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">ตัวที่ลงไม่สำเร็จ: ถ้าไม่แน่ใจว่าร้านสร้างไปแล้วหรือยัง ให้กด &quot;ดึงสินค้าจากร้าน&quot; ก่อนลองใหม่ — ระบบจะไม่สร้างซ้ำตัวที่จับคู่บนร้านแล้ว</p>
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{t("ตัวที่ลงไม่สำเร็จ: ถ้าไม่แน่ใจว่าร้านสร้างไปแล้วหรือยัง ให้กด \"ดึงสินค้าจากร้าน\" ก่อนลองใหม่ — ระบบจะไม่สร้างซ้ำตัวที่จับคู่บนร้านแล้ว", "Not listed: if you are not sure whether the shop already created it, press \"Pull products from shop\" before trying again — products already matched on the shop are not created twice")}</p>
             )}
             {stockFillParents.length > 0 && <PublishStockFill parentIds={stockFillParents} />}
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-[50vh] overflow-auto">
@@ -557,11 +613,11 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                       return (
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           <a href={erpListingUrl(o.code, o.productId, brandOf(o.parent_id))} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 px-2 text-xs text-violet-700 hover:bg-violet-50">
-                            <Icon name="list" />จัดการในระบบ
+                            <Icon name="list" />{t("จัดการในระบบ", "Manage in the system")}
                           </a>
                           {lk.sellerCenter && (
                             <a href={lk.sellerCenter} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs text-slate-700 hover:bg-slate-50">
-                              <Icon name="open" />เปิดในหลังร้าน{lk.sellerExact ? "" : ` (ค้นรหัส #${o.productId})`}
+                              <Icon name="open" />{t("เปิดในหลังร้าน", "Open in seller center")}{lk.sellerExact ? "" : t(` (ค้นรหัส #${o.productId})`, ` (search #${o.productId})`)}
                             </a>
                           )}
                         </div>
@@ -573,11 +629,11 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
             </div>
           </div>
         ) : step === 1 ? (
-          !pfs ? <LoadingState label="กำลังโหลดร้าน..." /> : (
+          !pfs || solo ? <LoadingState label={t("กำลังโหลดร้าน...", "Loading shop...")} /> : (
             <div className="space-y-3">
               {copyMode && (
                 <p className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
-                  <Icon name="documents" /> ใช้รายการบน {sourceNames} เป็นต้นแบบ — ขั้นถัดไปจะดึงชื่อ รายละเอียด รูป และน้ำหนักจากร้านต้นทางมาใส่ให้ (ช่องที่ร้านไม่มีใช้ข้อมูลในระบบ) และเลือกเปลี่ยนได้ทีละช่อง · ตอนนี้คัดลอกได้เฉพาะไป LINE SHOPPING · สต๊อกไม่คัดลอก
+                  <Icon name="documents" /> {t(`ใช้รายการบน ${sourceNames} เป็นต้นแบบ — ขั้นถัดไปจะดึงชื่อ รายละเอียด รูป และน้ำหนักจากร้านต้นทางมาใส่ให้ (ช่องที่ร้านไม่มีใช้ข้อมูลในระบบ) และเลือกเปลี่ยนได้ทีละช่อง · ตอนนี้คัดลอกได้เฉพาะไป LINE SHOPPING · สต๊อกไม่คัดลอก`, `Using the ${sourceNames} listing as the template — the next step copies its title, description, images and weight (system data fills anything missing), and you can change each field · copying currently works to LINE SHOPPING only · stock is not copied`)}
                 </p>
               )}
               {/* ร้านที่ลงจริงได้ (มีตัวเชื่อม) — เด่น */}
@@ -589,19 +645,19 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                       <label className="flex min-w-[10rem] flex-1 cursor-pointer items-center gap-2">
                         <input type="checkbox" checked={on} onChange={() => togglePick(p.code)} />
                         <PlatformIcon code={p.code} iconKey={p.icon_key} size={20} /><span className="text-sm font-medium">{p.name_th}</span>
-                        <span className="text-[11px] text-emerald-700">{creatorOf(p.code)?.mode === "draft" ? "ลงเป็นฉบับร่างบนร้านได้" : "ลงบนร้านจริงได้"}</span>
+                        <span className="text-[11px] text-emerald-700">{creatorOf(p.code)?.mode === "draft" ? t("ลงเป็นฉบับร่างบนร้านได้", "Can create a draft on the shop") : t("ลงบนร้านจริงได้", "Can list on the shop")}</span>
                       </label>
                       {canPublish ? (
                         <select value={real.has(p.code) ? "real" : "draft"} disabled={!on}
-                          onChange={(e) => setReal((s) => { const n = new Set(s); if (e.target.value === "real") n.add(p.code); else n.delete(p.code); return n; })}
+                          onChange={(e) => setMode(p.code, e.target.value)}
                           className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs disabled:opacity-50">
-                          <option value="real">{creatorOf(p.code)?.mode === "draft" ? "ลงเป็นฉบับร่างบนร้าน" : "ลงบนร้านจริง"}</option>
-                          <option value="draft">บันทึกร่างอย่างเดียว</option>
+                          <option value="real">{creatorOf(p.code)?.mode === "draft" ? t("ลงเป็นฉบับร่างบนร้าน", "Create a draft on the shop") : t("ลงบนร้านจริง", "List on the shop")}</option>
+                          <option value="draft">{t("บันทึกร่างอย่างเดียว", "Save draft only")}</option>
                         </select>
-                      ) : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">บันทึกร่าง · ลงจริงต้องมีสิทธิ์ลงขาย</span>}
+                      ) : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">{t("บันทึกร่าง · ลงจริงต้องมีสิทธิ์ลงขาย", "Draft only · listing needs the publish permission")}</span>}
                     </div>
-                    {creatorOf(p.code)?.note && <p className="mt-1 pl-6 text-[11px] text-sky-700">{creatorOf(p.code)!.note}</p>}
-                    {on && realOn(p) && <p className="mt-1 pl-6 text-[11px] text-slate-500">ขั้นถัดไปจะเห็นทุกอย่างที่จะส่งขึ้นร้าน (รูป ชื่อ หมวด รายละเอียด ราคา สต๊อก) ว่ามาจากไหน และแก้ได้ก่อนลง</p>}
+                    {creatorOf(p.code)?.note && <p className="mt-1 pl-6 text-[11px] text-sky-700">{t(creatorOf(p.code)!.note!, creatorOf(p.code)!.noteEn ?? creatorOf(p.code)!.note!)}</p>}
+                    {on && realOn(p) && <p className="mt-1 pl-6 text-[11px] text-slate-500">{t("ขั้นถัดไปจะเห็นทุกอย่างที่จะส่งขึ้นร้าน (รูป ชื่อ หมวด รายละเอียด ราคา สต๊อก) ว่ามาจากไหน และแก้ได้ก่อนลง", "The next step shows everything that will be sent (images, title, category, description, price, stock), where it comes from, and lets you edit it first")}</p>}
                   </div>
                 );
               })}
@@ -614,9 +670,9 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                     <label className="flex cursor-pointer flex-wrap items-center gap-2">
                       <input type="checkbox" checked={on} onChange={() => togglePick(p.code)} />
                       <PlatformIcon code={p.code} iconKey={p.icon_key} size={20} /><span className="text-sm font-medium">{p.name_th}</span>
-                      <span className="text-[11px] text-sky-700">ดูก่อนส่งได้ · บันทึกร่าง</span>
+                      <span className="text-[11px] text-sky-700">{t("ดูก่อนส่งได้ · บันทึกร่าง", "Preview available · saves a draft")}</span>
                     </label>
-                    <p className="mt-1 pl-6 text-[11px] text-slate-500">{creatorOf(p.code)?.notLiveReason}</p>
+                    <p className="mt-1 pl-6 text-[11px] text-slate-500">{creatorReason(p.code)}</p>
                   </div>
                 );
               })}
@@ -625,9 +681,9 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
               {draftPfs.length > 0 && (
                 <div className="rounded-xl border border-dashed border-slate-300">
                   <button type="button" onClick={() => setOthersOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-600">
-                    <Icon name="store" />ร้านอื่น {draftPfs.length.toLocaleString()} ร้าน
-                    <span className="text-xs text-slate-400">· บันทึกร่างไว้ก่อน (ยังลงจริงไม่ได้)</span>
-                    <span className="ml-auto text-xs text-violet-700">{pickedDraftN > 0 ? `เลือก ${pickedDraftN} · ` : ""}{othersOpen ? "ซ่อน" : "แสดง"}</span>
+                    <Icon name="store" />{t(`ร้านอื่น ${draftPfs.length.toLocaleString()} ร้าน`, `${draftPfs.length.toLocaleString()} other shops`)}
+                    <span className="text-xs text-slate-400">{t("· บันทึกร่างไว้ก่อน (ยังลงจริงไม่ได้)", "· drafts only (can't list live yet)")}</span>
+                    <span className="ml-auto text-xs text-violet-700">{pickedDraftN > 0 ? t(`เลือก ${pickedDraftN} · `, `${pickedDraftN} selected · `) : ""}{othersOpen ? t("ซ่อน", "Hide") : t("แสดง", "Show")}</span>
                   </button>
                   {othersOpen && (
                     <div className="space-y-2 border-t border-slate-100 px-3 py-2.5">
@@ -640,44 +696,44 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-sm">
-                        <span className="text-slate-500">ร่างเดิม</span>
+                        <span className="text-slate-500">{t("ร่างเดิม", "Existing draft")}</span>
                         <select value={overwrite ? "1" : "0"} onChange={(e) => setOverwrite(e.target.value === "1")} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-sm">
-                          <option value="0">เติมเฉพาะช่องที่ว่าง</option>
-                          <option value="1">เขียนทับด้วยข้อมูลในระบบ</option>
+                          <option value="0">{t("เติมเฉพาะช่องที่ว่าง", "Fill empty fields only")}</option>
+                          <option value="1">{t("เขียนทับด้วยข้อมูลในระบบ", "Overwrite with system data")}</option>
                         </select>
                       </div>
-                      <p className="text-[11px] text-slate-400">ร่าง = เตรียมข้อมูลไว้ในระบบ ยังไม่ขึ้นร้าน · ลงจริงได้เมื่อต่อตัวเชื่อมของร้านนั้นแล้ว</p>
+                      <p className="text-[11px] text-slate-400">{t("ร่าง = เตรียมข้อมูลไว้ในระบบ ยังไม่ขึ้นร้าน · ลงจริงได้เมื่อต่อตัวเชื่อมของร้านนั้นแล้ว", "Draft = prepared in the system, not on the shop yet · live listing works once that shop is connected")}</p>
                     </div>
                   )}
                 </div>
               )}
-              {!canEdit && <p className="text-xs text-rose-700">คุณไม่มีสิทธิ์บันทึกร่าง/ลงสินค้า (ดูได้อย่างเดียว)</p>}
+              {!canEdit && <p className="text-xs text-rose-700">{t("คุณไม่มีสิทธิ์บันทึกร่าง/ลงสินค้า (ดูได้อย่างเดียว)", "You can't save drafts or list products (view only)")}</p>}
             </div>
           )
         ) : step === 2 ? (
-          checking && Object.keys(rows).length === 0 ? <LoadingState label="กำลังตรวจความครบ..." /> : checkErr ? (
-            <div className="space-y-2 text-sm text-rose-700"><p>{checkErr}</p><button type="button" onClick={() => void check()} className="h-8 rounded-lg border border-slate-200 px-3 text-sm">ลองใหม่</button></div>
-          ) : preparing ? <LoadingState label="กำลังเตรียมข้อมูลที่จะส่งขึ้นร้าน..." /> : copying ? (
-            <LoadingState label={`กำลังดึงข้อมูลจาก ${sourceNames} ${copying.done.toLocaleString()}/${copying.total.toLocaleString()}...`} />
+          checking && Object.keys(rows).length === 0 ? <LoadingState label={t("กำลังตรวจความครบ...", "Checking for missing information...")} /> : checkErr ? (
+            <div className="space-y-2 text-sm text-rose-700"><p>{checkErr}</p><button type="button" onClick={() => void check()} className="h-8 rounded-lg border border-slate-200 px-3 text-sm">{t("ลองใหม่", "Try again")}</button></div>
+          ) : preparing ? <LoadingState label={t("กำลังเตรียมข้อมูลที่จะส่งขึ้นร้าน...", "Preparing what will be sent to the shop...")} /> : copying ? (
+            <LoadingState label={t(`กำลังดึงข้อมูลจาก ${sourceNames} ${copying.done.toLocaleString()}/${copying.total.toLocaleString()}...`, `Fetching from ${sourceNames} ${copying.done.toLocaleString()}/${copying.total.toLocaleString()}...`)} />
           ) : (
             <div className="space-y-4">
               {activePf && (
                 <div className="space-y-2">
                   {previewPfs.length > 1 ? (
-                    <div className="flex flex-wrap gap-1.5 border-b border-slate-100 pb-2" role="tablist" aria-label="ร้านที่จะลง">
+                    <div className="flex flex-wrap gap-1.5 border-b border-slate-100 pb-2" role="tablist" aria-label={t("ร้านที่จะลง", "Shops to list on")}>
                       {previewPfs.map((p) => (
                         <button key={p.id} type="button" role="tab" aria-selected={p === activePf} onClick={() => setTab(p.code)}
                           className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-sm ${p === activePf ? "border-violet-400 bg-violet-50 font-medium text-violet-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
                           <PlatformIcon code={p.code} iconKey={p.icon_key} size={16} />{p.name_th}
-                          {!realOn(p) && <span className="text-[10px] text-sky-700">ร่าง</span>}
+                          {!realOn(p) && <span className="text-[10px] text-sky-700">{t("ร่าง", "Draft")}</span>}
                         </button>
                       ))}
                     </div>
-                  ) : <div className="flex items-center gap-1.5 text-sm font-medium"><PlatformIcon code={activePf.code} iconKey={activePf.icon_key} size={16} />{activePf.name_th} — สิ่งที่จะส่งขึ้นร้าน</div>}
+                  ) : <div className="flex items-center gap-1.5 text-sm font-medium">{!solo && <><PlatformIcon code={activePf.code} iconKey={activePf.icon_key} size={16} />{activePf.name_th} — </>}{t("สิ่งที่จะส่งขึ้นร้าน", "What will be sent to the shop")}</div>}
                   {activePf.code === "shopee" && canEdit && lineRows.filter((r) => !isOnShop(r) && !skipped.has(r.id)).length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
-                      <Icon name="info" /><span className="min-w-0 flex-1">หมวดที่ระบบเดาต้องยืนยันก่อนลง — ยืนยันทีละหลายตัวได้ในตารางเดียว</span>
-                      <button type="button" onClick={() => setSpBulkCat(true)} className="h-7 rounded-md bg-violet-600 px-2.5 text-xs text-white hover:bg-violet-700">ยืนยันหมวด Shopee ทีละหลายตัว ({lineRows.filter((r) => !isOnShop(r) && !skipped.has(r.id)).length.toLocaleString()})</button>
+                      <Icon name="info" /><span className="min-w-0 flex-1">{t("หมวดที่ระบบเดาต้องยืนยันก่อนลง — ยืนยันทีละหลายตัวได้ในตารางเดียว", "Guessed categories must be confirmed before listing — confirm many at once in one table")}</span>
+                      <button type="button" onClick={() => setSpBulkCat(true)} className="h-7 rounded-md bg-violet-600 px-2.5 text-xs text-white hover:bg-violet-700">{t("ยืนยันหมวด Shopee ทีละหลายตัว", "Confirm Shopee categories in bulk")} ({lineRows.filter((r) => !isOnShop(r) && !skipped.has(r.id)).length.toLocaleString()})</button>
                     </div>
                   )}
                   {activePf.code === "shopee" && spBulkCat && (
@@ -696,25 +752,25 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                               <span className={shop || sk ? "text-slate-400" : miss ? "text-rose-600" : "text-emerald-600"}><Icon name={shop ? "store" : sk ? "cancel" : miss ? "warning" : "done"} /></span>
                               <span className="truncate font-mono">{r.code}</span>
                             </div>
-                            <div className="truncate text-slate-500">{shop ? "มีบนร้านแล้ว" : sk ? "ข้ามตัวนี้" : miss ? `ขาด ${miss} อย่าง` : "พร้อมลง"}</div>
+                            <div className="truncate text-slate-500">{shop ? t("มีบนร้านแล้ว", "On the shop") : sk ? t("ข้ามตัวนี้", "Skipped") : miss ? t(`ขาด ${miss} อย่าง`, `${miss} missing`) : t("พร้อมลง", "Ready")}</div>
                           </button>
                         );
                       })}
                     </div>
                   )}
                   {focusRow && (isOnShop(focusRow) ? (
-                    <p className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">{focusRow.name || focusRow.code} มีบนร้านแล้ว — ไม่ลงซ้ำ</p>
+                    <p className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">{focusRow.name || focusRow.code} {t("มีบนร้านแล้ว — ไม่ลงซ้ำ", "is already on the shop — it won't be listed again")}</p>
                   ) : (
                     <div className="space-y-2 rounded-xl border border-slate-200 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0 text-sm"><span className="font-medium">{focusRow.name || focusRow.code}</span> <span className="font-mono text-[11px] text-slate-400">{focusRow.code}</span></div>
                         <div className="flex gap-1">
-                          {canTask && <button type="button" onClick={() => setTaskFor([{ id: focusRow.id, code: focusRow.code, name: focusRow.name || focusRow.code }])} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="add" />สร้างงานให้ทีมเติม</button>}
-                          <button type="button" onClick={() => toggleSkip(focusRow.id)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{skipped.has(focusRow.id) ? "เอากลับมา" : "ข้ามตัวนี้"}</button>
+                          {canTask && <button type="button" onClick={() => setTaskFor([{ id: focusRow.id, code: focusRow.code, name: focusRow.name || focusRow.code }])} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="add" />{t("สร้างงานให้ทีมเติม", "Create a task to fill it in")}</button>}
+                          <button type="button" onClick={() => toggleSkip(focusRow.id)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{skipped.has(focusRow.id) ? t("เอากลับมา", "Bring back") : t("ข้ามตัวนี้", "Skip this one")}</button>
                         </div>
                       </div>
                       {skipped.has(focusRow.id)
-                        ? <p className="py-3 text-center text-xs text-slate-500">ข้ามตัวนี้ — จะไม่ลงร้าน</p>
+                        ? <p className="py-3 text-center text-xs text-slate-500">{t("ข้ามตัวนี้ — จะไม่ลงร้าน", "Skipped — it won't be listed")}</p>
                         : activePf.code === "lazada" ? (
                           <LazadaCreatePreviewEditor key={`laz:${focusRow.id}:${pvNonce}`} parentId={focusRow.id} canEdit={canEdit} onLoaded={onLazLoaded} />
                         ) : activePf.code === "tiktok" ? (
@@ -726,7 +782,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                             {/* ลงร้านอื่น: ตารางจับคู่ช่อง (ร้านต้นทาง / ข้อมูลในระบบ) — ใช้แล้วหน้าดูก่อนส่งด้านล่างโหลดใหม่ */}
                             {sources?.[focusRow.id] && (
                               <>
-                                {copyErr[focusRow.id] && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"><Icon name="warning" /> คัดลอกจากร้านต้นทางไม่สำเร็จ: {copyErr[focusRow.id]} — ด้านล่างเป็นข้อมูลในระบบ</p>}
+                                {copyErr[focusRow.id] && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"><Icon name="warning" /> {t("คัดลอกจากร้านต้นทางไม่สำเร็จ:", "Could not copy from the source shop:")} {copyErr[focusRow.id]} {t("— ด้านล่างเป็นข้อมูลในระบบ", "— system data is shown below")}</p>}
                                 <CopyMappingTable key={`copy-${focusRow.id}`} listingId={sources[focusRow.id].listing_id} canEdit={canEdit} canEditPrice={canEditPrice}
                                   onApplied={() => { copiedRef.current.add(focusRow.id); setCopyErr((m) => { const n = { ...m }; delete n[focusRow.id]; return n; }); setPvNonce((n) => n + 1); }} />
                               </>
@@ -741,9 +797,9 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
 
               {othersPfs.length > 0 && (
                 <div className="space-y-2">
-                  <div className="text-sm font-medium text-slate-700">{previewPfs.length ? "ร้านอื่น — บันทึกร่างไว้ก่อน" : "ความครบของข้อมูล"}</div>
+                  <div className="text-sm font-medium text-slate-700">{previewPfs.length ? t("ร้านอื่น — บันทึกร่างไว้ก่อน", "Other shops — save drafts for now") : t("ความครบของข้อมูล", "Information check")}</div>
                   {copyMode && othersPfs.some((p) => p.code === "line_shopping") && (
-                    <p className="text-xs text-violet-700">คัดลอกข้อมูลจาก {sourceNames} ลงร่าง LINE แล้ว {copiedRef.current.size.toLocaleString()} ตัว{Object.keys(copyErr).length ? ` · ไม่สำเร็จ ${Object.keys(copyErr).length.toLocaleString()} ตัว (${Object.values(copyErr)[0]})` : ""}</p>
+                    <p className="text-xs text-violet-700">{t(`คัดลอกข้อมูลจาก ${sourceNames} ลงร่าง LINE แล้ว ${copiedRef.current.size.toLocaleString()} ตัว`, `Copied ${copiedRef.current.size.toLocaleString()} from ${sourceNames} to LINE drafts`)}{Object.keys(copyErr).length ? t(` · ไม่สำเร็จ ${Object.keys(copyErr).length.toLocaleString()} ตัว (${Object.values(copyErr)[0]})`, ` · ${Object.keys(copyErr).length.toLocaleString()} failed (${Object.values(copyErr)[0]})`) : ""}</p>
                   )}
                   <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
                     {othersPfs.map((p) => {
@@ -753,9 +809,9 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                       return (
                         <div key={p.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
                           <PlatformIcon code={p.code} iconKey={p.icon_key} size={16} /><span>{p.name_th}</span>
-                          <span className="text-xs text-emerald-700">พร้อม {ok.toLocaleString()}</span>
-                          {rs.length - ok - shop > 0 && <span className="text-xs text-rose-700">ขาดข้อมูล {(rs.length - ok - shop).toLocaleString()}</span>}
-                          {shop > 0 && <span className="text-xs text-slate-500">มีบนร้านแล้ว {shop.toLocaleString()} (ข้ามให้)</span>}
+                          <span className="text-xs text-emerald-700">{t("พร้อม", "Ready")} {ok.toLocaleString()}</span>
+                          {rs.length - ok - shop > 0 && <span className="text-xs text-rose-700">{t("ขาดข้อมูล", "Missing info")} {(rs.length - ok - shop).toLocaleString()}</span>}
+                          {shop > 0 && <span className="text-xs text-slate-500">{t("มีบนร้านแล้ว", "On the shop")} {shop.toLocaleString()} {t("(ข้ามให้)", "(skipped)")}</span>}
                         </div>
                       );
                     })}
@@ -763,15 +819,15 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                   {problemParents.length > 0 && (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs text-slate-500">ตัวที่ข้อมูลยังไม่ครบ — {canEdit ? "เลือกหมวดได้ในแถวเลย · " : ""}แก้เลย หรือส่งงานให้ทีมเติม แล้วกด &quot;ตรวจใหม่&quot;</p>
+                        <p className="text-xs text-slate-500">{t("ตัวที่ข้อมูลยังไม่ครบ — ", "Missing information — ")}{canEdit ? t("เลือกหมวดได้ในแถวเลย · ", "pick a category right in the row · ") : ""}{t("แก้เลย หรือส่งงานให้ทีมเติม แล้วกด \"ตรวจใหม่\"", "edit it now or send a task to the team, then press \"Check again\"")}</p>
                         <div className="flex flex-wrap gap-2">
                           {canEdit && noCentralRows.length >= 2 && (
                             <button type="button" onClick={() => setBulkCentral(noCentralRows)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 px-3 text-xs text-violet-700 hover:bg-violet-50">
-                              <Icon name="folder" />ตั้งหมวดกลางทีเดียว ({noCentralRows.length.toLocaleString()})
+                              <Icon name="folder" />{t("ตั้งหมวดกลางทีเดียว", "Set central category for all")} ({noCentralRows.length.toLocaleString()})
                             </button>
                           )}
-                          {canTask &&<button type="button" onClick={() => setTaskFor(problemParents.map((x) => ({ id: x.row.id, code: x.row.code, name: x.row.name || x.row.code })))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50"><Icon name="add" />สร้างงานเติมทั้งหมด ({problemParents.length})</button>}
-                          <button type="button" onClick={() => void check()} disabled={checking} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50 disabled:opacity-50"><Icon name="refresh" />ตรวจใหม่</button>
+                          {canTask &&<button type="button" onClick={() => setTaskFor(problemParents.map((x) => ({ id: x.row.id, code: x.row.code, name: x.row.name || x.row.code })))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50"><Icon name="add" />{t("สร้างงานเติมทั้งหมด", "Create a task for all")} ({problemParents.length})</button>}
+                          <button type="button" onClick={() => void check()} disabled={checking} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs hover:bg-slate-50 disabled:opacity-50"><Icon name="refresh" />{t("ตรวจใหม่", "Check again")}</button>
                         </div>
                       </div>
                       {/* ไม่จำกัดความสูงในกล่องนี้ (ป๊อปเลื่อนเองอยู่แล้ว) — ช่องเลือกหมวดในแถวจะได้ไม่ถูกตัด */}
@@ -787,14 +843,14 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                                 <div className="truncate">{row.name || row.code} <span className="font-mono text-[11px] text-slate-400">{row.code}</span></div>
                                 {ps.map(({ pf, missing }) => {
                                   const shown = gaps.some((g) => g.pf.code === pf.code) ? missing.filter((x) => !isCategoryMissingLabel(x)) : missing;
-                                  return shown.length > 0 ? <div key={pf.code} className="text-xs text-rose-700">{pf.name_th}: ขาด {shown.join(" · ")}</div> : null;
+                                  return shown.length > 0 ? <div key={pf.code} className="text-xs text-rose-700">{pf.name_th}: {t("ขาด", "missing")} {shown.join(" · ")}</div> : null;
                                 })}
                                 {gaps.length > 0 && <CategoryFix parentId={row.id} shops={gaps.map((g) => ({ pf: g.pf, row: g.row }))} onSaved={afterFix} />}
                               </div>
                               <div className="flex flex-wrap justify-end gap-1">
-                                {canEdit && <button type="button" onClick={() => setFixFor({ parentId: row.id, platformId: ps[0].pf.id })} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="edit" />แก้เลย</button>}
-                                {canTask && <button type="button" onClick={() => setTaskFor([{ id: row.id, code: row.code, name: row.name || row.code }])} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="add" />สร้างงานเติม</button>}
-                                <button type="button" onClick={() => toggleSkip(row.id)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{sk ? "เอากลับมา" : "ข้ามตัวนี้"}</button>
+                                {canEdit && <button type="button" onClick={() => setFixFor({ parentId: row.id, platformId: ps[0].pf.id })} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="edit" />{t("แก้เลย", "Edit now")}</button>}
+                                {canTask && <button type="button" onClick={() => setTaskFor([{ id: row.id, code: row.code, name: row.name || row.code }])} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="add" />{t("สร้างงานเติม", "Create a task")}</button>}
+                                <button type="button" onClick={() => toggleSkip(row.id)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{sk ? t("เอากลับมา", "Bring back") : t("ข้ามตัวนี้", "Skip this one")}</button>
                               </div>
                             </div>
                           );
@@ -813,10 +869,10 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
             {running ? (
               <div className="space-y-2 py-4">
                 <div className="text-slate-600">{progress.label} {progress.done.toLocaleString()}/{progress.total.toLocaleString()}</div>
-                {progress.current && <div className="flex items-center gap-1.5 text-xs text-slate-700"><Icon name="refresh" className="animate-spin" />กำลังทำ: {progress.current}</div>}
+                {progress.current && <div className="flex items-center gap-1.5 text-xs text-slate-700"><Icon name="refresh" className="animate-spin" />{t("กำลังทำ:", "Working on:")} {progress.current}</div>}
                 {progress.hint && <div className="text-[11px] text-slate-400">{progress.hint}</div>}
                 <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-violet-500 transition-all" style={{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }} /></div>
-                <p className="text-xs text-slate-400">ห้ามปิดหน้าระหว่างลง · กด &quot;หยุด&quot; ได้ (ตัวที่ยังไม่ลงจะบันทึกร่างไว้)</p>
+                <p className="text-xs text-slate-400">{t("ห้ามปิดหน้าระหว่างลง · กด \"หยุด\" ได้ (ตัวที่ยังไม่ลงจะบันทึกร่างไว้)", "Don't close this page while listing · you can press \"Stop\" (the rest stay as drafts)")}</p>
               </div>
             ) : (
               <>
@@ -829,12 +885,12 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                     return (
                       <div key={p.id} className="px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span className="inline-flex items-center gap-1.5 font-medium"><PlatformIcon code={p.code} iconKey={p.icon_key} size={16} />{p.name_th}</span>
-                        {s.publish > 0 && <span className="text-emerald-700">ลงบนร้านจริง {s.publish.toLocaleString()}</span>}
-                        {s.prepare > 0 && <span className="text-sky-700">บันทึกร่าง {s.prepare.toLocaleString()}</span>}
-                        {s.prepare > 0 && creatorOf(p.code) && !creatorOf(p.code)!.live && <span className="text-[11px] text-slate-400">· ลงจริงเปิดเมื่อ {p.name_th} ให้สร้างสินค้าอีกครั้ง</span>}
-                        {s.skip_listed > 0 && <span className="text-slate-500">มีบนร้านแล้ว {s.skip_listed.toLocaleString()}</span>}
-                        {s.skip_missing > 0 && <span className="text-rose-700">ข้าม (ไม่ครบ) {s.skip_missing.toLocaleString()}</span>}
-                        {s.skip_user > 0 && <span className="text-slate-500">เลือกไม่ลง {s.skip_user.toLocaleString()}</span>}
+                        {s.publish > 0 && <span className="text-emerald-700">{creatorOf(p.code)?.mode === "draft" ? t("ลงบนร้าน", "List on shop") : t("ลงบนร้านจริง", "List on shop")} {s.publish.toLocaleString()}</span>}
+                        {s.prepare > 0 && <span className="text-sky-700">{t("บันทึกร่าง", "Save draft")} {s.prepare.toLocaleString()}</span>}
+                        {s.prepare > 0 && creatorOf(p.code) && !creatorOf(p.code)!.live && <span className="text-[11px] text-slate-400">{t(`· ลงจริงเปิดเมื่อ ${p.name_th} ให้สร้างสินค้าอีกครั้ง`, `· live listing opens when ${p.name_th} allows new products again`)}</span>}
+                        {s.skip_listed > 0 && <span className="text-slate-500">{t("มีบนร้านแล้ว", "On the shop")} {s.skip_listed.toLocaleString()}</span>}
+                        {s.skip_missing > 0 && <span className="text-rose-700">{t("ข้าม (ไม่ครบ)", "Skipped (incomplete)")} {s.skip_missing.toLocaleString()}</span>}
+                        {s.skip_user > 0 && <span className="text-slate-500">{t("เลือกไม่ลง", "Not listing")} {s.skip_user.toLocaleString()}</span>}
                         {/* หลังลงร้านเสร็จ: ร้านที่ลงจริง = เลือกในขั้น "สต๊อก" (สรุป + ปุ่มแก้) · ร้านที่ยังไม่เปิดลงจริง = เลือกเก็บไว้ใช้ทีหลัง */}
                         {s.publish > 0 && stockShops.includes(p) && (() => {
                           const on = displayOf(p.code) === "onsale";
@@ -843,19 +899,19 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                           const pieces = mineStock.reduce((a, d) => a + (d.plans[p.code]?.canOpen ? d.plans[p.code].total : 0), 0);
                           return (
                             <div className="basis-full flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-xs">
-                              <span className="text-slate-500">หลังลงร้านเสร็จ:</span>
+                              <span className="text-slate-500">{t("หลังลงร้านเสร็จ:", "After listing:")}</span>
                               <span className={on ? "font-medium text-emerald-700" : "text-violet-700"}>{afterDisplayLabels(p.code)[displayOf(p.code)]}</span>
-                              {on && mineStock.length > 0 && <span className="text-slate-500">· ใส่สต๊อกจากระบบ รวม {pieces.toLocaleString()} ชิ้น</span>}
-                              <button type="button" onClick={() => setStep(3)} className="h-6 rounded-md border border-slate-200 px-2 text-[11px] hover:bg-slate-50">แก้</button>
-                              {blocked.length > 0 && <span className="basis-full text-amber-800"><Icon name="warning" /> {blocked.length.toLocaleString()} สินค้ายังไม่มียอดพอ — {openStockFallbackLabel(p.code)}</span>}
+                              {on && mineStock.length > 0 && <span className="text-slate-500">{t(`· ใส่สต๊อกจากระบบ รวม ${pieces.toLocaleString()} ชิ้น`, `· system stock, ${pieces.toLocaleString()} pieces in total`)}</span>}
+                              <button type="button" onClick={() => setStep(3)} className="h-6 rounded-md border border-slate-200 px-2 text-[11px] hover:bg-slate-50">{t("แก้", "Edit")}</button>
+                              {blocked.length > 0 && <span className="basis-full text-amber-800"><Icon name="warning" /> {t(`${blocked.length.toLocaleString()} สินค้ายังไม่มียอดพอ`, `${blocked.length.toLocaleString()} products don't have enough stock`)} — {openStockFallbackLabel(p.code)}</span>}
                             </div>
                           );
                         })()}
                         {hasDisplayChoice(p.code) && !stockShops.includes(p) && s.prepare > 0 && !creatorOf(p.code)!.live && (
                           <div className="basis-full space-y-1 pt-1">
-                            <div className="text-xs text-slate-500">หลังลงร้านเสร็จ</div>
+                            <div className="text-xs text-slate-500">{t("หลังลงร้านเสร็จ", "After listing")}</div>
                             <AfterDisplayChoice value={displayOf(p.code)} onChange={(v) => setDisplayOf(p.code, v)} label={p.name_th} />
-                            <p className="text-[11px] text-slate-400">ใช้ได้เมื่อ {p.name_th} เปิดให้สร้างสินค้า · รอบนี้ยังบันทึกร่าง (ระบบจำค่าที่เลือกไว้)</p>
+                            <p className="text-[11px] text-slate-400">{t(`ใช้ได้เมื่อ ${p.name_th} เปิดให้สร้างสินค้า · รอบนี้ยังบันทึกร่าง (ระบบจำค่าที่เลือกไว้)`, `Applies once ${p.name_th} allows new products · this time a draft is saved (your choice is remembered)`)}</p>
                           </div>
                         )}
                       </div>
@@ -875,7 +931,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                             <div key={x.row.id} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
                               <span className="text-emerald-600"><Icon name="done" /></span>
                               <span className="min-w-0 flex-1 truncate">{x.row.name || x.row.code} <span className="font-mono text-[11px] text-slate-400">{x.row.code}</span></span>
-                              <button type="button" onClick={() => setPreviewFor(x.row.id)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="mobile" />ดูแบบหน้าร้าน</button>
+                              <button type="button" onClick={() => setPreviewFor(x.row.id)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50"><Icon name="mobile" />{t("ดูแบบหน้าร้าน", "Shop preview")}</button>
                             </div>
                           ))}
                         </div>
@@ -885,8 +941,8 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                           {miss.map((x) => (
                             <div key={x.row.id} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
                               <span className="text-rose-600"><Icon name="warning" /></span>
-                              <span className="min-w-0 flex-1">{x.row.name || x.row.code} <span className="text-xs text-rose-700">· ข้าม — ขาด: {missingList(x.row.missing).join(" · ") || "ข้อมูลไม่ครบ"}</span></span>
-                              <button type="button" onClick={() => { setFocus(x.row.id); setStep(2); }} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">กลับไปแก้</button>
+                              <span className="min-w-0 flex-1">{x.row.name || x.row.code} <span className="text-xs text-rose-700">{t("· ข้าม — ขาด:", "· skipped — missing:")} {missingList(x.row.missing).join(" · ") || t("ข้อมูลไม่ครบ", "incomplete information")}</span></span>
+                              <button type="button" onClick={() => { setFocus(x.row.id); setStep(2); }} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">{t("กลับไปแก้", "Go back and edit")}</button>
                             </div>
                           ))}
                         </div>
@@ -894,7 +950,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                     </div>
                   );
                 })()}
-                <p className="text-xs text-slate-500">ตัวที่มีบนร้านแล้ว/กำลังลงอยู่ ระบบข้ามให้เอง · ทุกตัวบันทึกประวัติว่าใครลงอะไร{summary.publish > 0 ? " · ลงจริงทีละตัว (ร้านใหญ่อาจใช้เวลาหลายนาที)" : ""}</p>
+                <p className="text-xs text-slate-500">{t("ตัวที่มีบนร้านแล้ว/กำลังลงอยู่ ระบบข้ามให้เอง · ทุกตัวบันทึกประวัติว่าใครลงอะไร", "Products already on the shop or being listed are skipped · every listing is logged with who did it")}{summary.publish > 0 ? t(" · ลงจริงทีละตัว (ร้านใหญ่อาจใช้เวลาหลายนาที)", " · listed one at a time (may take several minutes)") : ""}</p>
                 {wordRows.length > 0 && (
                   <div className="space-y-1.5">
                     {wordRows.slice(0, 20).map(([k, h]) => {
@@ -908,20 +964,20 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                         </div>
                       );
                     })}
-                    {wordRows.length > 20 && <div className="text-xs text-slate-500">และอีก {(wordRows.length - 20).toLocaleString()} รายการ</div>}
-                    <div className="text-[11px] text-slate-500">แก้ข้อความได้ที่ขั้น &quot;ดูและแก้รายละเอียด&quot; หรือแท็บแพลตฟอร์มของสินค้า · คลังคำ: เช็กข้ามร้าน › คำต้องห้าม</div>
+                    {wordRows.length > 20 && <div className="text-xs text-slate-500">{t(`และอีก ${(wordRows.length - 20).toLocaleString()} รายการ`, `and ${(wordRows.length - 20).toLocaleString()} more`)}</div>}
+                    <div className="text-[11px] text-slate-500">{t("แก้ข้อความได้ที่ขั้น \"ดูและแก้รายละเอียด\" หรือแท็บแพลตฟอร์มของสินค้า · คลังคำ: เช็กข้ามร้าน › คำต้องห้าม", "Edit the text in \"Review and edit\" or the product's Platforms tab · word list: cross-shop check › banned words")}</div>
                     {banWordCount > 0 && (
                       <label className="flex items-center gap-2 text-sm text-rose-700">
                         <input type="checkbox" checked={wordsOk} onChange={(e) => setWordsOk(e.target.checked)} />
-                        ลงต่อทั้งที่มีคำที่ร้านแบน ({banWordCount.toLocaleString()} รายการ)
+                        {t(`ลงต่อทั้งที่มีคำที่ร้านแบน (${banWordCount.toLocaleString()} รายการ)`, `List anyway with banned words (${banWordCount.toLocaleString()})`)}
                       </label>
                     )}
                   </div>
                 )}
                 {needTyped && (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-rose-700">ลงจริง {summary.publish.toLocaleString()} ตัว{onsaleCount > 0 ? ` · เปิดขายทันที ${onsaleCount.toLocaleString()} ตัว` : ""} — พิมพ์ &quot;{ADD_CONFIRM_WORD}&quot; เพื่อเริ่ม</span>
-                    <input value={typed} onChange={(e) => setTyped(e.target.value)} className="h-8 w-32 border border-slate-200 rounded-md px-2 text-sm" aria-label="พิมพ์คำยืนยัน" />
+                    <span className="text-rose-700">{t(`ลงจริง ${summary.publish.toLocaleString()} ตัว`, `Listing ${summary.publish.toLocaleString()} products`)}{onsaleCount > 0 ? t(` · เปิดขายทันที ${onsaleCount.toLocaleString()} ตัว`, ` · ${onsaleCount.toLocaleString()} on sale right away`) : ""} — {t(`พิมพ์ "${confirmWord}" เพื่อเริ่ม`, `type "${confirmWord}" to start`)}</span>
+                    <input value={typed} onChange={(e) => setTyped(e.target.value)} className="h-8 w-32 border border-slate-200 rounded-md px-2 text-sm" aria-label={t("พิมพ์คำยืนยัน", "Type the confirmation word")} />
                   </div>
                 )}
               </>
@@ -931,17 +987,17 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
       </ERPModal>
 
       {previewFor && (
-        <ERPModal open onClose={() => setPreviewFor(null)} title="ดูแบบหน้าร้าน LINE (จำลอง)" size="sm">
+        <ERPModal open onClose={() => setPreviewFor(null)} title={t("ดูแบบหน้าร้าน LINE (จำลอง)", "LINE shop preview (simulated)")} size="sm">
           <LineStorefrontPreview parentId={previewFor} />
         </ERPModal>
       )}
       {bulkCentral && (
-        <BulkCategoryDialog open rows={bulkCentral} platformName={othersPfs.map((p) => p.name_th).join(" · ") || "ร้าน"} onClose={() => setBulkCentral(null)}
+        <BulkCategoryDialog open rows={bulkCentral} platformName={othersPfs.map((p) => p.name_th).join(" · ") || t("ร้าน", "Shop")} onClose={() => setBulkCentral(null)}
           onDone={(msg) => {
             const ids = bulkCentral.map((r) => r.id);
             setBulkCentral(null);
             // ทุกตัวในรายการนี้ยังไม่มีหมวดกลาง → ย้อนกลับ = ล้างหมวดกลางคืน
-            void afterFix({ message: `${msg} · ตรวจใหม่ให้แล้ว`, undo: async () => { await patchProductPlatforms({ set_platform_category: true, parent_sku_ids: ids, platform_category_id: null }); } });
+            void afterFix({ message: t(`${msg} · ตรวจใหม่ให้แล้ว`, `${msg} · checked again`), undo: async () => { await patchProductPlatforms({ set_platform_category: true, parent_sku_ids: ids, platform_category_id: null }); } });
           }} />
       )}
       {fixFor && (
@@ -950,7 +1006,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
       )}
       {taskFor && (
         <CreateTaskModal open onClose={() => setTaskFor(null)} pushToast={(type, m) => toast.show(m, type)}
-          onCreated={(r) => { setTaskFor(null); toast.action(`สร้างงาน ${r.task_no} แล้ว`, "เปิดงาน", () => window.open(`/tasks?task=${r.id}`, "_blank")); }}
+          onCreated={(r) => { setTaskFor(null); toast.action(t(`สร้างงาน ${r.task_no} แล้ว`, `Task ${r.task_no} created`), t("เปิดงาน", "Open task"), () => window.open(`/tasks?task=${r.id}`, "_blank")); }}
           presetProducts={{ brandId: brandId || null, parents: taskFor, platforms: pickedPfs.map((p) => p.code) }} />
       )}
     </>
@@ -970,7 +1026,7 @@ function CreateStepsLine({ steps }: { steps: CreateStep[] }) {
           </span>
         ))}
       </div>
-      {failed?.detail && <div className="text-[11px] text-rose-700">ติดที่ "{failed.label}": {failed.detail}</div>}
+      {failed?.detail && <div className="text-[11px] text-rose-700">{tr(`ติดที่ "${failed.label}":`, `Stopped at "${failed.label}":`)} {failed.detail}</div>}
       {steps.filter((x) => x.state !== "fail" && x.detail).map((x) => <div key={`d-${x.key}`} className="text-[11px] text-slate-400">{x.label}: {x.detail}</div>)}
     </div>
   );

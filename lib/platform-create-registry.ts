@@ -16,10 +16,12 @@ export type PlatformCreator = {
   live: boolean;
   /** ทำไมยังไม่เปิดลงจริง (โชว์ในตัวช่วย) */
   notLiveReason?: string;
+  notLiveReasonEn?: string;
   /** "draft" = ลงเป็นฉบับร่างบนร้าน (ยังไม่ขึ้นขาย — เจ้าของกดเผยแพร่เองในหลังร้าน) · ไม่ใส่ = ลงขายตามปกติ */
   mode?: "draft";
   /** อธิบายสั้น ๆ ใต้ชื่อร้านในตัวช่วย */
   note?: string;
+  noteEn?: string;
 };
 
 /**
@@ -41,17 +43,22 @@ export const PLATFORM_CREATORS: Record<string, PlatformCreator> = {
   lazada: {
     code: "lazada", label: "Lazada", endpoint: "/api/lazada/create-product", live: LAZADA_CREATE_LIVE,
     notLiveReason: "ดูก่อนส่ง + บันทึกร่างได้ · ลงจริงเปิดเมื่อ Lazada ให้สร้างสินค้าอีกครั้ง (ปิดช่วงแคมเปญ)",
+    notLiveReasonEn: "You can preview and save a draft · live listing opens when Lazada allows new products again (closed during campaigns)",
+    noteEn: "Listed as hidden with 0 stock (or on sale right away if you choose so) — check it in the shop listing drawer, then open it for sale · Lazada may block new products during big campaigns",
     note: "ลงแบบ \"ปิดขาย\" (หรือเปิดขายทันทีถ้าเลือกในขั้นยืนยัน) + สต๊อก 0 — ตรวจในลิ้นชักสินค้าบนร้าน แล้วค่อยเปิดขาย · ช่วงแคมเปญใหญ่ Lazada อาจไม่ให้สร้างสินค้า",
   },
   shopee: {
     code: "shopee", label: "Shopee", endpoint: "/api/shopee/create-product", live: SHOPEE_CREATE_LIVE,
     notLiveReason: "ดูก่อนส่ง + บันทึกร่างได้ · ลงจริงเปิดในขั้นถัดไป (ลงแบบปิดขาย + สต๊อก 0)",
+    notLiveReasonEn: "You can preview and save a draft · live listing opens in the next phase (hidden, 0 stock)",
+    noteEn: "Listed as hidden with 0 stock (or on sale right away if you choose so · BigSeller still controls stock) — check it in the shop listing drawer, then open it for sale and set stock",
     note: "ลงแบบ \"ปิดขาย\" (หรือเปิดขายทันทีถ้าเลือกในขั้นยืนยัน) + สต๊อก 0 (BigSeller ยังคุมสต๊อก) — ตรวจในลิ้นชักสินค้าบนร้าน แล้วค่อยเปิดขาย/ใส่สต๊อก",
   },
   // TikTok Shop (เฟส D 2026-11-12 · เจ้าของเลือก "ลงเป็นร่าง"): lib/tiktok-create-plan + /api/tiktok-shop/create-product
   //   ลงเป็นฉบับร่างเสมอ (ไม่ขึ้นขาย) · TikTok บังคับสต๊อก ≥ 1 แม้เป็นร่าง (เจอจริง 2026-11-13) → ร่างใส่ 1 ชิ้น แก้ก่อนเผยแพร่
   tiktok: {
     code: "tiktok", label: "TikTok Shop", endpoint: "/api/tiktok-shop/create-product", live: true, mode: "draft",
+    noteEn: "Creates a draft in Seller Center (not on sale yet · the draft starts with 1 piece because TikTok requires it) — check it, fill in the rest, set the real stock, then publish it yourself",
     note: "ลงเป็นฉบับร่างใน Seller Center (ยังไม่ขึ้นขาย · สต๊อกตั้งต้นในร่าง 1 ชิ้น เพราะ TikTok บังคับ) — ตรวจ กรอกช่องที่เหลือ แก้สต๊อกเป็นจำนวนจริง แล้วกดเผยแพร่เอง",
   },
 };

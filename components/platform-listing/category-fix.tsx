@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
 import { CentralCategoryPicker } from "@/components/central-category-picker";
@@ -53,6 +54,7 @@ export function CategoryFix({ parentId, shops, onSaved }: {
   shops: FixShop[];
   onSaved: (r: FixSaved) => void | Promise<void>;
 }) {
+  const t = useT();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const noCentral = shops.filter((s) => categoryGap(s.row) === "no_central");
@@ -62,7 +64,7 @@ export function CategoryFix({ parentId, shops, onSaved }: {
   const run = async (fn: () => Promise<FixSaved>) => {
     setBusy(true);
     try { await onSaved(await fn()); }
-    catch (e) { toast.error((e as Error).message || "บันทึกไม่สำเร็จ"); }
+    catch (e) { toast.error((e as Error).message || t("บันทึกไม่สำเร็จ", "Save failed")); }
     finally { setBusy(false); }
   };
 
@@ -72,7 +74,7 @@ export function CategoryFix({ parentId, shops, onSaved }: {
     void run(async () => {
       const j = await patchProductPlatforms({ set_platform_category: true, parent_sku_id: parentId, platform_category_id: id });
       const prev = ((j.previous ?? {}) as Record<string, string | null>)[parentId] ?? null;
-      return { message: "ตั้งหมวดกลางแล้ว · ตรวจใหม่ให้แล้ว", undo: async () => { await patchProductPlatforms({ set_platform_category: true, parent_sku_id: parentId, platform_category_id: prev }); } };
+      return { message: t("ตั้งหมวดกลางแล้ว · ตรวจใหม่ให้แล้ว", "Central category set · checked again"), undo: async () => { await patchProductPlatforms({ set_platform_category: true, parent_sku_id: parentId, platform_category_id: prev }); } };
     });
   };
 
@@ -84,7 +86,7 @@ export function CategoryFix({ parentId, shops, onSaved }: {
       const j = await patchProductPlatforms({ save_mapping: true, central_category_id: central, platform_id: s.pf.id, platform_category_path: path });
       const prev = (j.previous as string | null | undefined) ?? null;
       return {
-        message: `จับคู่หมวด "${s.row.central_category || "หมวดกลาง"}" กับ ${s.pf.name_th} แล้ว — สินค้าอื่นในหมวดนี้ได้ด้วย`,
+        message: t(`จับคู่หมวด "${s.row.central_category || "หมวดกลาง"}" กับ ${s.pf.name_th} แล้ว — สินค้าอื่นในหมวดนี้ได้ด้วย`, `Matched category "${s.row.central_category || "central category"}" with ${s.pf.name_th} — other products in it get it too`),
         undo: async () => { await patchProductPlatforms({ save_mapping: true, central_category_id: central, platform_id: s.pf.id, platform_category_path: prev ?? "" }); },
       };
     });
@@ -96,7 +98,7 @@ export function CategoryFix({ parentId, shops, onSaved }: {
     if (!path) return;
     void run(async () => {
       await patchProductPlatforms({ parent_sku_id: parentId, platform_id: s.pf.id, category_path: path });
-      return { message: `ใส่หมวด ${s.pf.name_th} ลงร่างแล้ว`, undo: async () => { await patchProductPlatforms({ parent_sku_id: parentId, platform_id: s.pf.id, category_path: "" }); } };
+      return { message: t(`ใส่หมวด ${s.pf.name_th} ลงร่างแล้ว`, `${s.pf.name_th} category added to the draft`), undo: async () => { await patchProductPlatforms({ parent_sku_id: parentId, platform_id: s.pf.id, category_path: "" }); } };
     });
   };
 
@@ -105,20 +107,20 @@ export function CategoryFix({ parentId, shops, onSaved }: {
       {noCentral.length > 0 && (
         <div className="space-y-1">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-            <span className="shrink-0 text-xs text-slate-500">หมวดกลาง</span>
-            <CentralCategoryPicker value={null} onChange={setCentral} disabled={busy} className="min-w-0 flex-1" placeholder="— เลือกหมวดกลาง (ค้นหา / เพิ่มหมวดใหม่ได้) —" />
+            <span className="shrink-0 text-xs text-slate-500">{t("หมวดกลาง", "Central category")}</span>
+            <CentralCategoryPicker value={null} onChange={setCentral} disabled={busy} className="min-w-0 flex-1" placeholder={t("— เลือกหมวดกลาง (ค้นหา / เพิ่มหมวดใหม่ได้) —", "— Pick a central category (search or add new) —")} />
           </div>
           <div className="text-xs text-rose-700">
-            {noCentral.map((s) => s.pf.name_th).join(" · ")}: ขาดหมวด — เลือกหมวดกลางก่อน ร้านที่จับคู่หมวดไว้แล้วจะได้หมวดอัตโนมัติ
+            {noCentral.map((s) => s.pf.name_th).join(" · ")}: {t("ขาดหมวด — เลือกหมวดกลางก่อน ร้านที่จับคู่หมวดไว้แล้วจะได้หมวดอัตโนมัติ", "category missing — pick a central category first; shops already matched get theirs automatically")}
           </div>
         </div>
       )}
       {noMap.map((s) => <MappingLine key={s.pf.id} shop={s} disabled={busy} onPick={(path) => saveMapping(s, path)} />)}
       {draftEmpty.map((s) => (
         <div key={s.pf.id} className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-rose-700">{s.pf.name_th}: ร่างที่เตรียมไว้ยังไม่มีหมวด</span>
+          <span className="text-rose-700">{s.pf.name_th}: {t("ร่างที่เตรียมไว้ยังไม่มีหมวด", "the prepared draft has no category")}</span>
           <button type="button" onClick={() => fillDraft(s)} disabled={busy} className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-violet-200 px-2 text-violet-700 hover:bg-violet-50">
-            <Icon name="done" /><span className="truncate">ใช้หมวดมาตรฐาน: {s.row.mapped_category}</span>
+            <Icon name="done" /><span className="truncate">{t("ใช้หมวดมาตรฐาน:", "Use the default category:")} {s.row.mapped_category}</span>
           </button>
         </div>
       ))}
@@ -128,6 +130,7 @@ export function CategoryFix({ parentId, shops, onSaved }: {
 
 /** ร้าน 1 ร้านที่หมวดกลางยังไม่จับคู่ — ปุ่มแนะนำ (ฟรี) + ค้นหมวดของร้าน */
 function MappingLine({ shop, disabled, onPick }: { shop: FixShop; disabled: boolean; onPick: (path: string) => void }) {
+  const t = useT();
   const central = shop.row.central_category_id ?? "";
   const [sugs, setSugs] = useState<Sugs | null>(null);
   useEffect(() => {
@@ -139,20 +142,20 @@ function MappingLine({ shop, disabled, onPick }: { shop: FixShop; disabled: bool
     <div className="space-y-1.5 rounded-lg border border-dashed border-rose-200 p-2">
       <div className="flex items-center gap-1.5 text-xs text-rose-700">
         <PlatformIcon code={shop.pf.code} iconKey={shop.pf.icon_key} size={14} />
-        <span className="min-w-0">{shop.pf.name_th}: หมวดกลาง &quot;{shop.row.central_category || "—"}&quot; ยังไม่จับคู่กับ {shop.pf.name_th}</span>
+        <span className="min-w-0">{shop.pf.name_th}: {t(`หมวดกลาง "${shop.row.central_category || "—"}" ยังไม่จับคู่กับ ${shop.pf.name_th}`, `central category "${shop.row.central_category || "—"}" is not matched with ${shop.pf.name_th} yet`)}</span>
       </div>
       {sugs && sugs.candidates.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {sugs.candidates.map((c, i) => (
-            <button key={c.value} type="button" disabled={disabled} onClick={() => onPick(c.value)} title={`ระบบเดาจากชื่อหมวด (ฟรี ไม่ใช้ AI) · ใกล้เคียง ${Math.round(c.score * 100)}%`}
+            <button key={c.value} type="button" disabled={disabled} onClick={() => onPick(c.value)} title={t(`ระบบเดาจากชื่อหมวด (ฟรี ไม่ใช้ AI) · ใกล้เคียง ${Math.round(c.score * 100)}%`, `Guessed from the category name (free, no AI) · ${Math.round(c.score * 100)}% match`)}
               className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 text-xs text-amber-800 hover:bg-amber-100">
-              <Icon name="tip" /><span className="truncate">{i === 0 && sugs.sure ? "แนะนำ" : "อาจเป็น (ควรตรวจ)"}: {c.value}</span>
+              <Icon name="tip" /><span className="truncate">{i === 0 && sugs.sure ? t("แนะนำ", "Suggested") : t("อาจเป็น (ควรตรวจ)", "Maybe (please check)")}: {c.value}</span>
             </button>
           ))}
         </div>
       )}
-      <PlatformCategoryPicker platformId={shop.pf.id} onPick={onPick} placeholder={`ค้นหมวด ${shop.pf.name_th} (พิมพ์ เช่น กระเป๋า / bag)`} />
-      <p className="text-[11px] text-slate-400">เลือกแล้วบันทึกเป็นค่ามาตรฐานของหมวด &quot;{shop.row.central_category || "—"}&quot; — สินค้าอื่นในหมวดนี้ได้หมวดนี้ด้วย</p>
+      <PlatformCategoryPicker platformId={shop.pf.id} onPick={onPick} placeholder={t(`ค้นหมวด ${shop.pf.name_th} (พิมพ์ เช่น กระเป๋า / bag)`, `Search ${shop.pf.name_th} categories (e.g. กระเป๋า / bag)`)} />
+      <p className="text-[11px] text-slate-400">{t(`เลือกแล้วบันทึกเป็นค่ามาตรฐานของหมวด "${shop.row.central_category || "—"}" — สินค้าอื่นในหมวดนี้ได้หมวดนี้ด้วย`, `Your pick becomes the default for "${shop.row.central_category || "—"}" — other products in it get it too`)}</p>
     </div>
   );
 }

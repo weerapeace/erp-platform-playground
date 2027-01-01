@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { LoadingState } from "@/components/state-views";
 import { LazadaAttrField } from "./lazada-listing-panels";
 import { AttrSuggestPanel, applyAttrHits, useAttrSuggest, type AttrSuggestAi } from "./attr-suggest-box";
@@ -19,11 +20,13 @@ import type { AttrDefaultProduct, AttrDefaultRule } from "@/lib/listing-attr-def
 import { sameAttrState, ttsAttrDef, ttsAttrFromText, ttsAttrToText, type TtsAttrField, type TtsAttrState, type TtsAttrVal } from "@/lib/tiktok-attrs";
 
 type Pending = "text" | "default" | "product" | "ai";
-const SRC_LABEL: Record<string, string> = {
-  draft: "บันทึกไว้ในร่าง", carried: "ย้ายมาจากหมวดเดิม (ชื่อช่องตรงกัน)", default: "ค่าเริ่มต้นของร้าน", product: "ข้อมูลสินค้า (รับประกัน/ขนาด/น้ำหนัก)",
-  template: "สินค้าบนร้านหมวดเดียวกัน — ตรวจก่อน", shop: "ค่าบนร้านตอนนี้",
-};
-const PEND_LABEL: Record<Pending, string> = { text: "แนะนำจากชื่อ/รายละเอียด (ยังไม่บันทึก)", default: "ค่าเริ่มต้นของร้าน (ยังไม่บันทึก)", product: "ข้อมูลสินค้า (ยังไม่บันทึก)", ai: "AI เดา · ตรวจก่อน (ยังไม่บันทึก)" };
+type TFn = (th: string, en: string) => string;
+const srcLabels = (t: TFn): Record<string, string> => ({
+  draft: t("บันทึกไว้ในร่าง", "Saved in draft"), carried: t("ย้ายมาจากหมวดเดิม (ชื่อช่องตรงกัน)", "Carried over from the previous category (same field name)"), default: t("ค่าเริ่มต้นของร้าน", "Shop default"), product: t("ข้อมูลสินค้า (รับประกัน/ขนาด/น้ำหนัก)", "Product data (warranty/size/weight)"),
+  template: t("สินค้าบนร้านหมวดเดียวกัน — ตรวจก่อน", "A shop product in the same category — check first"), shop: t("ค่าบนร้านตอนนี้", "Current value on the shop"),
+});
+const pendLabels = (t: TFn): Record<Pending, string> => ({ text: t("แนะนำจากชื่อ/รายละเอียด (ยังไม่บันทึก)", "Suggested from name/description (not saved)"), default: t("ค่าเริ่มต้นของร้าน (ยังไม่บันทึก)", "Shop default (not saved)"), product: t("ข้อมูลสินค้า (ยังไม่บันทึก)", "Product data (not saved)"), ai: t("AI เดา · ตรวจก่อน (ยังไม่บันทึก)", "AI guess · check first (not saved)") });
+const groupLabels = (t: TFn): Record<AttrGroup, string> => ({ required: t(ATTR_GROUP_LABEL.required, "Required fields"), general: t(ATTR_GROUP_LABEL.general, "General"), safety: t(ATTR_GROUP_LABEL.safety, "Battery · dangerous goods") });
 
 export type ListingAttrsDefaults = {
   rules: AttrDefaultRule[]; custom: boolean; brandId: string | null; brandName?: string | null; onSaved: () => void;
@@ -55,6 +58,10 @@ export function ListingAttrsPanel({ platform, platformName, fields, loading, err
   resetKey?: string;
   note?: ReactNode;
 }) {
+  const t = useT();
+  const SRC_LABEL = srcLabels(t);
+  const PEND_LABEL = pendLabels(t);
+  const GROUP_LABEL = groupLabels(t);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [showFree, setShowFree] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState<boolean | null>(null);
@@ -79,13 +86,13 @@ export function ListingAttrsPanel({ platform, platformName, fields, loading, err
     const has = (values[f.id] ?? []).length > 0;
     const pend = has ? pending[f.id] : undefined;
     const savedSrc = has && !pend && sameAttrState({ x: values[f.id] ?? [] }, { x: base[f.id] ?? [] }) ? sources?.[f.id] : undefined;
-    const label = pend ? PEND_LABEL[pend] : savedSrc ? (savedSrc === "default" && defaults && !defaults.custom ? `${SRC_LABEL.default} (ของระบบ)` : SRC_LABEL[savedSrc] ?? null) : has && !sameAttrState({ x: values[f.id] ?? [] }, { x: base[f.id] ?? [] }) ? "แก้ตอนนี้ (ยังไม่บันทึก)" : null;
+    const label = pend ? PEND_LABEL[pend] : savedSrc ? (savedSrc === "default" && defaults && !defaults.custom ? `${SRC_LABEL.default} ${t("(ของระบบ)", "(system)")}` : SRC_LABEL[savedSrc] ?? null) : has && !sameAttrState({ x: values[f.id] ?? [] }, { x: base[f.id] ?? [] }) ? t("แก้ตอนนี้ (ยังไม่บันทึก)", "Edited now (not saved)") : null;
     return (
       <div key={f.id} className="min-w-0">
         <LazadaAttrField def={ttsAttrDef(f)} value={ttsAttrToText(values[f.id])} base={ttsAttrToText(base[f.id])} can={canEdit}
           suggested={pend ? (values[f.id] ?? []).map((x) => x.id).filter((x): x is string => !!x) : undefined}
-          onChange={(t) => { setPending((m) => { const n = { ...m }; delete n[f.id]; return n; }); onSet(f.id, ttsAttrFromText(f, t)); }} />
-        {label && <div className={`mt-0.5 truncate text-[10px] ${pend === "ai" ? "text-violet-700" : pend ? "text-amber-700" : savedSrc === "template" || savedSrc === "carried" ? "text-amber-700" : "text-slate-400"}`} title={label}>มาจาก: {label}</div>}
+          onChange={(txt) => { setPending((m) => { const n = { ...m }; delete n[f.id]; return n; }); onSet(f.id, ttsAttrFromText(f, txt)); }} />
+        {label && <div className={`mt-0.5 truncate text-[10px] ${pend === "ai" ? "text-violet-700" : pend ? "text-amber-700" : savedSrc === "template" || savedSrc === "carried" ? "text-amber-700" : "text-slate-400"}`} title={label}>{t("มาจาก:", "Source:")} {label}</div>}
       </div>
     );
   };
@@ -94,32 +101,32 @@ export function ListingAttrsPanel({ platform, platformName, fields, loading, err
   return (
     <div className="rounded-xl border border-slate-200 p-3">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium text-slate-700">คุณลักษณะ · {platformName}</span>
-        {missing > 0 && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700">ช่องบังคับยังว่าง {missing}</span>}
+        <span className="text-sm font-medium text-slate-700">{t("คุณลักษณะ", "Attributes")} · {platformName}</span>
+        {missing > 0 && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700">{t("ช่องบังคับยังว่าง", "Required fields empty:")} {missing}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {canEdit && list.length > 0 && (
             <button type="button" onClick={() => setShowFree((x) => !x)} disabled={!free.length}
-              title="ค่าที่ระบบแนะนำ (ฟรี): ค่าเริ่มต้นของร้าน + คำที่เจอในชื่อ/รายละเอียด · เติมเฉพาะช่องที่ว่าง · ตรวจก่อนใส่"
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-white px-2 text-xs text-violet-800 hover:bg-violet-50 disabled:opacity-50"><Icon name="tip" />คำแนะนำ {free.length.toLocaleString()} รายการ</button>
+              title={t("ค่าที่ระบบแนะนำ (ฟรี): ค่าเริ่มต้นของร้าน + คำที่เจอในชื่อ/รายละเอียด · เติมเฉพาะช่องที่ว่าง · ตรวจก่อนใส่", "System suggestions (free): shop defaults + words found in the name/description · fills empty fields only · check before applying")}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-white px-2 text-xs text-violet-800 hover:bg-violet-50 disabled:opacity-50"><Icon name="tip" />{t(`คำแนะนำ ${free.length.toLocaleString()} รายการ`, `${free.length.toLocaleString()} suggestions`)}</button>
           )}
           {canEdit && ai && list.length > 0 && (
-            <button type="button" disabled={ai$.busy} onClick={() => void ai$.runAi()} title="ให้ AI อ่านชื่อ + รายละเอียด + รูป แล้วเดาค่าช่องที่ว่าง (มีค่าใช้จ่ายเล็กน้อย · ตรวจก่อนใส่)"
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="ai" />{ai$.busy ? "AI กำลังอ่าน…" : "ให้ AI ช่วยเติม"}</button>
+            <button type="button" disabled={ai$.busy} onClick={() => void ai$.runAi()} title={t("ให้ AI อ่านชื่อ + รายละเอียด + รูป แล้วเดาค่าช่องที่ว่าง (มีค่าใช้จ่ายเล็กน้อย · ตรวจก่อนใส่)", "AI reads the name + description + images and guesses empty fields (small cost · check before applying)")}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="ai" />{ai$.busy ? t("AI กำลังอ่าน…", "AI is reading…") : t("ให้ AI ช่วยเติม", "Fill with AI")}</button>
           )}
           {defaults && (
-            <button type="button" onClick={() => setDefaultsOpen(true)} title={`ค่าที่ใส่ให้อัตโนมัติทุกสินค้าบน ${platformName} (เช่น แบตเตอรี่ = ไม่มี)`}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="sliders" />ค่าเริ่มต้นของร้าน</button>
+            <button type="button" onClick={() => setDefaultsOpen(true)} title={t(`ค่าที่ใส่ให้อัตโนมัติทุกสินค้าบน ${platformName} (เช่น แบตเตอรี่ = ไม่มี)`, `Values filled automatically for every product on ${platformName} (e.g. battery = none)`)}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="sliders" />{t("ค่าเริ่มต้นของร้าน", "Shop defaults")}</button>
           )}
           {actions}
         </div>
       </div>
       {showFree && free.length > 0 && (
         <div className="mb-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900">
-          <div className="mb-1 font-medium">คำแนะนำ {free.length} รายการ (เติมเฉพาะช่องที่ว่าง แล้วกดบันทึกเอง)</div>
-          <ul className="space-y-0.5">{free.map((h) => <li key={h.fieldId}><span className="opacity-70">{h.fieldName}:</span> {h.values.map((v) => v.name).join(", ")} <span className="text-[10px] opacity-60">· {h.source === "text" ? "จากชื่อ/รายละเอียด" : h.source === "product" ? "ข้อมูลสินค้า" : "ค่าเริ่มต้นของร้าน"}</span></li>)}</ul>
+          <div className="mb-1 font-medium">{t(`คำแนะนำ ${free.length} รายการ (เติมเฉพาะช่องที่ว่าง แล้วกดบันทึกเอง)`, `${free.length} suggestions (fills empty fields only, then save yourself)`)}</div>
+          <ul className="space-y-0.5">{free.map((h) => <li key={h.fieldId}><span className="opacity-70">{h.fieldName}:</span> {h.values.map((v) => v.name).join(", ")} <span className="text-[10px] opacity-60">· {h.source === "text" ? t("จากชื่อ/รายละเอียด", "from name/description") : h.source === "product" ? t("ข้อมูลสินค้า", "product data") : t("ค่าเริ่มต้นของร้าน", "shop default")}</span></li>)}</ul>
           <div className="mt-1.5 flex gap-2">
-            <button type="button" onClick={applyFree} className="h-7 rounded-md bg-violet-600 px-2.5 text-white hover:bg-violet-700">ใส่ทั้งหมด</button>
-            <button type="button" onClick={() => setShowFree(false)} className="h-7 rounded-md border border-violet-300 px-2.5 hover:bg-white/60">ไม่ใช้</button>
+            <button type="button" onClick={applyFree} className="h-7 rounded-md bg-violet-600 px-2.5 text-white hover:bg-violet-700">{t("ใส่ทั้งหมด", "Apply all")}</button>
+            <button type="button" onClick={() => setShowFree(false)} className="h-7 rounded-md border border-violet-300 px-2.5 hover:bg-white/60">{t("ไม่ใช้", "Dismiss")}</button>
           </div>
         </div>
       )}
@@ -128,30 +135,30 @@ export function ListingAttrsPanel({ platform, platformName, fields, loading, err
         onApply(Object.fromEntries(filledIds.map((id) => [id, next[id]])));
         setPending((m) => ({ ...m, ...Object.fromEntries(filledIds.map((id) => [id, "ai" as const])) }));
       }} /></div>
-      {lost && lost.length > 0 && <p className="mb-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">หมวดใหม่ไม่มีช่อง {lost.join(", ")} — ค่าที่เคยกรอกไว้จะไม่ส่ง · ช่องชื่อเดียวกันย้ายค่ามาให้แล้ว</p>}
-      {noCategory ? <p className="text-xs text-slate-500">เลือกหมวดก่อน แล้วช่องคุณลักษณะของหมวดนั้นจะขึ้นที่นี่ (แต่ละหมวดมีช่องไม่เหมือนกัน)</p>
-        : loading ? <LoadingState label={`กำลังโหลดช่องของหมวดจาก ${platformName}…`} className="py-3" />
-        : !fields ? <p className="text-xs text-rose-600">{error ?? `ดึงช่องของหมวดจาก ${platformName} ไม่ได้`}</p>
-        : list.length === 0 ? <p className="text-xs text-slate-500">หมวดนี้ไม่มีช่องคุณลักษณะ</p>
+      {lost && lost.length > 0 && <p className="mb-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">{t(`หมวดใหม่ไม่มีช่อง ${lost.join(", ")} — ค่าที่เคยกรอกไว้จะไม่ส่ง · ช่องชื่อเดียวกันย้ายค่ามาให้แล้ว`, `The new category has no field ${lost.join(", ")} — values entered before will not be sent · same-named fields were carried over`)}</p>}
+      {noCategory ? <p className="text-xs text-slate-500">{t("เลือกหมวดก่อน แล้วช่องคุณลักษณะของหมวดนั้นจะขึ้นที่นี่ (แต่ละหมวดมีช่องไม่เหมือนกัน)", "Choose a category first — its attribute fields appear here (each category has different fields)")}</p>
+        : loading ? <LoadingState label={t(`กำลังโหลดช่องของหมวดจาก ${platformName}…`, `Loading category fields from ${platformName}…`)} className="py-3" />
+        : !fields ? <p className="text-xs text-rose-600">{error ?? t(`ดึงช่องของหมวดจาก ${platformName} ไม่ได้`, `Could not get category fields from ${platformName}`)}</p>
+        : list.length === 0 ? <p className="text-xs text-slate-500">{t("หมวดนี้ไม่มีช่องคุณลักษณะ", "This category has no attribute fields")}</p>
         : (
           <div className="space-y-3">
             {(["required", "general"] as const).map((g) => byGroup(g).length > 0 && (
               <div key={g}>
-                <div className="mb-1.5 text-xs font-medium text-slate-500">{ATTR_GROUP_LABEL[g]}</div>
+                <div className="mb-1.5 text-xs font-medium text-slate-500">{GROUP_LABEL[g]}</div>
                 {grid(byGroup(g))}
               </div>
             ))}
             {safety.length > 0 && (
               <div>
                 <button type="button" onClick={() => setSafetyOpen(!safetyShown)} className="mb-1.5 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
-                  {ATTR_GROUP_LABEL.safety} ({safety.length}) <span className="font-normal text-slate-400">{safetyShown ? "ซ่อน" : "แสดง"}</span>
+                  {GROUP_LABEL.safety} ({safety.length}) <span className="font-normal text-slate-400">{safetyShown ? t("ซ่อน", "Hide") : t("แสดง", "Show")}</span>
                 </button>
                 {safetyShown && grid(safety)}
               </div>
             )}
           </div>
         )}
-      <p className="mt-2 text-[11px] text-slate-400">ช่องดึงจาก {platformName} ตามหมวดที่เลือก (หมวดเปลี่ยน = ช่องเปลี่ยน) · ช่องที่มี * = บังคับ{note ? <> · {note}</> : null}</p>
+      <p className="mt-2 text-[11px] text-slate-400">{t(`ช่องดึงจาก ${platformName} ตามหมวดที่เลือก (หมวดเปลี่ยน = ช่องเปลี่ยน) · ช่องที่มี * = บังคับ`, `Fields come from ${platformName} for the chosen category (change category = change fields) · * = required`)}{note ? <> · {note}</> : null}</p>
       {defaults && (
         <AttrDefaultsDialog open={defaultsOpen} onClose={() => setDefaultsOpen(false)} platform={platform} platformName={platformName} brandId={defaults.brandId} brandName={defaults.brandName ?? null}
           rules={defaults.rules} custom={defaults.custom} fieldNames={list.map((f) => f.name)} canEdit={canEdit} onSaved={() => { setDefaultsOpen(false); defaults.onSaved(); }} />

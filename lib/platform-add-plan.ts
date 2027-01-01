@@ -9,6 +9,8 @@
  * ห้าม import "@/..." (ใช้ทั้ง client และเทสต์)
  */
 
+import { tr } from "./lang";
+
 export type ReadinessStatus = "listed" | "ready" | "missing" | "new";
 
 /** แถวจาก GET /api/product-platforms/readiness (+ on_shop) */
@@ -42,6 +44,16 @@ export const ADD_DECISION_LABEL: Record<AddDecision, string> = {
   skip_missing: "ข้าม · ข้อมูลยังไม่ครบ",
   skip_user: "ข้าม · เลือกไม่ลง",
 };
+
+const ADD_DECISION_LABEL_EN: Record<AddDecision, string> = {
+  publish: "List on the shop",
+  prepare: "Save draft",
+  skip_listed: "Skipped · already on the shop",
+  skip_missing: "Skipped · information incomplete",
+  skip_user: "Skipped · chosen not to list",
+};
+/** ป้ายผลตัดสินตามภาษาที่ใช้อยู่ */
+export const addDecisionLabel = (d: AddDecision): string => tr(ADD_DECISION_LABEL[d], ADD_DECISION_LABEL_EN[d]);
 
 /** เลือกได้สูงสุดต่อครั้ง (เท่ากับเพดานของ /api/product-platforms/prepare) */
 export const ADD_MAX_ITEMS = 200;
