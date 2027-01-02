@@ -14,7 +14,7 @@ export const LINE_MAX = 24;
 
 // ─── สไตล์ที่พิมพ์คำเองได้ ───
 export type LetteringStyleKey = "brush" | "duo" | "mix" | "fine";
-export type FontRoleKey = "brush" | "wide" | "sign" | "heavy" | "lilt" | "fine" | "neon" | "round" | "comic" | "retro" | "serif" | "hand" | "sign2";
+export type FontRoleKey = "brush" | "wide" | "sign" | "heavy" | "lilt" | "fine" | "neon" | "round" | "comic" | "retro" | "serif" | "hand" | "sign2" | "play" | "slant";
 /** w1/w2 = กว้างสุดของบรรทัด (ส่วนของกรอบ) · tilt = เอียง (เรเดียน) · gap = ช่องไฟระหว่างบรรทัด (ส่วนของความสูงกรอบ) */
 export type LetteringStyle = { key: LetteringStyleKey; th: string; en: string; r1: FontRoleKey; r2: FontRoleKey; w1: number; w2: number; tilt: number; gap: number; split: boolean; dry: boolean; lean2: number };
 export const LETTERING_STYLES: LetteringStyle[] = [
@@ -24,8 +24,9 @@ export const LETTERING_STYLES: LetteringStyle[] = [
   { key: "fine", th: "เส้นบางอ่อนช้อย", en: "Fine and graceful", r1: "fine", r2: "fine", w1: 0.74, w2: 0.9, tilt: 0, gap: 0.07, split: false, dry: false, lean2: 0 },
 ];
 export const letteringStyle = (k: unknown) => LETTERING_STYLES.find((s) => s.key === k) ?? LETTERING_STYLES[0];
-/** ฟอนต์ต่อบทบาท: [อังกฤษ/เลข, ไทย, จีน] = [ตระกูล, น้ำหนัก] — Google Fonts ใช้ขายได้ทั้งหมด */
-export const ROLE_FONTS: Record<FontRoleKey, [string, number][]> = {
+/** ฟอนต์ต่อบทบาท: [อังกฤษ/เลข, ไทย, จีน] = [ตระกูล, น้ำหนัก, ตัวเอน?] — Google Fonts ใช้ขายได้ทั้งหมด */
+export type RoleFont = [family: string, weight: number, italic?: "italic"];
+export const ROLE_FONTS: Record<FontRoleKey, RoleFont[]> = {
   brush: [["Kaushan Script", 400], ["Charm", 700], ["Ma Shan Zheng", 400]],
   wide: [["Unbounded", 800], ["Kanit", 900], ["Noto Serif SC", 900]],
   sign: [["Mrs Saint Delafield", 400], ["Charmonman", 700], ["Ma Shan Zheng", 400]],
@@ -39,10 +40,19 @@ export const ROLE_FONTS: Record<FontRoleKey, [string, number][]> = {
   serif: [["Playfair Display", 900], ["Noto Serif Thai", 900], ["Noto Serif SC", 900]],
   hand: [["Caveat Brush", 400], ["Sriracha", 400], ["Ma Shan Zheng", 400]],
   sign2: [["Mr Dafoe", 400], ["Charmonman", 700], ["Ma Shan Zheng", 400]],
+  play: [["Playball", 400], ["Charmonman", 700], ["Ma Shan Zheng", 400]],
+  slant: [["Playfair Display", 600, "italic"], ["Charmonman", 700], ["Noto Serif SC", 900]],
 };
-export const fontFor = (role: FontRoleKey, text: string): [string, number] => ROLE_FONTS[role][/[\u0e00-\u0e7f]/.test(text) ? 1 : /[\u3400-\u9fff]/.test(text) ? 2 : 0];
-export const LETTERING_CSS = `https://fonts.googleapis.com/css2?${[...new Map(Object.values(ROLE_FONTS).flat().map((f) => [f[0], f] as const)).values()]
-  .map(([n, w]) => `family=${n.replace(/ /g, "+")}${w === 400 ? "" : `:wght@${w}`}`).join("&")}&display=swap`;
+export const fontFor = (role: FontRoleKey, text: string): RoleFont => ROLE_FONTS[role][/[\u0e00-\u0e7f]/.test(text) ? 1 : /[\u3400-\u9fff]/.test(text) ? 2 : 0];
+/** ค่า font ของ canvas / document.fonts */
+export const cssFontOf = (role: FontRoleKey, text: string, size: number) => { const [f, w, it] = fontFor(role, text); return `${it ? "italic " : ""}${w} ${size}px "${f}"`; };
+/** ฟอนต์ตระกูลเดียวหลายน้ำหนัก/ตัวเอน = รวมเป็นรายการเดียว (Google Fonts ไม่รับชื่อซ้ำ) */
+export const LETTERING_CSS = (() => {
+  const by = new Map<string, Set<string>>();
+  for (const [n, w, it] of Object.values(ROLE_FONTS).flat()) by.set(n, (by.get(n) ?? new Set()).add(`${it ? 1 : 0},${w}`));
+  const one = (v: Set<string>) => { const a = [...v].sort((x, y) => x[0].localeCompare(y[0]) || Number(x.slice(2)) - Number(y.slice(2))); return a.some((x) => x[0] === "1") ? `:ital,wght@${a.join(";")}` : a.length === 1 && a[0] === "0,400" ? "" : `:wght@${a.map((x) => x.slice(2)).join(";")}`; };
+  return `https://fonts.googleapis.com/css2?${[...by].map(([n, v]) => `family=${n.replace(/ /g, "+")}${one(v)}`).join("&")}&display=swap`;
+})();
 
 // ─── สี ───  gold = ไล่เงาทอง · อื่น ๆ = สีทึบ
 export const GOLD = "gold";

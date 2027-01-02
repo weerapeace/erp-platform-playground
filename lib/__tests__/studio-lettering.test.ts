@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { GOLD, LETTERING_CSS, LETTERING_STYLES, NO_ADJUST, backdropFor, canLettering, cleanHero, cleanJobLettering, cleanLettering, fontFor, hasHead, headBox, isGreen, isHeadText, isReady, jobLetteringFrom, keyGreen, layoutLettering, letteringRect, letteringStyle, pngSize, type Ink } from "@/lib/studio-lettering";
+import { GOLD, LETTERING_CSS, LETTERING_STYLES, NO_ADJUST, backdropFor, canLettering, cleanHero, cleanJobLettering, cleanLettering, cleanLetteringColor, fontFor, hasHead, headBox, isGreen, isHeadText, isReady, jobLetteringFrom, keyGreen, layoutLettering, letteringRect, letteringStyle, pngSize, type Ink } from "@/lib/studio-lettering";
 
 /** หมึกจำลอง: กว้าง 0.5 ต่อตัว · สูง 0.7 + หาง 0.2 */
 const ink = (t: string, _r: string, s: number): Ink => ({ l: 0, r: t.length * s * 0.5, u: s * 0.7, d: s * 0.2 });
 const ID = "3f0a1f6e-5b0d-4d9b-9a51-0d2f6c1f1a11";
-import { ART_GROUPS, ART_ROLES, ART_STYLES, DECORS, cleanDecor, decorPic } from "@/lib/studio-lettering-styles";
+import { ART_GROUPS, ART_ROLES, METAL_COLORS, metalPsdUrl, joinDecor, splitDecor, ART_STYLES, DECORS, cleanDecor, decorPic } from "@/lib/studio-lettering-styles";
 import { colorFor, edgeFor, legibility, type Pixels } from "@/lib/studio-legibility";
 import { MOVES, MOVE_SEC, bandsOf, moveRect, moveSounds, neonAt, popAt, writeAt } from "@/lib/studio-lettering-motion";
 import { canPutLettering, headPage, startSizes } from "@/lib/studio-psd-templates";
@@ -84,9 +84,19 @@ describe("ตัดพื้นเขียว", () => {
 
 describe("สไตล์ใหม่และรูปประกอบ", () => {
   it("ทุกสไตล์มีตัววาด กลุ่ม และชื่อ 2 ภาษา · ชื่อไม่ชนสไตล์เดิม", () => {
-    expect(ART_STYLES).toHaveLength(24); expect(DECORS).toHaveLength(18);
+    expect(ART_STYLES).toHaveLength(33); expect(DECORS).toHaveLength(18);
     for (const x of ART_STYLES) { expect(ART[x.key]).toBeTypeOf("function"); expect(ART_GROUPS.some((g) => g.key === x.group)).toBe(true); expect(x.th && x.en).toBeTruthy(); expect(LETTERING_STYLES.some((s) => s.key === x.key)).toBe(false); }
     for (const k of Object.keys(ART_ROLES)) expect(ART[k]).toBeTypeOf("function");
+  });
+  it("โลหะ: ทุกสไตล์มีไฟล์ PSD · สไตล์อื่นไม่มี · สี 3 ปุ่มผ่านด่านสี", () => {
+    const metal = ART_STYLES.filter((x) => x.group === "metal"); expect(metal).toHaveLength(9);
+    for (const x of ART_STYLES) expect(!!metalPsdUrl(x.key)).toBe(x.group === "metal");
+    for (const c of METAL_COLORS) expect(cleanLetteringColor(c.value)).toBe(c.value);
+  });
+  it("แสงประกายเก็บรวมกับรูปประกอบ เปิดปิดแล้วรูปประกอบไม่หาย", () => {
+    expect(cleanDecor("m-flower")).toBe("m-flower"); expect(cleanDecor("glow:")).toBe("glow:"); expect(cleanDecor("glow:m-ring")).toBe("glow:m-ring"); expect(cleanDecor("glow:pic:assets/a.png")).toBe("glow:pic:assets/a.png");
+    expect(cleanDecor("glow:x")).toBe("glow:"); expect(cleanDecor("glow:pic:drive:abc")).toBe("glow:"); expect(cleanDecor("glow:glow:gift")).toBe("glow:");
+    expect(splitDecor(joinDecor(true, "gift"))).toEqual({ glow: true, base: "gift" }); expect(joinDecor(false, splitDecor("glow:gift").base)).toBe("gift"); expect(splitDecor(null)).toEqual({ glow: false, base: null });
   });
   it("รูปประกอบรับเฉพาะชื่อที่มี หรือรูปในคลัง", () => {
     expect(cleanDecor("gift")).toBe("gift"); expect(cleanDecor("")).toBeNull(); expect(cleanDecor("x")).toBeNull();
