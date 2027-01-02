@@ -14,6 +14,7 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { Choice } from "@/components/choice";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { Popover } from "@/components/popover";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -27,6 +28,8 @@ import { DraftList } from "./draft-list";
 import { TplJobList } from "./job-list";
 import { draftApi, keyFor, useDraftCounts, useDraftDesk } from "./use-tpl-drafts";
 import { useTemplates } from "./use-ps-templates";
+import { FestBar, FestTags, MoreButton } from "./fest-bar";
+import { FEST_ALL, useFestivals } from "./use-festivals";
 import { useThemes } from "../themes/use-themes";
 import { StudioNav, type StudioTab } from "../studio-nav";
 
@@ -50,7 +53,8 @@ export function TemplatesView() {
   const studio = useStudioData(false);
   const themes = useThemes();
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<Kind>("all");
+  const [kind, setKind] = useState<Kind>("all"), [festPick, setFestPick] = useState(FEST_ALL), [motionEdit, setMotionEdit] = useState(false);
+  const fest = useFestivals(themes.rows, api.can.edit), menu = useContextMenu(), [rename, setRename] = useState<PsdTemplate | null>(null);
   // แบบที่เปิดแก้อยู่ในลิงก์ (?t=) — ปุ่มย้อนของเบราว์เซอร์กลับหน้ารวมได้ · รีเฟรชแล้วยังอยู่แบบเดิม
   const sp = useSearchParams(), active = sp.get("t"), draftId = sp.get("d"), opened = useRef(false);
   /** d = เปิดดราฟต์ย่อยนั้นเลย */
@@ -92,7 +96,7 @@ export function TemplatesView() {
     window.history.replaceState(null, "", u.toString());
     return true;
   };
-  const shown = api.rows.filter((r) => (kind === "all" || kindOf(r) === kind) && `${r.name} ${r.name_en ?? ""} ${r.note ?? ""} ${r.code}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = api.rows.filter((r) => (kind === "all" || kindOf(r) === kind) && (trash || fest.fits(r.code, festPick)) && `${r.name} ${r.name_en ?? ""} ${r.note ?? ""} ${r.code}`.toLowerCase().includes(q.trim().toLowerCase()));
   const tpl = api.rows.find((r) => r.id === active) ?? null;
   // ร่างเปล่าต้องนิ่งระหว่างวาดหน้า (อัลบั้มสุ่มรหัสแผ่นให้)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -117,25 +121,34 @@ export function TemplatesView() {
   const useJob = (j: PsdJob, mode: "edit" | "copy") => {
     if (!api.rows.some((r) => r.id === j.template_id)) { toast.warning(t("เทมเพลตของงานนี้ไม่ได้เปิดใช้แล้ว", "This job's template is no longer available")); return; }
     d.desk.setMain(j.template_id, draftOfJob(j, mode === "edit"));
-    setKind("all"); setQ(""); setTrash(false); setActive(j.template_id);
+    setKind("all"); setFestPick(FEST_ALL); setQ(""); setTrash(false); setActive(j.template_id);
   };
 
+  // คลิกขวา / กดค้าง / ปุ่ม ⋯ ของการ์ด
+  const cardMenu = (r: PsdTemplate): ContextMenuItem[] => trash ? [] : [
+    { key: "open", icon: "photo", label: t("เปิด", "Open"), onSelect: () => setActive(r.id) },
+    ...(api.can.edit ? [{ key: "edit", icon: "pencil", label: t("แก้ชื่อ", "Edit name"), onSelect: () => setRename(r) }] : []),
+    ...fest.menu(r.code, menu.close),
+    ...((r.status === "live" ? api.can.approve : api.can.edit) ? [{ key: "del", icon: "trash", label: t("ลบ", "Delete"), danger: true, onSelect: () => void remove(r) }] : []),
+  ];
   const list = api.loading ? <div className="p-3"><LoadingState variant="cards" rows={4} /></div>
     : api.error ? <ErrorState title={t("โหลดเทมเพลตไม่สำเร็จ", "Couldn't load templates")} hint={api.error} onRetry={() => void api.reload()} />
-    : !shown.length ? <EmptyState icon={<Icon name="image" />} title={trash ? t("ถังขยะว่าง", "Trash is empty") : q || kind !== "all" ? t("ไม่พบเทมเพลต ลองคำอื่นหรือกดทั้งหมด", "No templates found. Try another word or show all") : t("ยังไม่มีเทมเพลต", "No templates yet")} hint={trash || q ? undefined : t("ส่งรูปตัวอย่างให้ Claude หรือ Codex ทำเป็นเทมเพลต แล้วแบบจะมารออนุมัติที่นี่", "Give Claude or Codex a sample picture. The new template will wait here for approval")} />
+    : !shown.length ? <EmptyState icon={<Icon name="image" />} title={trash ? t("ถังขยะว่าง", "Trash is empty") : q || kind !== "all" || festPick !== FEST_ALL ? t("ไม่พบเทมเพลต ลองคำอื่นหรือกดทั้งหมด", "No templates found. Try another word or show all") : t("ยังไม่มีเทมเพลต", "No templates yet")} hint={trash || q ? undefined : t("ส่งรูปตัวอย่างให้ Claude หรือ Codex ทำเป็นเทมเพลต แล้วแบบจะมารออนุมัติที่นี่", "Give Claude or Codex a sample picture. The new template will wait here for approval")} />
     : (
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
         {shown.map((r) => (
-          <li key={r.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-violet-300">
-            <button type="button" className="block w-full text-left" disabled={trash} onClick={() => setActive(r.id)}>
+          <li key={r.id} {...menu.bind(() => cardMenu(r), { title: t(r.name, r.name_en || r.name) })} className="relative overflow-hidden rounded-xl border border-slate-200 bg-white hover:border-violet-300">
+            <button type="button" className="block w-full select-none text-left" style={{ WebkitTouchCallout: "none" }} disabled={trash} onClick={() => setActive(r.id)}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={r2ImageUrl(r.sizes[0]?.cover_key, 480) ?? ""} alt="" loading="lazy" className="aspect-[3/4] w-full bg-slate-100 object-cover" />
               <span className="block p-2">
                 <span className="block text-sm font-medium text-slate-800">{t(r.name, r.name_en || r.name)}</span>
                 <span className="block text-[12px] text-slate-500">{r.kind === "album" ? t(`อัลบั้ม ${r.sizes[0]?.pages?.length ?? 0} แบบแผ่น`, `Album, ${r.sizes[0]?.pages?.length ?? 0} page designs`) : t(`ใช้ ${r.sizes[0]?.slots.length ?? 0} รูป`, `${r.sizes[0]?.slots.length ?? 0} photo(s)`)} · {r.sizes.map((s) => s.label).join(" ")}</span>
                 {r.status === "draft" && !trash && <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{t("ร่าง รออนุมัติ", "Draft")}{r.version_no > 1 ? t(` · รุ่น ${r.version_no}`, ` · v${r.version_no}`) : ""}</span>}
+                <FestTags fest={fest} code={r.code} />
               </span>
             </button>
+            {!trash && <MoreButton label={t(r.name, r.name_en || r.name)} onOpen={(e) => menu.open(e, cardMenu(r), { title: t(r.name, r.name_en || r.name) })} />}
             {trash && <div className="flex gap-2 p-2 pt-0 text-[13px]">
               <button type="button" className="text-violet-700 hover:underline" onClick={() => void act(async () => { await patch(r.id, "restore"); toast.success(t("กู้คืนเป็นร่างแล้ว", "Restored as a draft")); })}>{t("กู้คืน", "Restore")}</button>
               {api.can.manage && <button type="button" className="text-rose-600 hover:underline" onClick={() => setHard(r)}>{t("ลบถาวร", "Delete permanently")}</button>}
@@ -164,15 +177,15 @@ export function TemplatesView() {
     {editing && blank && <div className="mx-auto w-full max-w-[2200px] p-1.5 sm:p-2">{d.draft ? <Detail key={`${editing.id}:${d.token}`} tpl={editing} draft={d.draft} onDraft={(x) => d.desk.write(d.token, editing.id, x)} bar={bar} can={api.can} projects={studio.data.rows} themes={themes.rows}
       onBack={() => setActive(null)} onSent={() => undefined} onLesson={() => setPop("lesson")} onEdit={() => setPop("edit")} onApprove={() => void approve(editing)} onUnpublish={() => void unpublish(editing)} onDelete={() => void remove(editing)} /> : <LoadingState rows={5} />}</div>}
     <div className={editing ? "hidden" : "mx-auto w-full max-w-[1600px] space-y-3 p-3 sm:p-4"}>
-      <StudioNav active={tab} onPick={pickTab} trash={tab === "templates" && trash} hint={t("เลือกแบบ โยนรูป เลือกคำ แล้วส่งไป Photoshop", "Pick a design, drop in photos, choose the words and send it to Photoshop")}
-        onTrash={tab === "templates" && api.can.edit ? () => { setTrash((v) => !v); setActive(null); setKind("all"); } : undefined} />
+      {!(tab === "motion" && motionEdit) && <StudioNav active={tab} onPick={pickTab} trash={tab === "templates" && trash} hint={t("เลือกแบบ โยนรูป เลือกคำ แล้วส่งไป Photoshop", "Pick a design, drop in photos, choose the words and send it to Photoshop")}
+        onTrash={tab === "templates" && api.can.edit ? () => { setTrash((v) => !v); setActive(null); setKind("all"); } : undefined} />}
       {art && tab === "templates" && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-[13px] text-violet-800">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={r2ImageUrl(art.key, 200) ?? ""} alt="" className="h-8 max-w-24 rounded bg-slate-700 object-contain p-0.5" />
         <span className="min-w-0 flex-1">{t(`เลือกแบบที่จะใส่ "${art.label}" แทนหัวเรื่อง`, `Pick the design where "${art.label}" will replace the headline`)}</span>
         <button type="button" className="underline" onClick={() => setArt(null)}>{t("ไม่ใส่แล้ว", "Don't use it")}</button>
       </div>}
-      {motion && <div className={tab === "motion" ? "" : "hidden"}><MotionTab canEdit={api.can.edit} active={tab === "motion"} /></div>}
+      {motion && <div className={tab === "motion" ? "" : "hidden"}><MotionTab canEdit={api.can.edit} active={tab === "motion"} fest={fest} onEditing={setMotionEdit} /></div>}
       {tab === "motion" ? null : tab === "jobs" ? <TplJobList canEdit={api.can.edit} canManage={api.can.manage} onUse={useJob} /> : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -181,11 +194,14 @@ export function TemplatesView() {
               { key: "all", label: "ทั้งหมด", label_en: "All", count: count("all") }, { key: "one", label: "รูปเดียว", label_en: "One photo", count: count("one") },
               { key: "many", label: "หลายรูป", label_en: "Several photos", count: count("many") }, { key: "album", label: "อัลบั้ม", label_en: "Album", count: count("album") }]} />
           </div>
+          {!trash && <FestBar fest={fest} codes={api.rows.map((r) => r.code)} value={festPick} onChange={setFestPick} />}
           {list}
         </div>
       )}
       {tpl && pop === "lesson" && <LessonModal tpl={tpl} onClose={() => setPop(null)} />}
       {tpl && pop === "edit" && <EditTemplateModal tpl={tpl} onClose={() => setPop(null)} onSaved={() => void api.reload()} />}
+      {rename && <EditTemplateModal tpl={rename} onClose={() => setRename(null)} onSaved={() => void api.reload()} />}
+      {menu.element}
       <ConfirmDialog open={!!hard} onClose={() => setHard(null)} variant="danger" title={t("ลบเทมเพลตนี้ถาวร?", "Delete this template permanently?")}
         message={t(`"${hard?.name ?? ""}" จะกู้คืนไม่ได้ · ไฟล์ PSD ใน Google Drive ยังอยู่`, `"${hard?.name_en || hard?.name || ""}" can't be restored. The PSDs in Google Drive are kept.`)} confirmText={t("ลบถาวร", "Delete permanently")}
         onConfirm={() => { const x = hard; setHard(null); if (x) void act(async () => { await studioWrite(`/api/studio/psd-templates/${x.id}?hard=1`, "DELETE"); toast.success(t("ลบถาวรแล้ว", "Deleted permanently")); }); }} />

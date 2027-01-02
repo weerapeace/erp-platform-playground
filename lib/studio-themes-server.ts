@@ -1,12 +1,12 @@
 /** 🎨 ธีมประจำ — อ่านข้อมูลฝั่งเซิร์ฟเวอร์ (/api/studio/themes · /api/studio/psd-jobs) */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isUuid } from "@/lib/creative-studio";
-import { THEMES_TABLE, cleanTheme, mergeTheme, type AppliedTheme, type StudioTheme } from "@/lib/studio-themes";
+import { THEMES_TABLE, cleanTemplateCodes, cleanTheme, mergeTheme, type AppliedTheme, type StudioTheme } from "@/lib/studio-themes";
 
 type Row = Record<string, unknown>;
 export function rowToTheme(r: Row): StudioTheme | null {
   const c = cleanTheme(r);
-  return c.ok ? { ...c.theme, id: r.id as string, created_at: String(r.created_at), updated_at: String(r.updated_at), deleted_at: typeof r.deleted_at === "string" ? r.deleted_at : null } : null;
+  return c.ok ? { ...c.theme, template_codes: cleanTemplateCodes(r.template_codes), id: r.id as string, created_at: String(r.created_at), updated_at: String(r.updated_at), deleted_at: typeof r.deleted_at === "string" ? r.deleted_at : null } : null;
 }
 export async function loadThemes(admin: SupabaseClient, opts: { ids?: string[]; trash?: boolean } = {}): Promise<StudioTheme[]> {
   let q = admin.from(THEMES_TABLE).select("*");

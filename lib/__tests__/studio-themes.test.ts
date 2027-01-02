@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { INK_DARK, INK_LIGHT, sceneInk, NO_TONE, appliedFrom, applyTone, cleanTheme, colorRole, colorsFromPalette, fontRole, googleCss, mergeTheme, newTheme, sortFestivals, themeWhen, toneCurves, toneFromPixels, type StudioTheme, type ThemeInput } from "@/lib/studio-themes";
+import { TEMPLATE_CODE, cleanTemplateCodes, withTemplate, INK_DARK, INK_LIGHT, sceneInk, NO_TONE, appliedFrom, applyTone, cleanTheme, colorRole, colorsFromPalette, fontRole, googleCss, mergeTheme, newTheme, sortFestivals, themeWhen, toneCurves, toneFromPixels, type StudioTheme, type ThemeInput } from "@/lib/studio-themes";
 
-const mk = (p: Partial<ThemeInput> & { id?: string }): StudioTheme => ({ ...newTheme("brand"), name: "x", id: "a", created_at: "", updated_at: "", deleted_at: null, ...p });
+const mk = (p: Partial<ThemeInput> & { id?: string }): StudioTheme => ({ ...newTheme("brand"), template_codes: [], name: "x", id: "a", created_at: "", updated_at: "", deleted_at: null, ...p });
 
 describe("ตรวจธีม", () => {
   it("ธีมครบผ่าน ค่าเกินถูกบีบ", () => {
@@ -62,4 +62,18 @@ describe("โทนแสง", () => {
   });
   it("อ่านโทนจากรูป: รูปส้มสว่าง = อุ่น สว่าง", () => { const t = toneFromPixels(Array.from({ length: 400 }, () => [240, 215, 185, 255]).flat()); expect(t.temp).toBeGreaterThan(0); expect(t.bright).toBeGreaterThan(0); expect(toneFromPixels([])).toEqual(NO_TONE); });
   it("เลือกสีจากชุดสี", () => expect(colorsFromPalette(["#fafafa", "#c8102e", "#101010"])).toEqual({ main: "#c8102e", second: "#101010", mid: "#fafafa" }));
+});
+
+describe("เทมเพลตในเทศกาล", () => {
+  it("ใส่ซ้ำไม่เพิ่ม เอาออกไม่กระทบตัวอื่น", () => {
+    expect(withTemplate(["a"], "a", true)).toEqual(["a"]);
+    expect(withTemplate(["a"], "motion:load_reveal", true)).toEqual(["a", "motion:load_reveal"]);
+    expect(withTemplate(["a", "b"], "a", false)).toEqual(["b"]);
+  });
+  it("รับเฉพาะรหัสที่ปลอดภัย (เอาไปต่อเป็นเงื่อนไขฐานข้อมูล)", () => {
+    for (const x of ["gem-wild", "motion:load_reveal", "11_11"]) expect(TEMPLATE_CODE.test(x)).toBe(true);
+    for (const x of ["", "a,b", "a}", 'a"', "a b", "ก"]) expect(TEMPLATE_CODE.test(x)).toBe(false);
+    expect(cleanTemplateCodes(["a", "a", 3, "x,y"])).toEqual(["a"]);
+    expect(cleanTemplateCodes(null)).toEqual([]);
+  });
 });

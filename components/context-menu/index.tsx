@@ -48,6 +48,8 @@ const LONG_PRESS_MS = 450;
 const MOVE_CANCEL_PX = 10;
 const TOUCH_RECENT_MS = 1200;
 const divider = (key: string): MenuItem => ({ type: "divider", key });
+/** รายการติ๊ก/สวิตช์ที่เมนูยังเปิดค้าง → สลับเครื่องหมายให้เห็นทันที */
+const flipItem = (items: MenuItem[], key: string): MenuItem[] => items.map((i) => (i.type === "check" && i.key === key ? { ...i, checked: !i.checked } : i.type === "toggle" && i.key === key ? { ...i, on: !i.on } : i.type === "submenu" && i.items ? { ...i, items: flipItem(i.items, key) } : i));
 const hasAction = (items: MenuItem[]) => items.some((i) => i.type !== "divider" && i.type !== "section");
 
 export function useContextMenu() {
@@ -66,7 +68,8 @@ export function useContextMenu() {
 
   const close = useCallback(() => setState(null), []);
   const open = useCallback((at: At, rawItems: MenuItem[], opts: ContextMenuOpts = {}) => {
-    const items = sortDangerLast(rawItems.filter(Boolean), divider);
+    const live = (l: MenuItem[]): MenuItem[] => l.map((i) => (i.type === "check" || i.type === "toggle" ? { ...i, onSelect: () => { i.onSelect(); setState((s) => (s ? { ...s, items: flipItem(s.items, i.key) } : s)); } } : i.type === "submenu" && i.items ? { ...i, items: live(i.items) } : i));
+    const items = live(sortDangerLast(rawItems.filter(Boolean), divider));
     if (!hasAction(items)) return;
     const narrow = typeof window !== "undefined" && window.matchMedia?.("(max-width: 639px)").matches;
     const touch = Date.now() - lastTouch.current < TOUCH_RECENT_MS;
@@ -93,6 +96,7 @@ export function useContextMenu() {
         if (fire({ clientX: e.clientX, clientY: e.clientY })) { e.preventDefault(); e.stopPropagation(); cancelPress(); }
       },
       onPointerDown: (e: ReactPointerEvent) => {
+        suppressClick.current = false;   // กดค้างรอบก่อนแล้วเครื่องไม่ส่ง click มา → อย่ากลืนการแตะครั้งใหม่
         if (opts?.longPress === false || e.pointerType === "mouse" || e.button > 0) return;
         cancelPress();
         const x = e.clientX, y = e.clientY;

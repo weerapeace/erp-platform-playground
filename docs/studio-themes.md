@@ -14,6 +14,8 @@
 - กติกา `lib/studio-themes.ts` (มีเทสต์) · API `/api/studio/themes`
 - สิทธิ์: ดู/ใช้ `studio.view` · สร้าง/แก้/ลบ `studio.approve` · ลบถาวร `studio.manage` · ทุกการแก้ลง audit
 
+- `template_codes` = เทมเพลตที่อยู่ในเทศกาลนี้ (ใส่จากหน้าเทมเพลต คลิกขวา ไม่ได้แก้ในหน้าธีม · ดู `docs/studio-psd-templates.md`)
+
 ## ต้องแก้คู่กันเสมอ
 `fontRole` · `colorRole` · เส้นโทนแสง และเพดานขนาดตัวหนังสือ อยู่ 2 ที่: เว็บ (`lib/studio-themes.ts`, `preview-render.ts`) กับแผง Photoshop (`TP` ใน `desktop/isg-studio-panel/jsx/host.jsx` ต้นฉบับ `throw.jsx`)
 แก้แผงแล้วขยับ `isgVersion` + `WANT_HOST` + เลขใน manifest

@@ -30,10 +30,14 @@ export function useBackClose(open: boolean, onClose: () => void, key = "view"): 
   useEffect(() => () => { unmounted.current = true; }, []);
   const stepId = useRef(`${key}:${Math.random().toString(36).slice(2)}`);
 
+  // เครื่อง dev: React ล้างแล้วรัน effect ซ้ำทันทีตอนเปิด → ถ้าถอยประวัติเลย จอซ้อนจะปิดเอง · รอ 1 จังหวะ ถ้ารันซ้ำ = ใช้ก้าวเดิม (เว็บจริงไม่เปลี่ยน)
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
     let mine = true;                                  // ก้าวที่เราเพิ่มยังอยู่บนสุดไหม
-    window.history.pushState({ __backClose: key, __id: stepId.current }, "");
+    if (pending.current) { clearTimeout(pending.current); pending.current = null; }
+    else window.history.pushState({ __backClose: key, __id: stepId.current }, "");
     const onPop = () => {
       if ((window.history.state as { __id?: string } | null)?.__id === stepId.current) return;   // ชั้นบนเราถูกปิด — เรายังอยู่
       mine = false; closeRef.current();
@@ -42,7 +46,9 @@ export function useBackClose(open: boolean, onClose: () => void, key = "view"): 
     return () => {
       window.removeEventListener("popstate", onPop);
       // ปิดเองจากปุ่มในจอ (ไม่ได้มาจาก back) → เก็บกวาดก้าวที่เพิ่มไว้
-      if (mine) window.history.back();
+      if (!mine) return;
+      if (process.env.NODE_ENV === "production") window.history.back();
+      else pending.current = setTimeout(() => { pending.current = null; window.history.back(); }, 0);
     };
   }, [open, key]);
 }

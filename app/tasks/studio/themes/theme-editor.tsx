@@ -70,7 +70,7 @@ export function ThemeEditor({ id, value, dirty, saving, canEdit, templates, bran
   const fest = value.kind === "festival", tpl = templates.find((x) => x.id === tplId) ?? templates[0] ?? null, size = tpl?.sizes[0];
   const day = nextDouble(new Date()), w = value.words[word] ?? value.words[0];
   const brand = fest ? brandThemes.find((b) => b.id === brandId) ?? null : null;
-  const theme = brand ? mergeTheme(brand, { ...value, id: "preview", created_at: "", updated_at: "", deleted_at: null }) : previewTheme(value);
+  const theme = brand ? mergeTheme(brand, { ...value, template_codes: [], id: "preview", created_at: "", updated_at: "", deleted_at: null }) : previewTheme(value);
   const setWords = (words: WordSet[]) => onChange({ words });
   const addWord = (x?: WordSet) => { if (value.words.length >= MAX_THEME_WORDS) { toast.warning(t(`ใส่ได้ไม่เกิน ${MAX_THEME_WORDS} สำนวน`, `Up to ${MAX_THEME_WORDS} phrases`)); return; } setWords([...value.words, x ? { ...x, id: `t${Date.now().toString(36)}` } : { id: `t${Date.now().toString(36)}`, group: "other", top: "", mid: "", bottom: "", big: ["", "", ""], line: "" }]); setWord(value.words.length); };
   const fromPhoto = async (file: File | undefined) => {

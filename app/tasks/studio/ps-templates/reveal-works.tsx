@@ -1,10 +1,9 @@
 "use client";
 
 /** 🗂 งานภาพขยับที่บันทึกไว้ — เปิดทำต่อ · ทำสำเนา · ลบลงถังขยะ · กู้คืน */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
-import { ERPModal } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
 import { deletePromoProject, duplicatePromoProject, listRevealProjects, restorePromoProject } from "@/lib/promo-video/client";
@@ -12,21 +11,22 @@ import type { PromoProject } from "@/lib/promo-video/types";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { itemKey } from "@/lib/studio-reveal";
 
-export function RevealWorks({ canEdit, currentId, onOpen, onRemoved, onClose }: { canEdit: boolean; currentId: string | null; onOpen: (p: PromoProject) => void; onRemoved: (id: string) => void; onClose: () => void }) {
+export function RevealWorks({ canEdit, currentId, onOpen, onRemoved, onLoaded }: { canEdit: boolean; currentId: string | null; onOpen: (p: PromoProject) => void; onRemoved: (id: string) => void; /** รายการที่โหลดมา (ใช้รูปงานล่าสุดเป็นปกของแบบ) */ onLoaded?: (rows: PromoProject[]) => void }) {
   const t = useT();
   const toast = useToast();
   const [trash, setTrash] = useState(false);
   const [rows, setRows] = useState<PromoProject[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const load = useCallback(async () => { setErr(null); try { setRows(await listRevealProjects(trash)); } catch (e) { setErr((e as Error).message); } }, [trash]);
+  const done = useRef(onLoaded); done.current = onLoaded;
+  const load = useCallback(async () => { setErr(null); try { const r = await listRevealProjects(trash); setRows(r); if (!trash) done.current?.(r); } catch (e) { setErr((e as Error).message); } }, [trash]);
   useEffect(() => { setRows(null); void load(); }, [load]);
   const act = async (fn: () => Promise<void>) => { try { await fn(); await load(); } catch (e) { toast.error((e as Error).message); } };
   const shown = (rows ?? []).filter((r) => `${r.name} ${r.items.map((i) => i.code).join(" ")}`.toLowerCase().includes(q.trim().toLowerCase()));
   const B = "inline-flex items-center gap-1 text-[13px]";
   return (
-    <ERPModal open onClose={onClose} size="lg" title={trash ? t("ถังขยะงานภาพขยับ", "Motion trash") : t("งานภาพขยับที่บันทึกไว้", "Saved motion work")}>
-      <div className="mb-3 flex gap-2">
+    <section>
+      <div className="mb-2 flex flex-wrap items-center gap-2"><h2 className="w-full text-sm font-semibold text-slate-700 sm:mr-2 sm:w-auto">{trash ? t("ถังขยะงานภาพขยับ", "Motion trash") : t("งานที่บันทึกไว้", "Saved work")}</h2>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาชื่องานหรือรหัสสินค้า", "Search by name or SKU")} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
         {canEdit && <button type="button" onClick={() => setTrash((v) => !v)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}</button>}
       </div>
@@ -47,6 +47,6 @@ export function RevealWorks({ canEdit, currentId, onOpen, onRemoved, onClose }: 
                 </>}
               </div>
             </li>))}</ul>}
-    </ERPModal>
+    </section>
   );
 }

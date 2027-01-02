@@ -19,17 +19,18 @@ export function useEditorDraft(draft: Draft, onDraft: (d: Draft) => void, /** �
 
 const typing = (x: EventTarget | null) => { const e = x as HTMLElement | null; return !!e?.tagName && (e.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(e.tagName)); };
 /** ปุ่มลัด: Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z · ที่เหลือส่งให้หน้านั้นเอง (คืน true = จัดการแล้ว) · ไม่ทำงานตอนพิมพ์หรือมีป๊อปเปิดทับ */
-export function useEditorKeys(hist: { undo: () => void; redo: () => void }, more?: (key: string, e: KeyboardEvent) => boolean) {
+export function useEditorKeys(hist: { undo: () => void; redo: () => void }, more?: (key: string, e: KeyboardEvent) => boolean, on = true) {
   const ref = useRef({ hist, more }); ref.current = { hist, more };
   useEffect(() => {
-    const on = (e: KeyboardEvent) => {
+    if (!on) return;
+    const press = (e: KeyboardEvent) => {
       if (e.defaultPrevented || typing(e.target) || document.querySelector('[data-erp-modal], [role="dialog"]')) return;
       const k = shortcutKey(e), ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && !e.altKey && k === "z") { e.preventDefault(); if (e.shiftKey) ref.current.hist.redo(); else ref.current.hist.undo(); return; }
       if (ctrl && !e.altKey && k === "y") { e.preventDefault(); ref.current.hist.redo(); return; }
       if (ref.current.more?.(ctrl ? `ctrl+${k}` : e.key, e)) e.preventDefault();
     };
-    document.addEventListener("keydown", on);
-    return () => document.removeEventListener("keydown", on);
-  }, []);
+    document.addEventListener("keydown", press);
+    return () => document.removeEventListener("keydown", press);
+  }, [on]);
 }

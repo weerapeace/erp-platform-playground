@@ -28,7 +28,11 @@ export type ThemeInput = {
   kind: ThemeKind; brand_id: string | null; name: string; name_en: string | null; colors: ThemeColors; font_head: ThemeFont; font_script: ThemeFont; spacing: number;
   tone: ThemeTone; words: WordSet[]; date_from: string | null; date_to: string | null; yearly: boolean; font_from_brand: boolean;
 };
-export type StudioTheme = ThemeInput & { id: string; created_at: string; updated_at: string; deleted_at: string | null };
+/** รหัสเทมเพลตที่ใส่ในเทศกาลได้ (รูป = code · ภาพขยับ = motion:<key>) */
+export const TEMPLATE_CODE = /^[\w:-]{1,80}$/;
+export const cleanTemplateCodes = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && TEMPLATE_CODE.test(x)))] : []);
+export const withTemplate = (list: readonly string[], code: string, on: boolean): string[] => (on ? (list.includes(code) ? [...list] : [...list, code]) : list.filter((x) => x !== code));
+export type StudioTheme = ThemeInput & { /** เทมเพลตที่อยู่ในเทศกาลนี้ */ template_codes: string[]; id: string; created_at: string; updated_at: string; deleted_at: string | null };
 export const THEME_FIELDS = ["kind", "brand_id", "name", "name_en", "colors", "font_head", "font_script", "spacing", "tone", "words", "date_from", "date_to", "yearly", "font_from_brand"] as const;
 
 const gf = (family: string, weight = 400): ThemeFont => ({ family, weight, font_id: null });
