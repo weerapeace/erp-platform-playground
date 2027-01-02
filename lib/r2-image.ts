@@ -9,6 +9,8 @@
  * → ไฟล์เล็กลงหลายเท่า ลื่นขึ้น
  */
 
+import { tr } from "@/lib/lang";
+
 /** สร้าง URL รูปจาก R2 key (ใส่ w เพื่อขอรูปย่อ) */
 export function r2ImageUrl(key: string | null | undefined, w?: number): string | null {
   if (!key) return null;
@@ -71,6 +73,6 @@ export async function fetchR2Blob(url: string): Promise<Blob> {
     } catch { /* ตัวเสิร์ฟรูปล่ม → ลองผ่านแอป */ }
   }
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`โหลดรูปไม่ได้ (${r.status})`);
+  if (!r.ok) throw new Error(tr(`โหลดรูปไม่ได้ (${r.status})`, `Could not load the image (${r.status})`));
   return await r.blob();
 }

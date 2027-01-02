@@ -106,7 +106,7 @@ export function ColorFamilyPicker({ set, value, onChange, ro, nameOf, allowClear
           {fam.shades.map((x) => {
             const on = cur === x.color;
             return (
-              <button key={x.color} type="button" onClick={() => onChange(on && allowClear ? null : x)} title={`${x.th} · ${x.en} ${x.color}`}
+              <button key={x.color} type="button" onClick={() => onChange(on && allowClear ? null : x)} title={t(`${x.th} · ${x.en} ${x.color}`, `${x.en || x.th} ${x.color}`)}
                 className={`flex w-[68px] flex-col items-center gap-0.5 rounded-md border-2 px-1 py-1 ${on ? "border-indigo-500 bg-white" : "border-transparent hover:bg-white"}`}>
                 <span className="h-6 w-6 rounded-full border border-slate-300" style={{ background: x.color }} />
                 <span className="w-full truncate text-center leading-tight text-slate-600">{t(x.th, x.en || x.th)}</span>

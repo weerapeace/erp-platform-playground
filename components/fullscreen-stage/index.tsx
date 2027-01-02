@@ -30,6 +30,7 @@ import { Icon } from "@/components/icon";
 import { useEscLayer } from "@/components/modal/esc-layer";
 import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { useUserPref } from "@/lib/use-user-pref";
+import { tr } from "@/lib/lang";
 
 const PHONE_MQ = "(max-width: 767px)";
 
@@ -156,13 +157,13 @@ export function FullscreenStage({ fs, children, className = "space-y-2" }: { fs:
           <div data-fs-bar className="pointer-events-none absolute inset-x-2 z-30 flex justify-center bottom-[calc(env(safe-area-inset-bottom)+5rem)] md:bottom-[calc(env(safe-area-inset-bottom)+0.75rem)]">
             <div className={`pointer-events-auto max-w-full items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-lg backdrop-blur ${collapsed ? "hidden" : "flex"}`}>
               <div ref={setBar} className="flex min-w-0 flex-wrap items-center gap-1.5" />
-              <button type="button" onClick={() => setCollapsed(true)} title="หุบแถบ" aria-label="หุบแถบ"
+              <button type="button" onClick={() => setCollapsed(true)} title={tr("หุบแถบ", "Hide bar")} aria-label={tr("หุบแถบ", "Hide bar")}
                 className="inline-flex h-8 w-7 flex-shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon value="i:chevron-down" /></button>
             </div>
             {collapsed ? (
-              <button type="button" onClick={() => setCollapsed(false)} title="แสดงแถบเครื่องมือ"
+              <button type="button" onClick={() => setCollapsed(false)} title={tr("แสดงแถบเครื่องมือ", "Show toolbar")}
                 className="pointer-events-auto inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-3 text-xs text-slate-600 shadow-md hover:bg-slate-50">
-                <Icon value="i:chevron-up" />เครื่องมือ
+                <Icon value="i:chevron-up" />{tr("เครื่องมือ", "Tools")}
               </button>
             ) : null}
           </div>
@@ -183,9 +184,9 @@ export function FullscreenStage({ fs, children, className = "space-y-2" }: { fs:
             <div className="flex items-start gap-2">
               <div ref={setBar} className="flex min-w-0 flex-1 flex-col gap-2" />
               <button type="button" onClick={() => fs.setPinned(!fs.pinned)} aria-pressed={fs.pinned}
-                title={fs.pinned ? "เลิกปัก — ซ่อนแถบไว้ขอบบน" : "ปักแถบให้โชว์ค้าง"}
+                title={fs.pinned ? tr("เลิกปัก — ซ่อนแถบไว้ขอบบน", "Unpin — hide the bar at the top edge") : tr("ปักแถบให้โชว์ค้าง", "Pin the bar open")}
                 className={`inline-flex h-9 flex-shrink-0 items-center gap-1 rounded-lg border px-2 text-xs ${fs.pinned ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>
-                <Icon value="i:pin" /><span className="hidden sm:inline">{fs.pinned ? "เลิกปัก" : "ปักไว้"}</span>
+                <Icon value="i:pin" /><span className="hidden sm:inline">{fs.pinned ? tr("เลิกปัก", "Unpin") : tr("ปักไว้", "Pin")}</span>
               </button>
             </div>
           </div>
@@ -195,8 +196,8 @@ export function FullscreenStage({ fs, children, className = "space-y-2" }: { fs:
           <div data-fs-peek className="absolute left-1/2 top-1.5 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1">
             <div ref={setPeek} className="flex min-w-0 items-center gap-1" />
             <button type="button" onClick={() => (shown ? setShown(false) : show())} onMouseEnter={show} aria-expanded={shown}
-              title="แถบเครื่องมือ" className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 text-xs text-slate-600 shadow-sm hover:bg-slate-50">
-              <Icon value={shown ? "i:chevron-up" : "i:chevron-down"} /><span className="hidden sm:inline">เครื่องมือ</span>
+              title={tr("แถบเครื่องมือ", "Toolbar")} className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-200 bg-white/95 px-2 text-xs text-slate-600 shadow-sm hover:bg-slate-50">
+              <Icon value={shown ? "i:chevron-up" : "i:chevron-down"} /><span className="hidden sm:inline">{tr("เครื่องมือ", "Tools")}</span>
             </button>
           </div>
         ) : null}
@@ -229,10 +230,10 @@ export function useInHiddenBarStage(): boolean {
 export function FullscreenToggle({ fs, className = "" }: { fs: FullscreenStageState; className?: string }) {
   return (
     <button type="button" onClick={fs.toggle} aria-pressed={fs.on}
-      title={fs.on ? (fs.phone ? "ออกจากเต็มจอ" : "ออกจากเต็มจอ (Esc)") : "เต็มจอ (F)"}
+      title={fs.on ? (fs.phone ? tr("ออกจากเต็มจอ", "Exit full screen") : tr("ออกจากเต็มจอ (Esc)", "Exit full screen (Esc)")) : tr("เต็มจอ (F)", "Full screen (F)")}
       className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-sm ${fs.on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"} ${className}`}>
       <Icon value={fs.on ? "i:minimize" : "i:maximize"} />
-      <span className="hidden sm:inline">{fs.on ? "ออกเต็มจอ" : "เต็มจอ"}</span>
+      <span className="hidden sm:inline">{fs.on ? tr("ออกเต็มจอ", "Exit full screen") : tr("เต็มจอ", "Full screen")}</span>
     </button>
   );
 }

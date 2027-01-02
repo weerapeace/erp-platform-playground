@@ -7,6 +7,7 @@
  *   ค่าที่เก็บบนชิ้นงาน = { key, amt } (+ fit ของไฟล์ที่อัปโหลด ฝังไว้ → วาดได้ทุกที่ไม่ต้องโหลดคลัง)
  * ไม่ import อะไรจาก lib/photo-fx (photo-fx เป็นฝ่าย import ตัวนี้) · เทสต์ lib/__tests__/photo-fx.test.ts
  */
+import { tr } from "@/lib/lang";
 
 /** เมทริกซ์ 3×4 (แถว แดง/เขียว/น้ำเงิน: [×แดง ×เขียว ×น้ำเงิน +ค่าคงที่]) + ตารางโทนต่อช่อง (0-1) */
 export interface LutFit { m: number[]; t: { r: number[]; g: number[]; b: number[] } }
@@ -213,9 +214,9 @@ export function parseCube(text: string): CubeFile {
     const v = line.split(/\s+/).map(Number);
     if (v.length >= 3 && v.slice(0, 3).every(Number.isFinite)) data.push(v[0], v[1], v[2]);
   }
-  if (!size || size < 2 || size > 256) throw new Error("ไฟล์ .cube ไม่มีขนาด LUT (LUT_3D_SIZE) · Not a valid .cube file");
+  if (!size || size < 2 || size > 256) throw new Error(tr("ไฟล์ .cube ไม่มีขนาด LUT (LUT_3D_SIZE)", "Not a valid .cube file (no LUT_3D_SIZE)"));
   const need = (kind === "3d" ? size ** 3 : size) * 3;
-  if (data.length < need) throw new Error(`ไฟล์ .cube ข้อมูลไม่ครบ (${data.length / 3}/${need / 3} จุด) · Incomplete .cube file`);
+  if (data.length < need) throw new Error(tr(`ไฟล์ .cube ข้อมูลไม่ครบ (${data.length / 3}/${need / 3} จุด)`, `Incomplete .cube file (${data.length / 3}/${need / 3} points)`));
   return { title, kind, size, min, max, data: data.slice(0, need) };
 }
 

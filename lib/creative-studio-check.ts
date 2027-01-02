@@ -6,10 +6,11 @@
 //   ตรวจตอนกด PNG/JPG · Photoshop · ส่งตรวจ (draft-board guardChecks) + แถบผลตรวจสดเหนือผืนผ้าใบ
 // ============================================================
 import { newElId, type CardDoc, type CardEl } from "@/lib/gift-card-design";
-import { safeOf, type StudioSize } from "@/lib/creative-studio";
+import { safeOf, studioSizeLabel, type StudioSize } from "@/lib/creative-studio";
 import { ZONE_TYPES } from "@/lib/creative-studio-refs";
 import { PLACEHOLDER_LABELS, unitSize } from "@/lib/creative-studio-drafts";
 import { fontLicenseOf, type BrandFont } from "@/lib/creative-studio-type";
+import { tr } from "@/lib/lang";
 
 export type CheckLevel = "ok" | "warn" | "block";
 export type CheckKey = "logo" | "font_unknown" | "font_blocked" | "price" | "sample";
@@ -78,20 +79,20 @@ export function isLogoEl(e: CardEl, logoKey: string | null): boolean {
 /** ตรวจทุกขนาดของแบบร่าง → 5 ข้อเสมอ (เรียงตาม CHECK_LABELS) */
 export function runChecks(docs: Record<string, CardDoc>, sizes: StudioSize[], ctx: CheckContext): CheckItem[] {
   const list = sizes.map((s) => ({ s, doc: docs[s.key] })).filter((x) => !!x.doc);
-  const labelOf = (key: string) => sizes.find((s) => s.key === key)?.label ?? key;
+  const labelOf = (key: string) => ((s) => (s ? studioSizeLabel(s) : key))(sizes.find((x) => x.key === key));
   const items: CheckItem[] = [];
 
   // 1 โลโก้
   const noLogo = list.filter(({ doc }) => !doc.els.some((e) => isLogoEl(e, ctx.logoKey))).map(({ s }) => s.key);
-  if (!noLogo.length) items.push({ key: "logo", level: "ok", label: `มีโลโก้${ctx.brandName ? ` ${ctx.brandName}` : ""}ครบทุกขนาด`, spots: [] });
-  else if (!ctx.logoKey) items.push({ key: "logo", level: "warn", label: ctx.brandName ? `แบรนด์ ${ctx.brandName} ยังไม่ได้ตั้งโลโก้ในระบบ` : "โปรเจกต์นี้ยังไม่ได้เลือกแบรนด์", detail: "ตรวจโลโก้เองก่อนส่ง · ตั้งโลโก้แบรนด์ได้ที่หน้าแบรนด์", spots: [] });
+  if (!noLogo.length) items.push({ key: "logo", level: "ok", label: tr(`มีโลโก้${ctx.brandName ? ` ${ctx.brandName}` : ""}ครบทุกขนาด`, `${ctx.brandName ? `${ctx.brandName} logo` : "Logo"} is in every size`), spots: [] });
+  else if (!ctx.logoKey) items.push({ key: "logo", level: "warn", label: ctx.brandName ? tr(`แบรนด์ ${ctx.brandName} ยังไม่ได้ตั้งโลโก้ในระบบ`, `${ctx.brandName} has no logo in the system yet`) : tr("โปรเจกต์นี้ยังไม่ได้เลือกแบรนด์", "This project has no brand yet"), detail: tr("ตรวจโลโก้เองก่อนส่ง · ตั้งโลโก้แบรนด์ได้ที่หน้าแบรนด์", "Check the logo yourself before sending · Brand logos are set on the Brands page"), spots: [] });
   else items.push({
-    key: "logo", level: "block", label: `ไม่มีโลโก้แบรนด์${noLogo.length < list.length ? ` (${noLogo.map(labelOf).join(", ")})` : ""}`,
-    detail: "ใช้โลโก้ไฟล์อื่นได้ ถ้าชื่อไฟล์มีคำว่า logo หรือ โลโก้", fix: { kind: "logo", sizeKeys: noLogo }, fixLabel: "ใส่โลโก้", spots: [],
+    key: "logo", level: "block", label: tr(`ไม่มีโลโก้แบรนด์${noLogo.length < list.length ? ` (${noLogo.map(labelOf).join(", ")})` : ""}`, `No brand logo${noLogo.length < list.length ? ` (${noLogo.map(labelOf).join(", ")})` : ""}`),
+    detail: tr("ใช้โลโก้ไฟล์อื่นได้ ถ้าชื่อไฟล์มีคำว่า logo หรือ โลโก้", "Another logo file works too if its file name contains \"logo\""), fix: { kind: "logo", sizeKeys: noLogo }, fixLabel: tr("ใส่โลโก้", "Add logo"), spots: [],
   });
 
   // 2–3 ฟอนต์ (ฟอนต์ฟรีในระบบ = ในทะเบียน ใช้ขายได้ · ฟอนต์อัปโหลด = ตามทะเบียน · ลบ/ไม่รู้จัก = นอกทะเบียน)
-  const fontName = (f: string) => (f.startsWith("upload:") ? ctx.fonts.find((b) => b.id === f.slice(7))?.name ?? "ฟอนต์ที่ถูกลบ" : f);
+  const fontName = (f: string) => (f.startsWith("upload:") ? ctx.fonts.find((b) => b.id === f.slice(7))?.name ?? tr("ฟอนต์ที่ถูกลบ", "Deleted font") : f);
   const unknown = new Map<string, CheckSpot[]>(), blocked = new Map<string, CheckSpot[]>();
   for (const { s, doc } of list) for (const e of doc.els) {
     if (e.kind !== "text" || e.hidden || !e.style?.font) continue;
@@ -102,31 +103,31 @@ export function runChecks(docs: Record<string, CardDoc>, sizes: StudioSize[], ct
   const fontItem = (key: "font_unknown" | "font_blocked", m: Map<string, CheckSpot[]>, level: CheckLevel, okLabel: string, bad: string, detail: string) => {
     const spots = [...m.values()].flat();
     items.push(m.size
-      ? { key, level, label: `${bad}: ${[...m.keys()].join(", ")}`, detail, fix: { kind: "focus", spot: spots[0] }, fixLabel: "ไปที่ชิ้นนั้น", spots }
+      ? { key, level, label: `${bad}: ${[...m.keys()].join(", ")}`, detail, fix: { kind: "focus", spot: spots[0] }, fixLabel: tr("ไปที่ชิ้นนั้น", "Go to item"), spots }
       : { key, level: "ok", label: okLabel, spots: [] });
   };
-  fontItem("font_unknown", unknown, "warn", "ฟอนต์ทุกตัวอยู่ในทะเบียน", "ฟอนต์นอกทะเบียน/ยังไม่ระบุสิทธิ์", "ระบุสิทธิ์ฟอนต์ได้ที่แท็บตัวหนังสือ → ทะเบียนฟอนต์");
-  fontItem("font_blocked", blocked, "block", "ไม่มีฟอนต์ \"ห้ามใช้ขาย\"", "ฟอนต์ห้ามใช้ขาย", "เปลี่ยนเป็นฟอนต์ที่ใช้ขายได้ก่อนส่งออก");
+  fontItem("font_unknown", unknown, "warn", tr("ฟอนต์ทุกตัวอยู่ในทะเบียน", "All fonts are in the register"), tr("ฟอนต์นอกทะเบียน/ยังไม่ระบุสิทธิ์", "Fonts not in the register / no rights set"), tr("ระบุสิทธิ์ฟอนต์ได้ที่แท็บตัวหนังสือ → ทะเบียนฟอนต์", "Set font rights in the Lettering tab → Font register"));
+  fontItem("font_blocked", blocked, "block", tr("ไม่มีฟอนต์ \"ห้ามใช้ขาย\"", "No fonts marked \"Not for commercial use\""), tr("ฟอนต์ห้ามใช้ขาย", "Fonts not for commercial use"), tr("เปลี่ยนเป็นฟอนต์ที่ใช้ขายได้ก่อนส่งออก", "Change to a font cleared for commercial use before exporting"));
 
   // 4 ราคาเก่า
   const valid = new Set(ctx.prices.flatMap((p) => [p.list, p.fake]).filter((v): v is number => !!v && v > 0));
-  if (!ctx.prices.length) items.push({ key: "price", level: "ok", label: "ไม่ได้ผูกสินค้า — ไม่ได้เทียบราคา", spots: [] });
+  if (!ctx.prices.length) items.push({ key: "price", level: "ok", label: tr("ไม่ได้ผูกสินค้า — ไม่ได้เทียบราคา", "No product linked — prices not compared"), spots: [] });
   else {
     const wrong = new Map<number, CheckSpot[]>();
     for (const { s, doc } of list) for (const e of doc.els) {
       if (e.kind !== "text" || e.hidden) continue;
       for (const n of pricesIn(e.text ?? "")) if (!valid.has(n)) wrong.set(n, [...(wrong.get(n) ?? []), { sizeKey: s.key, elId: e.id }]);
     }
-    if (!wrong.size) items.push({ key: "price", level: "ok", label: "ราคาตรงราคาปัจจุบัน", spots: [] });
+    if (!wrong.size) items.push({ key: "price", level: "ok", label: tr("ราคาตรงราคาปัจจุบัน", "Prices match the current price"), spots: [] });
     else {
       const [n, spots] = [...wrong.entries()][0];
       const to = nearestPrice(n, ctx.prices);
       const codes = ctx.prices.filter((p) => p.list === to).map((p) => p.code).slice(0, 2).join(", ");
       items.push({
         key: "price", level: "warn",
-        label: `ราคา ${[...wrong.keys()].map(fmt).join(", ")} ไม่ตรงราคาปัจจุบัน${to ? ` ${fmt(to)}${codes ? ` (${codes})` : ""}` : ""}`,
-        detail: "ถ้าเป็นราคาโปรที่ตั้งใจ กดข้ามแล้วใส่เหตุผลได้",
-        ...(to ? { fix: { kind: "price" as const, from: n, to }, fixLabel: `แก้เป็น ${fmt(to)}` } : { fix: { kind: "focus" as const, spot: spots[0] }, fixLabel: "ไปที่ชิ้นนั้น" }),
+        label: tr(`ราคา ${[...wrong.keys()].map(fmt).join(", ")} ไม่ตรงราคาปัจจุบัน${to ? ` ${fmt(to)}${codes ? ` (${codes})` : ""}` : ""}`, `Price ${[...wrong.keys()].map(fmt).join(", ")} does not match the current price${to ? ` ${fmt(to)}${codes ? ` (${codes})` : ""}` : ""}`),
+        detail: tr("ถ้าเป็นราคาโปรที่ตั้งใจ กดข้ามแล้วใส่เหตุผลได้", "If this is a planned promo price, press Skip and give a reason"),
+        ...(to ? { fix: { kind: "price" as const, from: n, to }, fixLabel: tr(`แก้เป็น ${fmt(to)}`, `Change to ${fmt(to)}`) } : { fix: { kind: "focus" as const, spot: spots[0] }, fixLabel: tr("ไปที่ชิ้นนั้น", "Go to item") }),
         spots: [...wrong.values()].flat(),
       });
     }
@@ -139,8 +140,8 @@ export function runChecks(docs: Record<string, CardDoc>, sizes: StudioSize[], ct
     if (e.kind === "text" && !e.hidden && isSampleText(e.text ?? "")) { sample.push({ sizeKey: s.key, elId: e.id }); words.add((e.text ?? "").trim()); }
   }
   items.push(sample.length
-    ? { key: "sample", level: "block", label: `ข้อความตัวอย่างค้าง: "${[...words].slice(0, 3).join("\", \"")}"`, detail: "เปลี่ยนข้อความ หรือลบชิ้นนั้น (กรอบวางรูป: วางรูปแล้วลบป้าย)", fix: { kind: "focus", spot: sample[0] }, fixLabel: "ไปที่ชิ้นนั้น", spots: sample }
-    : { key: "sample", level: "ok", label: "ไม่มีข้อความตัวอย่างค้าง", spots: [] });
+    ? { key: "sample", level: "block", label: tr(`ข้อความตัวอย่างค้าง: "${[...words].slice(0, 3).join("\", \"")}"`, `Sample text left in: "${[...words].slice(0, 3).join("\", \"")}"`), detail: tr("เปลี่ยนข้อความ หรือลบชิ้นนั้น (กรอบวางรูป: วางรูปแล้วลบป้าย)", "Change the text or delete the item (photo frames: place the photo, then delete the label)"), fix: { kind: "focus", spot: sample[0] }, fixLabel: tr("ไปที่ชิ้นนั้น", "Go to item"), spots: sample }
+    : { key: "sample", level: "ok", label: tr("ไม่มีข้อความตัวอย่างค้าง", "No sample text left in"), spots: [] });
   return items;
 }
 

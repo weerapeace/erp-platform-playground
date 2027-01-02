@@ -71,7 +71,7 @@ export function MoveTab({ value, onValue, active, canEdit, onType }: { value: Mo
     {artPicker}
   </>;
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
       <div className="order-2 space-y-4 lg:order-1">
         <div className="flex flex-wrap items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium text-slate-800">{value.name}</span><button type="button" className={BTN} onClick={() => setPop("art")}><Icon name="typography" /> {t("เปลี่ยนตัวหนังสือ", "Change lettering")}</button></div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label={t("ท่าขยับ", "Motion")}>

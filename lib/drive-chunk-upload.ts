@@ -8,6 +8,7 @@
  */
 import { apiFetch } from "@/lib/api";
 import { DRIVE_CHUNK_BYTES } from "@/lib/drive-upload-relay";
+import { tr } from "@/lib/lang";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,7 +28,7 @@ export async function queryDriveUpload(uploadUrl: string, total: number): Promis
 /** startAt = เริ่มส่งจากไบต์นี้ (อัปต่อ · ได้จาก queryDriveUpload) */
 export async function uploadFileToDrive(file: File, uploadUrl: string, onProgress?: (sent: number, total: number) => void, startAt = 0): Promise<string> {
   const total = file.size;
-  if (!total) throw new Error("ไฟล์ว่าง");
+  if (!total) throw new Error(tr("ไฟล์ว่าง", "The file is empty"));
   let start = Math.max(0, Math.min(startAt, total - 1));
   let stall = 0;   // Google ไม่ขยับรับต่อหลายรอบติด = หยุด (กันวนไม่จบ)
   while (start < total) {
@@ -47,13 +48,13 @@ export async function uploadFileToDrive(file: File, uploadUrl: string, onProgres
       } catch (e) { lastErr = (e as Error).message; }
       if (!result && attempt < 3) await sleep(1500 * attempt);
     }
-    if (!result) throw new Error(`อัปขึ้น Drive ไม่สำเร็จ: ${lastErr}`);
+    if (!result) throw new Error(tr(`อัปขึ้น Drive ไม่สำเร็จ: ${lastErr}`, `Could not upload to Drive: ${lastErr}`));
     if (result.done && result.file_id) { onProgress?.(total, total); return result.file_id; }
     const next = typeof result.next === "number" ? result.next : end;
     stall = next > start ? 0 : stall + 1;
-    if (stall >= 3) throw new Error("อัปขึ้น Drive ไม่สำเร็จ: Drive ไม่รับชิ้นไฟล์ต่อ");
+    if (stall >= 3) throw new Error(tr("อัปขึ้น Drive ไม่สำเร็จ: Drive ไม่รับชิ้นไฟล์ต่อ", "Could not upload to Drive: Drive stopped accepting the file"));
     start = next;
     onProgress?.(start, total);
   }
-  throw new Error("อัปขึ้น Drive ไม่ครบ");
+  throw new Error(tr("อัปขึ้น Drive ไม่ครบ", "The upload to Drive is incomplete"));
 }

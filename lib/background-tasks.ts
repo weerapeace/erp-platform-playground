@@ -4,6 +4,8 @@
  *   <BackgroundTasksHost/> (mount ครั้งเดียวใน layout) จะโชว์ความคืบหน้าเป็นกล่องเล็กมุมขวาล่าง
  *   store แบบ module-level (ไม่ผูก React) → โค้ดที่ไหนก็ import ไปเรียกได้
  */
+import { tr } from "@/lib/lang";
+
 export type BgTaskStatus = "running" | "success" | "error";
 /** ปุ่มบนกล่องตอนงานจบ (เช่น "เปิดอัลบั้ม") */
 export type BgAction = { label: string; run: () => void };
@@ -68,13 +70,13 @@ export function runBackgroundTask(opts: {
       patch({
         status: fail ? "error" : "success",
         done: doneCount, total: doneCount + fail || doneCount,
-        message: r.message ?? (fail ? `สำเร็จ ${r.ok ?? 0} · ล้มเหลว ${fail}` : `เสร็จแล้ว${r.ok != null ? ` ${r.ok} รายการ` : ""}`),
+        message: r.message ?? (fail ? tr(`สำเร็จ ${r.ok ?? 0} · ล้มเหลว ${fail}`, `${r.ok ?? 0} done · ${fail} failed`) : tr(`เสร็จแล้ว${r.ok != null ? ` ${r.ok} รายการ` : ""}`, `Done${r.ok != null ? `: ${r.ok} items` : ""}`)),
         action: r.action ?? (fail ? opts.errorAction ?? opts.action : opts.action),
       });
       autoDismiss(fail ? 15000 : 6000, !!fail);
     })
     .catch((e) => {
-      patch({ status: "error", message: e instanceof Error ? e.message : "เกิดข้อผิดพลาด", action: opts.errorAction ?? opts.action });
+      patch({ status: "error", message: e instanceof Error ? e.message : tr("เกิดข้อผิดพลาด", "Something went wrong"), action: opts.errorAction ?? opts.action });
       autoDismiss(15000, true);
     });
 }

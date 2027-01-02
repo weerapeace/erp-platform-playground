@@ -11,6 +11,7 @@ import { matchCommands } from "@/lib/search-commands";
 import { getSearchScope } from "@/lib/search-scopes";
 import { HelpGuideModal } from "@/components/help-guides";
 import type { SearchHit, GlobalSearchResponse } from "@/lib/global-search-server";
+import { tr } from "@/lib/lang";
 
 // ---- Entity icon/label config ----
 
@@ -236,7 +237,7 @@ export function GlobalSearch({ open, onClose, scope: scopeKey, allowAll = false 
         {/* Results */}
         <div ref={listRef} className="max-h-[60vh] overflow-y-auto">
           {loading && results.length === 0 && commandHits.length === 0 ? (
-            <div className="px-4 py-8 text-center text-sm text-slate-400">กำลังค้นหา...</div>
+            <div className="px-4 py-8 text-center text-sm text-slate-400">{tr("กำลังค้นหา...", "Searching...")}</div>
           ) : sections.length === 0 && !hasQuery && scope ? (
             <div className="px-4 py-8 text-center">
               <div className="text-3xl mb-2 opacity-30">🔍</div>

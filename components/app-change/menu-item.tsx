@@ -9,6 +9,7 @@ import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 import dynamic from "next/dynamic";
 
 // ป๊อปโหลดเมื่อกดเท่านั้น (เมนูโปรไฟล์อยู่ทุกหน้า — ไม่ให้ทุกหน้าแบกโค้ดป๊อป/อัปโหลด)
@@ -29,7 +30,7 @@ export function useAppChangeMenu() {
 export function AppChangeMenuRow({ className, onClick }: { className: string; onClick: () => void }) {
   return (
     <button type="button" className={className} onClick={onClick}>
-      <Icon value="i:pencil" /> ขอแก้หน้านี้
+      <Icon value="i:pencil" /> {tr("ขอแก้หน้านี้", "Request a change here")}
     </button>
   );
 }

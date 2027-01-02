@@ -22,6 +22,7 @@ import { LAYOUT_MODES, adaptDoc, autoLayoutMode, type LayoutMode } from "@/lib/c
 import { checkSummary, type CheckItem } from "@/lib/creative-studio-check";
 import type { CheckContextResponse } from "@/lib/creative-studio-review-server";
 import { studioWrite } from "./use-studio";
+import { studioSizeLabel } from "@/lib/creative-studio";
 
 const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const LEVEL = {
@@ -76,7 +77,7 @@ export function CheckStrip({ items, onFix, phone, loading, error, canFix, soft =
   const s = checkSummary(items);
   const tone = s.block.length && !soft ? "border-rose-200 bg-rose-50 text-rose-700" : s.block.length || s.warn.length ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-700";
   const head = loading ? t("กำลังเตรียมตัวตรวจ…", "Preparing checks…") : error ? t(`ตรวจไม่ได้: ${error}`, `Can't check: ${error}`)
-    : s.block.length ? (soft ? t(`เหลือ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} left before sending`) : t(`ต้องแก้ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} must be fixed before sending`)) : s.warn.length ? t(`เตือน ${s.warn.length} ข้อ`, `${s.warn.length} warnings`) : t("ผ่านครบ พร้อมส่ง", "All passed, ready to send");
+    : s.block.length ? (soft ? t(`เหลือ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} left before sending`) : t(`ต้องแก้ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} must be fixed before sending`)) : s.warn.length ? t(`เตือน ${s.warn.length} ข้อ`, `${s.warn.length} warning${s.warn.length > 1 ? "s" : ""}`) : t("ผ่านครบ พร้อมส่ง", "All passed, ready to send");
   const list = <div>{items.map((i) => <CheckRow key={i.key} item={i} onFix={(x) => { onFix(x); if (phone && x.fix?.kind === "focus") setOpen(false); }} busy={!canFix && i.fix?.kind !== "focus"} />)}</div>;
   return (
     <div className={`rounded-lg border ${tone}`}>
@@ -153,7 +154,7 @@ export function ResizeModal({ open, onClose, src, from, targets, onApply }: {
   }, [open, src, targets]);
   const picked = targets.filter((t) => !skip[t.key]);
   return (
-    <ERPModal open={open} onClose={onClose} title={tt(`จัดขนาดอื่นจาก "${from.label}"`, `Resize from "${from.label}"`)} size="xl" defaultExpanded
+    <ERPModal open={open} onClose={onClose} title={tt(`จัดขนาดอื่นจาก "${from.label}"`, `Resize from "${studioSizeLabel(from)}"`)} size="xl" defaultExpanded
       description={tt("เลือกแบบจัดของแต่ละขนาด (ระบบเลือกแบบที่เหมาะไว้ให้แล้ว) · รูปไม่ยืด · ข้อความหลบส่วนที่แอปบัง (แถบแดง) · กดใช้แล้วยังไม่บันทึก ย้อนได้", "Pick a layout for each size (best fit pre-selected) · images aren't stretched · text avoids app overlays (red) · applying doesn't save yet, undo available")}
       footer={<div className="flex w-full items-center justify-end gap-2">
         <button type="button" className={btn} onClick={onClose}>{tt("ยกเลิก", "Cancel")}</button>
@@ -166,8 +167,8 @@ export function ResizeModal({ open, onClose, src, from, targets, onApply }: {
         {targets.map((t) => (
           <div key={t.key} className={`rounded-xl border p-3 ${skip[t.key] ? "border-slate-200 opacity-50" : "border-slate-200"}`}>
             <div className="mb-2 flex items-center gap-2 text-[13px]">
-              <input type="checkbox" checked={!skip[t.key]} onChange={(e) => setSkip((s) => ({ ...s, [t.key]: !e.target.checked }))} aria-label={tt(`จัด ${t.label}`, `Lay out ${t.label}`)} />
-              <span className="font-medium text-slate-700">{t.label}</span><span className="text-slate-400">{t.w}×{t.h}</span>
+              <input type="checkbox" checked={!skip[t.key]} onChange={(e) => setSkip((s) => ({ ...s, [t.key]: !e.target.checked }))} aria-label={tt(`จัด ${t.label}`, `Lay out ${studioSizeLabel(t)}`)} />
+              <span className="font-medium text-slate-700">{studioSizeLabel(t)}</span><span className="text-slate-400">{t.w}×{t.h}</span>
               {t.safe && <span className="rounded bg-rose-50 px-1.5 text-[11px] text-rose-600">{tt("มีส่วนที่แอปบัง", "Has app overlay")}</span>}
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -179,8 +180,8 @@ export function ResizeModal({ open, onClose, src, from, targets, onApply }: {
                     <div className="flex h-40 items-center justify-center rounded bg-slate-200/60 p-1">
                       {previews[t.key]?.[m.key] && <CardPreview doc={previews[t.key][m.key]} maxHeight={150} safeArea={t.safe ?? null} />}
                     </div>
-                    <div className="mt-1 text-[12px] font-medium text-slate-700">{m.th}{auto ? <span className="ml-1 rounded bg-violet-100 px-1 text-[10px] text-violet-700">{tt("แนะนำ", "Recommended")}</span> : null}</div>
-                    <div className="text-[11px] text-slate-400">{m.hint}</div>
+                    <div className="mt-1 text-[12px] font-medium text-slate-700">{tt(m.th, m.en)}{auto ? <span className="ml-1 rounded bg-violet-100 px-1 text-[10px] text-violet-700">{tt("แนะนำ", "Recommended")}</span> : null}</div>
+                    <div className="text-[11px] text-slate-400">{tt(m.hint, m.hint_en)}</div>
                   </button>
                 );
               })}

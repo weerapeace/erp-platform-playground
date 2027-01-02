@@ -9,6 +9,7 @@ import { newElId, type CardDoc, type CardEl } from "@/lib/gift-card-design";
 import type { StudioSize } from "@/lib/creative-studio";
 import { PLACEHOLDER_LABELS, type StudioDraft } from "@/lib/creative-studio-drafts";
 import { isLogoEl, pricesIn, withPriceMap, type CheckPrice } from "@/lib/creative-studio-check";
+import { tr } from "@/lib/lang";
 
 /** ของที่เติมได้ของโปรเจกต์หนึ่ง (ต้นทางของแม่แบบ หรือโปรเจกต์ที่กำลังทำ) */
 export type FillData = {
@@ -41,8 +42,8 @@ export function ratioOptions(list: Pick<StudioDraft, "sizes">[]): string[] {
   return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([r]) => r);
 }
 export type TemplateSort = "uses" | "recent" | "name";
-export const TEMPLATE_SORTS: { key: TemplateSort; th: string }[] = [
-  { key: "uses", th: "ใช้บ่อยสุด" }, { key: "recent", th: "ล่าสุด" }, { key: "name", th: "ชื่อ" },
+export const TEMPLATE_SORTS: { key: TemplateSort; th: string; en: string }[] = [
+  { key: "uses", th: "ใช้บ่อยสุด", en: "Most used" }, { key: "recent", th: "ล่าสุด", en: "Recent" }, { key: "name", th: "ชื่อ", en: "Name" },
 ];
 export function sortTemplates<T extends Pick<StudioDraft, "id" | "name" | "updated_at" | "sizes">>(list: T[], meta: Record<string, TemplateMeta>, by: TemplateSort, ratio: string | null): T[] {
   const rows = ratio ? list.filter((t) => t.sizes.some((s) => ratioLabel(s) === ratio)) : [...list];
@@ -91,8 +92,8 @@ export function fillFromProject(docs: Record<string, CardDoc>, sizes: Pick<Studi
   if (from && main) {
     from.products.forEach((p, i) => {
       const n = to.products[Math.min(i, to.products.length - 1)];
-      if (p.name && n.name && p.name !== n.name) swaps.push([new RegExp(escapeRe(p.name), "g"), n.name, "ชื่อสินค้า"]);
-      if (p.code && n.code && p.code !== n.code) swaps.push([new RegExp(`(?<![\\w-])${escapeRe(p.code)}(?![\\w-])`, "g"), n.code, "รหัสสินค้า"]);
+      if (p.name && n.name && p.name !== n.name) swaps.push([new RegExp(escapeRe(p.name), "g"), n.name, tr("ชื่อสินค้า", "product name")]);
+      if (p.code && n.code && p.code !== n.code) swaps.push([new RegExp(`(?<![\\w-])${escapeRe(p.code)}(?![\\w-])`, "g"), n.code, tr("รหัสสินค้า", "product code")]);
     });
     swaps.sort((a, b) => b[0].source.length - a[0].source.length);
   }
@@ -107,12 +108,12 @@ export function fillFromProject(docs: Record<string, CardDoc>, sizes: Pick<Studi
     for (const e of doc.els) {
       if (cover && placeholderBoxes.some((p) => p === e)) {
         els.push({ id: newElId(), kind: "image", x: e.x, y: e.y, w: e.w, h: e.h, rot: e.rot, opacity: 1, src: `r2:${cover}`, fit: "cover" });
-        changes.add("รูปสินค้า"); continue;
+        changes.add(tr("รูปสินค้า", "product photo")); continue;
       }
       if (cover && e.kind === "shape" && placeholderBoxes.some((p) => sameBox(p, e))) continue;
       if (e.kind === "image") {
         if (to.logoKey && isLogoEl(e, from?.logoKey ?? null) && keyOf(e.src) !== to.logoKey && !e.vec) { els.push({ ...e, src: `r2:${to.logoKey}` }); changes.add("โลโก้"); continue; }
-        if (cover && fromCovers.has(keyOf(e.src)) && keyOf(e.src) !== cover) { els.push({ ...e, src: `r2:${cover}` }); changes.add("รูปสินค้า"); continue; }
+        if (cover && fromCovers.has(keyOf(e.src)) && keyOf(e.src) !== cover) { els.push({ ...e, src: `r2:${cover}` }); changes.add(tr("รูปสินค้า", "product photo")); continue; }
       }
       if (e.kind === "text" && e.text && swaps.length && !PLACEHOLDER_LABELS.has(e.text.trim())) {
         let t = e.text;
@@ -125,9 +126,9 @@ export function fillFromProject(docs: Record<string, CardDoc>, sizes: Pick<Studi
   }
   const pm = priceMap(out, from, to);
   const done = pm.size ? withPriceMap(out, pm) : out;
-  if (pm.size) changes.add("ราคา");
+  if (pm.size) changes.add(tr("ราคา", "price"));
   return { docs: done, changes: [...changes] };
 }
 
 /** สรุปสั้น ๆ ไว้โชว์ในแจ้งผล */
-export const fillSummary = (changes: string[]) => (changes.length ? `เติม ${changes.join(" · ")} ของโปรเจกต์นี้ให้แล้ว` : "");
+export const fillSummary = (changes: string[]) => (changes.length ? tr(`เติม ${changes.join(" · ")} ของโปรเจกต์นี้ให้แล้ว`, `Filled in this project's ${changes.join(" · ")}`) : "");

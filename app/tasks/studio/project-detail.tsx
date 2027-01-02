@@ -33,7 +33,7 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={onBack} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-          <Icon name="arrow-left" /> {t("โปรเจกต์ทั้งหมด", "All projects")}
+          <Icon name="arrow-left" /> {t("โปรเจกต์ทั้งหมด", "Projects")}
         </button>
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-slate-800">{row.name}</h1>
         <ToneChip tone={st.tone}>{t(st.th, st.en)}</ToneChip>
@@ -44,7 +44,7 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
           </>
         )}
         <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-          <Icon name={canEdit ? "pencil" : "eye"} /> {canEdit ? t("แก้ข้อมูล", "Edit details") : t("ดูข้อมูล", "View details")}
+          <Icon name={canEdit ? "pencil" : "eye"} /> {canEdit ? t("แก้ข้อมูล", "Edit details") : t("ดูข้อมูล", "Details")}
         </button>
       </div>
 

@@ -9,6 +9,8 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { STUDIO_EDIT, STUDIO_VIEW } from "@/lib/creative-studio";
 import { DEFAULT_WORDS, TPL_WORDS_KEY, cleanWords, wordsFromConfig, wordsValue, type WordSet } from "@/lib/studio-tpl-words";
+import { reqT, reqLang } from "@/lib/lang-server";
+import { runInLang } from "@/lib/lang";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -20,22 +22,24 @@ async function load() {
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   try { const v = await load(); return NextResponse.json({ data: wordsFromConfig(v), error: null }); }
-  catch { return NextResponse.json({ data: null, error: "โหลดคลังคำไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 }); }
+  catch { return NextResponse.json({ data: null, error: t("โหลดคลังคำไม่สำเร็จ กรุณาลองใหม่", "Could not load the word bank. Please try again") }, { status: 500 }); }
 }
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   let body: { words?: unknown; reset?: unknown };
-  try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 }); }
-  const r = body.reset === true ? { ok: true as const, words: DEFAULT_WORDS } : cleanWords(body.words);
+  try { body = await request.json(); } catch { return NextResponse.json({ error: t("ข้อมูลที่ส่งมาไม่ถูกต้อง", "The data sent is not valid") }, { status: 400 }); }
+  const r = body.reset === true ? { ok: true as const, words: DEFAULT_WORDS } : runInLang(reqLang(request), () => cleanWords(body.words));
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 400 });
   let before: WordSet[];
-  try { before = wordsFromConfig(await load()); } catch { return NextResponse.json({ error: "โหลดคลังคำเดิมไม่ได้ ยังไม่ได้บันทึก ลองใหม่" }, { status: 500 }); }
+  try { before = wordsFromConfig(await load()); } catch { return NextResponse.json({ error: t("โหลดคลังคำเดิมไม่ได้ ยังไม่ได้บันทึก ลองใหม่", "Could not load the current word bank. Nothing was saved. Try again") }, { status: 500 }); }
   const admin = supabaseAdmin();
   const { error } = await admin.from("ui_config").upsert({ key: TPL_WORDS_KEY, value: wordsValue(r.words), updated_at: new Date().toISOString() }, { onConflict: "key" });
-  if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again") }, { status: 500 });
   await writeAuditFor(request, admin, { action: "setting_change", entityType: "ui_config", entityId: null, metadata: { key: TPL_WORDS_KEY, name: "คลังคำเทมเพลต Photoshop", changes: [{ field: "words", label: "สำนวน", old: text(before), new: text(r.words) }] } });
   return NextResponse.json({ data: r.words, error: null });
 }

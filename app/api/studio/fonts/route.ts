@@ -15,6 +15,7 @@ import { STUDIO_EDIT, STUDIO_MANAGE } from "@/lib/creative-studio";
 import { BRAND_FONTS_TABLE, isFontLicense } from "@/lib/creative-studio-type";
 import { fontUsageCounts, guardFontAccess, loadBrandFonts, loadFontFavorites, uploadBrandFont } from "@/lib/brand-fonts-server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -22,6 +23,7 @@ export const revalidate = 0;
 const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardFontAccess(request, "view"); if (denied) return denied;
   const sp = new URL(request.url).searchParams;
   const trash = sp.get("trash") === "1";
@@ -35,16 +37,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ data, can, favorites, usage, error: null });
   } catch (e) {
     console.error("[studio/fonts]", e);
-    return bad("โหลดรายชื่อฟอนต์ไม่สำเร็จ กรุณาลองใหม่", 500);
+    return bad(t("โหลดรายชื่อฟอนต์ไม่สำเร็จ กรุณาลองใหม่", "Could not load the fonts. Please try again"), 500);
   }
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   let form: FormData;
-  try { form = await request.formData(); } catch { return bad("ไฟล์ไม่ถูกต้อง"); }
+  try { form = await request.formData(); } catch { return bad(t("ไฟล์ไม่ถูกต้อง", "The file is not valid")); }
   const file = form.get("file");
-  if (!(file instanceof File)) return bad("ยังไม่ได้เลือกไฟล์ฟอนต์");
+  if (!(file instanceof File)) return bad(t("ยังไม่ได้เลือกไฟล์ฟอนต์", "No font file selected yet"));
   const admin = supabaseAdmin();
   let byName: string | null = null;
   try {
@@ -64,7 +67,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     font_type: str("font_type") ?? undefined,
     license: isFontLicense(lic) ? lic : undefined,
     license_note: str("license_note"),
-  });
+  }, t);
   if (!r.ok) return bad(r.error, r.status);
   await writeAuditFor(request, admin, { action: "create", entityType: BRAND_FONTS_TABLE, entityId: r.font.id, metadata: {
     name: r.font.name, format: r.font.format, size_bytes: r.font.size_bytes, uses: r.font.uses, thai_no_gpos: r.font.thai_no_gpos,

@@ -24,6 +24,7 @@ import { ELEMENT_CATEGORIES, ELEMENT_STYLES, STUDIO_ELEMENT_KEY, elementCategory
 import { FreepikPs } from "./freepik-ps";
 import { studioWrite } from "./use-studio";
 import { useTypeItems } from "./use-type";
+import { tr } from "@/lib/lang";
 
 const img = (key: string, w = 400) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
 type Way = "ai" | "freepik" | "upload" | "library";
@@ -37,7 +38,7 @@ const LINK = "inline-flex items-center gap-1 rounded-lg border border-blue-200 b
 async function sendForm(path: string, form: FormData) {
   const res = await apiFetch(path, { method: "POST", body: form });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.error) throw new Error(j.error || "อัปโหลดไม่สำเร็จ กรุณาลองใหม่");
+  if (!res.ok || j.error) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ กรุณาลองใหม่", "Could not upload. Please try again"));
   return j;
 }
 

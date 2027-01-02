@@ -26,6 +26,7 @@ import {
   type EffectCase, type EffectCaseRow, type EffectGroup, type EffectRead, type EffectVerdict,
 } from "@/lib/creative-studio-effects";
 import { studioWrite } from "../use-studio";
+import { tr } from "@/lib/lang";
 
 type Can = { edit: boolean; manage: boolean; cost: boolean };
 type Payload = { cases: EffectCaseRow[]; reads: EffectRead[]; can: Can; configured: boolean; read_model: string | null; est_thb?: number; compare_models: { id: string; est_thb?: number }[] };
@@ -41,9 +42,9 @@ function useEffects() {
     try {
       const res = await apiFetch("/api/studio/effects");
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Could not load"));
       setD(j.data);
-    } catch (e) { setError((e as Error).message || "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่"); }
+    } catch (e) { setError((e as Error).message || tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Could not load the data. Please try again")); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
   const setCase = (c: EffectCaseRow) => setD((p) => (p ? { ...p, cases: [...p.cases.filter((x) => x.n !== c.n), c] } : p));
@@ -268,8 +269,8 @@ function EffectCard({ c, row, read, can, busy, onFile, onPick, onRemoveImage, on
       <div className="flex items-start gap-2">
         <span className="mt-0.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-100 px-1.5 text-[12px] font-semibold text-slate-700">{c.n}</span>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium leading-snug text-slate-800">{c.th}</div>
-          <div className="text-[12px] text-slate-500">{t("AI ต้องจับได้:", "AI must catch:")} {c.expect}</div>
+          <div className="text-sm font-medium leading-snug text-slate-800">{t(c.th, c.en)}</div>
+          <div className="text-[12px] text-slate-500">{t("AI ต้องจับได้:", "AI must catch:")} {t(c.expect, c.expect_en)}</div>
         </div>
       </div>
 
@@ -277,7 +278,7 @@ function EffectCard({ c, row, read, can, busy, onFile, onPick, onRemoveImage, on
         <FileDropHint show={drop.over === `c${c.n}`} label={t("วางรูปที่นี่", "Drop image here")} />
         {row?.r2_key ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={img(row.r2_key)} alt={c.th} className="h-full w-full object-contain" loading="lazy" />
+          <img src={img(row.r2_key)} alt={t(c.th, c.en)} className="h-full w-full object-contain" loading="lazy" />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center text-[12px] text-slate-500">
             <Icon name="photo" />
@@ -340,9 +341,9 @@ function ReadDetail({ c, read, onClose }: { c: EffectCase; read: EffectRead; onC
   const t = useT();
   const r = read.result;
   return (
-    <ERPModal open onClose={onClose} title={t(`ผล AI อ่าน — ข้อ ${c.n} ${c.th}`, `AI read — #${c.n}`)} size="md">
+    <ERPModal open onClose={onClose} title={t(`ผล AI อ่าน — ข้อ ${c.n} ${c.th}`, `AI read — #${c.n} ${c.en}`)} size="md">
       <div className="space-y-3 text-sm">
-        <div className="rounded-lg bg-slate-50 p-2 text-[13px]"><b>{t("ต้องจับได้:", "Must catch:")}</b> {c.expect}</div>
+        <div className="rounded-lg bg-slate-50 p-2 text-[13px]"><b>{t("ต้องจับได้:", "Must catch:")}</b> {t(c.expect, c.expect_en)}</div>
         {r.palette.length > 0 && <div className="flex flex-wrap gap-1">{r.palette.map((p) => <span key={p.hex} className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[12px]"><i className="inline-block h-3 w-3 rounded" style={{ background: p.hex }} />{p.name || p.hex}</span>)}</div>}
         <div>
           <div className="mb-1 font-medium text-slate-700">{t(`กล่องที่เจอ (${r.zones.length})`, `Zones found (${r.zones.length})`)}</div>
@@ -433,7 +434,7 @@ function TrashModal({ onClose, onRestored }: { onClose: () => void; onRestored: 
           {list.map((r) => (
             <li key={r.id} className="flex items-center gap-2 py-2 text-sm">
               <span className="font-medium">#{r.n}</span>
-              <span className="min-w-0 flex-1 truncate text-slate-500">{EFFECT_CASES[r.n - 1]?.th} · {r.model} · {finalPass(r) ? t("ผ่าน", "Pass") : t("พลาด", "Fail")}</span>
+              <span className="min-w-0 flex-1 truncate text-slate-500">{t(EFFECT_CASES[r.n - 1]?.th ?? "", EFFECT_CASES[r.n - 1]?.en ?? "")} · {r.model} · {finalPass(r) ? t("ผ่าน", "Pass") : t("พลาด", "Fail")}</span>
               <button type="button" className={SM} onClick={() => void restore(r)}><Icon name="arrow-back-up" /> {t("กู้คืน", "Restore")}</button>
             </li>
           ))}

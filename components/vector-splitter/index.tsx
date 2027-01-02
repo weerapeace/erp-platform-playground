@@ -47,6 +47,7 @@ import {
   QueueStrip, QueueWaitModal, QueueResultModal, finalizePsdPieces, itemOfAsset, itemOfFile, loadCarry, saveCarry, useQueueFetcher,
   type QItem, type SplitCarry,
 } from "./queue";
+import { tr } from "@/lib/lang";
 
 const PsdSplitterModal = dynamic(() => import("@/components/psd-splitter").then((m) => m.PsdSplitterModal), { ssr: false });
 const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
@@ -101,7 +102,7 @@ export function VectorSplitterModal(props: SplitterProps) {
   let body: React.ReactNode;
   if (finished) {
     body = <QueueResultModal results={results} setResults={setResults} queue={queue} onMore={reset} onDone={() => props.onDone(saved)}
-      notice={driveOff ? <p className="mb-2 text-[12px] text-amber-700 bg-amber-50 rounded-lg px-3 py-2">ยังไม่ได้ต่อ Google Drive ของบริษัท — PNG เก็บในคลังอย่างเดียว</p> : null} />;
+      notice={driveOff ? <p className="mb-2 text-[12px] text-amber-700 bg-amber-50 rounded-lg px-3 py-2">{tr("ยังไม่ได้ต่อ Google Drive ของบริษัท — PNG เก็บในคลังอย่างเดียว", "The company Google Drive is not connected yet — PNGs are kept in the library only")}</p> : null} />;
   } else if (cur && cur.state !== "ready") {
     body = <QueueWaitModal queue={queue} current={idx} onClose={props.onClose}
       onSkip={() => { update(cur.key, { state: "skip" }); advance(); }} onLocalFile={replaceCurrent} />;
@@ -124,7 +125,7 @@ export function VectorSplitterModal(props: SplitterProps) {
       {body}
       {picker && (
         <AssetPicker open multiple splitSources onClose={() => setPicker(false)} onSelect={pickLibrary}
-          title="เลือกไฟล์ออกแบบจากคลังไฟล์กลาง (ai · eps · pdf · svg · psd)" contextLabel="ไฟล์ใน Google Drive ระบบดึงมาเอง · เลือกหลายไฟล์ได้" />
+          title={tr("เลือกไฟล์ออกแบบจากคลังไฟล์กลาง (ai · eps · pdf · svg · psd)", "Pick a design file from the main library (ai · eps · pdf · svg · psd)")} contextLabel={tr("ไฟล์ใน Google Drive ระบบดึงมาเอง · เลือกหลายไฟล์ได้", "Files in Google Drive are fetched for you · several files can be picked")} />
       )}
     </>
   );
@@ -536,7 +537,7 @@ function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, 
             <div className="flex flex-wrap items-center gap-1.5 mb-2">
               <span className="text-[12px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 truncate max-w-[220px]" title={file.name}>📄 {file.name}</span>
               {source && <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{source.source.kind === "drive" ? t("จาก Google Drive", "from Google Drive") : t("จากคลัง", "from library")}</span>}
-              {source?.asset.split_at && <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700" title={new Date(source.asset.split_at).toLocaleString("th-TH")}>{t("เคยแยกชิ้นแล้ว — แยกซ้ำได้", "Split before — can split again")}</span>}
+              {source?.asset.split_at && <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700" title={new Date(source.asset.split_at).toLocaleString(tr("th-TH", "en-GB"))}>{t("เคยแยกชิ้นแล้ว — แยกซ้ำได้", "Split before — can split again")}</span>}
               {src && src.pages > 1 && (
                 <select value={src.page} onChange={(e) => void loadFile(file, Number(e.target.value))} className="h-7 text-[12px] border border-slate-200 rounded">
                   {Array.from({ length: src.pages }, (_, i) => <option key={i} value={i + 1}>{t("หน้า", "Page")} {i + 1}</option>)}

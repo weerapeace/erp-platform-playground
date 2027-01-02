@@ -7,6 +7,7 @@
 import { isUuid } from "@/lib/creative-studio";
 import { typeStyle } from "@/lib/creative-studio-type";
 import { artStyle, cleanDecor } from "@/lib/studio-lettering-styles";
+import { tr } from "@/lib/lang";
 
 export const LETTERINGS_TABLE = "studio_letterings";
 export const LETTERING_R2_PREFIX = "studio/lettering/";
@@ -113,13 +114,13 @@ const line = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]
 export type LetteringInput = { line1: string; line2: string; style_key: string; color: string; decor: string | null };
 export function cleanLettering(body: Record<string, unknown>): { ok: true; input: LetteringInput } | { ok: false; error: string } {
   const line1 = line(body.line1), line2 = line(body.line2);
-  if (!line1 && !line2) return { ok: false, error: "พิมพ์คำอย่างน้อย 1 บรรทัดก่อน" };
+  if (!line1 && !line2) return { ok: false, error: tr("พิมพ์คำอย่างน้อย 1 บรรทัดก่อน", "Type at least 1 line first") };
   return { ok: true, input: { line1, line2, style_key: artStyle(body.style_key)?.key ?? letteringStyle(body.style_key).key, color: cleanLetteringColor(body.color), decor: cleanDecor(body.decor) } };
 }
 /** คำ + สไตล์ของรูปที่ AI วาด (สไตล์ชุดเดียวกับตัวหนังสือศิลป์ในโปรเจกต์) */
 export function cleanHero(body: Record<string, unknown>): { ok: true; input: { line1: string; line2: string; style_key: string | null } } | { ok: false; error: string } {
   const line1 = line(body.line1), line2 = line(body.line2);
-  if (!line1 && !line2) return { ok: false, error: "พิมพ์คำที่จะให้วาดก่อน" };
+  if (!line1 && !line2) return { ok: false, error: tr("พิมพ์คำที่จะให้วาดก่อน", "Type the words to draw first") };
   return { ok: true, input: { line1, line2, style_key: typeStyle(typeof body.style_key === "string" ? body.style_key : null)?.key ?? null } };
 }
 /** ขนาดจริงของไฟล์ PNG (ไม่เชื่อค่าที่เบราว์เซอร์ส่งมา) · ไม่ใช่ PNG = null */

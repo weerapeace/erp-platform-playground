@@ -26,6 +26,7 @@ import { Icon } from "@/components/icon";
 import { useCanHover } from "@/lib/use-can-hover";
 import dynamic from "next/dynamic";
 import { prepareResizedImage } from "@/components/image-attach";
+import { tr } from "@/lib/lang";
 // ป๊อปครอป / ดัดให้ตรง / กล้องในเว็บ โหลดตอนเปิดใช้ครั้งแรก — ไม่ถ่วงทุกหน้าที่มีช่องอัปรูป (ลดขนาดโค้ด 2026-11-21)
 const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 const StraightenModal = dynamic(() => import("./straighten-modal").then((m) => m.StraightenModal), { ssr: false });
@@ -126,7 +127,7 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
     if (i < 0) return;
     const it = tray[i];
     setTray((t) => t.filter((x) => x.id !== id));
-    toast.undo("เอารูปออกแล้ว", () => setTray((t) => { const n = [...t]; n.splice(Math.min(i, n.length), 0, it); return n; }));
+    toast.undo(tr("เอารูปออกแล้ว", "Photo removed"), () => setTray((t) => { const n = [...t]; n.splice(Math.min(i, n.length), 0, it); return n; }));
   };
   const replaceItem = (id: string, blob: Blob) => {
     setTray((t) => t.map((x) => {
@@ -154,22 +155,22 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
         onChange={async (e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) await onFilesRef.current(await shrink(f, maxSide)); }} />
       {relayOpen && <PhoneRelayModal open onClose={() => setRelayOpen(false)} zIndex={zIndex} onFiles={(fs) => { setRelayOpen(false); addToTray(fs, "web"); }} />}
       <WebCameraModal open={webOpen} onClose={() => setWebOpen(false)} multiple={multiple} initialFacing={facing} zIndex={zIndex} onShots={(fs) => addToTray(fs, "web")} />
-      <ERPModal open={trayOpen} onClose={closeTray} title={`ตรวจรูปก่อนใส่ (${tray.length})`} size="lg" loading={sending} zIndex={zIndex}
+      <ERPModal open={trayOpen} onClose={closeTray} title={tr(`ตรวจรูปก่อนใส่ (${tray.length})`, `Check photos before adding (${tray.length})`)} size="lg" loading={sending} zIndex={zIndex}
         hasUnsavedChanges={tray.length > 0} closeOnBackdrop={false}
-        description="ครอป หมุน หรือดัดรูปเอียงให้ตรงได้ก่อน — กด ใส่รูป แล้วระบบย่อรูปให้อัตโนมัติก่อนส่ง"
+        description={tr("ครอป หมุน หรือดัดรูปเอียงให้ตรงได้ก่อน — กด ใส่รูป แล้วระบบย่อรูปให้อัตโนมัติก่อนส่ง", "Crop, rotate or straighten first — press Add and the photos are reduced before sending")}
         footer={
           <div className="flex items-center justify-between w-full gap-2 flex-wrap">
             <button type="button" onClick={again} disabled={sending}
-              className="h-10 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50"><Icon name="camera" /> {multiple ? "ถ่ายอีกรูป" : "ถ่ายใหม่"}</button>
+              className="h-10 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50"><Icon name="camera" /> {multiple ? tr("ถ่ายอีกรูป", "Take another") : tr("ถ่ายใหม่", "Retake")}</button>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={closeTray} className="h-10 px-3 text-sm rounded-lg text-slate-600 hover:bg-slate-100">ยกเลิก</button>
+              <button type="button" onClick={closeTray} className="h-10 px-3 text-sm rounded-lg text-slate-600 hover:bg-slate-100">{tr("ยกเลิก", "Cancel")}</button>
               <button type="button" onClick={() => void send()} disabled={sending || !tray.length}
-                className="h-10 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{sending ? "กำลังย่อรูป…" : `ใส่ ${tray.length} รูป`}</button>
+                className="h-10 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{sending ? tr("กำลังย่อรูป…", "Reducing photos…") : tr(`ใส่ ${tray.length} รูป`, `Add ${tray.length} photo(s)`)}</button>
             </div>
           </div>
         }>
         {tray.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-400">ยังไม่มีรูป — กด ถ่ายอีกรูป</p>
+          <p className="py-8 text-center text-sm text-slate-400">{tr("ยังไม่มีรูป — กด ถ่ายอีกรูป", "No photos yet — press Take another")}</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {tray.map((t, i) => (
@@ -177,12 +178,12 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
                 <div className="relative bg-slate-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={t.url} alt="" className="w-full h-48 object-contain" />
-                  <span className="absolute left-1.5 top-1.5 text-[11px] px-1.5 rounded bg-slate-900/70 text-white">รูป {i + 1}</span>
+                  <span className="absolute left-1.5 top-1.5 text-[11px] px-1.5 rounded bg-slate-900/70 text-white">{tr("รูป", "Photo")} {i + 1}</span>
                 </div>
                 <div className="flex items-center gap-1 p-1.5">
                   <button type="button" onClick={() => setCropId(t.id)} className="flex-1 h-9 text-[12.5px] rounded-md border border-slate-200 hover:bg-slate-50">{tt("แต่งรูป (ครอป · หมุน)", "Edit (crop · rotate)")}</button>
-                  <button type="button" onClick={() => setStraightId(t.id)} className="flex-1 h-9 text-[12.5px] rounded-md border border-slate-200 hover:bg-slate-50">ดัดให้ตรง</button>
-                  <button type="button" onClick={() => removeItem(t.id)} aria-label="เอารูปนี้ออก" className="w-9 h-9 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50"><Icon name="delete" /></button>
+                  <button type="button" onClick={() => setStraightId(t.id)} className="flex-1 h-9 text-[12.5px] rounded-md border border-slate-200 hover:bg-slate-50">{tr("ดัดให้ตรง", "Straighten")}</button>
+                  <button type="button" onClick={() => removeItem(t.id)} aria-label={tr("เอารูปนี้ออก", "Remove this photo")} className="w-9 h-9 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50"><Icon name="delete" /></button>
                 </div>
               </div>
             ))}
@@ -226,7 +227,7 @@ export function toFileList(files: File[]): FileList {
 }
 
 /** ปุ่มถ่ายรูป/เลือกจากคลัง (เฉพาะจอสัมผัส) · PC มีเว็บแคม = ลิงก์เล็ก · PC ไม่มี = ไม่โชว์อะไร */
-export function PhotoCaptureButtons({ capture, size = "md", libraryLabel = "เลือกจากคลัง", onLibrary, webLink = true, className = "" }: {
+export function PhotoCaptureButtons({ capture, size = "md", libraryLabel = tr("เลือกจากคลัง", "Pick from library"), onLibrary, webLink = true, className = "" }: {
   capture: PhotoCaptureApi;
   size?: "sm" | "md";
   libraryLabel?: string;
@@ -241,7 +242,7 @@ export function PhotoCaptureButtons({ capture, size = "md", libraryLabel = "เ�
     if (!capture.hasWebcam || !webLink) return null;
     return (
       <button type="button" onClick={stop(capture.openWebCamera)} className={`text-[11px] text-slate-500 underline hover:text-blue-700 ${className}`}>
-        <Icon name="camera" /> ถ่ายจากเว็บแคม
+        <Icon name="camera" /> {tr("ถ่ายจากเว็บแคม", "Use webcam")}
       </button>
     );
   }
@@ -250,13 +251,13 @@ export function PhotoCaptureButtons({ capture, size = "md", libraryLabel = "เ�
     <div className={className} onClick={(e) => e.stopPropagation()}>
       <div className="grid grid-cols-2 gap-2">
         <button type="button" onClick={stop(capture.openCamera)}
-          className={`${h} inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 text-white font-medium active:bg-blue-700`}><Icon name="camera" /> ถ่ายรูป</button>
+          className={`${h} inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 text-white font-medium active:bg-blue-700`}><Icon name="camera" /> {tr("ถ่ายรูป", "Take photo")}</button>
         <button type="button" onClick={stop(onLibrary ?? capture.openLibrary)}
           className={`${h} inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium active:bg-slate-50`}><Icon name="image" /> {libraryLabel}</button>
       </div>
       {webLink && (
         <button type="button" onClick={stop(capture.openWebCamera)} className="mt-1.5 text-[11px] text-slate-500 underline">
-          หรือใช้กล้องในเว็บ (มีเส้นช่วยถ่ายตรง · ถ่ายต่อเนื่อง)
+          {tr("หรือใช้กล้องในเว็บ (มีเส้นช่วยถ่ายตรง · ถ่ายต่อเนื่อง)", "Or use the in-page camera (straight guide lines · several shots in a row)")}
         </button>
       )}
     </div>
@@ -274,7 +275,7 @@ export function PhotoCapture(props: PhotoCaptureOptions & { size?: "sm" | "md"; 
  * กด = เปิดกล้องของเครื่อง → ถาดตรวจรูป (ครอป/ดัดให้ตรง/ถ่ายต่อ) → onFiles
  * pc = โชว์บน PC ด้วย (2026-12-01): "เปิดกล้อง" = เว็บแคม (ไม่มีกล้อง → เปิด QR ถ่ายจากมือถือแทน) + ปุ่ม "ถ่ายจากมือถือ"
  */
-export function CameraButton({ className = "", label = "ถ่ายรูป", pc = false, ...o }: PhotoCaptureOptions & { className?: string; label?: string; pc?: boolean }) {
+export function CameraButton({ className = "", label = tr("ถ่ายรูป", "Take photo"), pc = false, ...o }: PhotoCaptureOptions & { className?: string; label?: string; pc?: boolean }) {
   const cap = usePhotoCapture(o);
   const toast = useToast();
   if (!cap.touch) {
@@ -283,12 +284,12 @@ export function CameraButton({ className = "", label = "ถ่ายรูป", 
     return (
       <>
         <button type="button" disabled={o.disabled} className={cls}
-          onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (cap.hasWebcam) cap.openWebCamera(); else { toast.info("ไม่พบกล้องในเครื่องนี้ — สแกน QR ถ่ายจากมือถือแทน"); cap.openPhoneRelay(); } }}>
-          <Icon name="camera" /> เปิดกล้อง
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (cap.hasWebcam) cap.openWebCamera(); else { toast.info(tr("ไม่พบกล้องในเครื่องนี้ — สแกน QR ถ่ายจากมือถือแทน", "No camera on this device — scan the QR to use your phone")); cap.openPhoneRelay(); } }}>
+          <Icon name="camera" /> {tr("เปิดกล้อง", "Open camera")}
         </button>
-        <button type="button" disabled={o.disabled} title="สแกน QR ด้วยมือถือ ถ่ายแล้วรูปเด้งมาจอนี้" className={cls}
+        <button type="button" disabled={o.disabled} title={tr("สแกน QR ด้วยมือถือ ถ่ายแล้วรูปเด้งมาจอนี้", "Scan the QR with your phone; photos appear on this screen")} className={cls}
           onClick={(e) => { e.preventDefault(); e.stopPropagation(); cap.openPhoneRelay(); }}>
-          <Icon name="qrcode" /> ถ่ายจากมือถือ
+          <Icon name="qrcode" /> {tr("ถ่ายจากมือถือ", "Use phone camera")}
         </button>
         {cap.ui}
       </>

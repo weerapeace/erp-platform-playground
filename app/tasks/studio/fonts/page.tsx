@@ -29,7 +29,7 @@ function FontLibraryPage() {
         <h2 className="mb-2 text-[15px] font-medium text-slate-800">{t("ฟอนต์ในระบบ", "Fonts in the system")} <span className="text-[12px] font-normal text-slate-500">({api.fonts.length})</span></h2>
         <FontRegistry api={api} phone={phone} full />
       </section>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <section className={sec}>
           <h2 className="mb-2 text-[15px] font-medium text-slate-800">{t("เพิ่มฟอนต์ฟรีจาก Google Fonts (ภาษาไทย)", "Add free Google Fonts (Thai)")}</h2>
           <GoogleFontPicker api={api} />

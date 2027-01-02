@@ -5,6 +5,7 @@
 // ============================================================
 import { extractColors } from "@/lib/creative-studio-palette";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { tr } from "@/lib/lang";
 
 /** สีหลักของรูป (r2 key) — k = จำนวนสีที่อยากได้ (ค่าเริ่มต้น 6) */
 export async function colorsFromImage(key: string, k = 6): Promise<string[]> {
@@ -12,7 +13,7 @@ export async function colorsFromImage(key: string, k = 6): Promise<string[]> {
   if (!url) return [];
   const img = new Image();
   img.crossOrigin = "anonymous";
-  await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error("โหลดรูปไม่ได้")); img.src = url; });
+  await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error(tr("โหลดรูปไม่ได้", "Could not load the image"))); img.src = url; });
   const s = Math.min(1, 160 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));

@@ -20,8 +20,10 @@ export const TONES: readonly Tone[] = ["danger", "warning", "success", "info", "
 export type ToneStyle = {
   /** ชื่อเรียกสั้น ๆ (ป้ายในการ์ดงาน) */
   label: string;
+  label_en: string;
   /** ความหมาย (คำอธิบายในคู่มือ/หน้า legend) */
   meaning: string;
+  meaning_en: string;
   /** ชิปเล็ก: พื้น + ตัวอักษร + เส้นขอบ */
   chip: string;
   /** การ์ด/แถบ: พื้น + เส้นขอบ + ตัวอักษร (เข้มกว่าชิปเล็กน้อย) */
@@ -33,11 +35,11 @@ export type ToneStyle = {
 };
 
 export const TONE_STYLE: Record<Tone, ToneStyle> = {
-  danger:  { label: "ด่วน",   meaning: "ด่วน / ผิดพลาด / เลยกำหนด",  chip: "bg-red-50 text-red-700 border-red-200",                    card: "border-red-200 bg-red-50 text-red-800",                    text: "text-red-600",          dot: "bg-red-500" },
-  warning: { label: "เตือน",  meaning: "รอ / เตือน / ใกล้หมด",        chip: "bg-amber-50 text-amber-800 border-amber-200",              card: "border-amber-200 bg-amber-50 text-amber-800",              text: "text-amber-600",        dot: "bg-amber-500" },
-  success: { label: "เรียบร้อย", meaning: "เสร็จ / ส่งแล้ว / ปกติ",     chip: "bg-emerald-50 text-emerald-700 border-emerald-200",        card: "border-emerald-200 bg-emerald-50 text-emerald-800",        text: "text-emerald-600",      dot: "bg-emerald-500" },
-  info:    { label: "ข้อมูล", meaning: "กำลังทำ / ใหม่ / ข้อมูล",     chip: "bg-status-blue-50 text-status-blue-700 border-status-blue-200", card: "border-status-blue-200 bg-status-blue-50 text-status-blue-800", text: "text-status-blue-600", dot: "bg-status-blue-500" },
-  neutral: { label: "ทั่วไป", meaning: "ปิด / เก็บแล้ว / ทั่วไป",      chip: "bg-slate-100 text-slate-600 border-slate-200",             card: "border-slate-200 bg-slate-50 text-slate-700",              text: "text-slate-700",        dot: "bg-slate-400" },
+  danger:  { label: "ด่วน", label_en: "Urgent",   meaning: "ด่วน / ผิดพลาด / เลยกำหนด", meaning_en: "Urgent / error / overdue",  chip: "bg-red-50 text-red-700 border-red-200",                    card: "border-red-200 bg-red-50 text-red-800",                    text: "text-red-600",          dot: "bg-red-500" },
+  warning: { label: "เตือน", label_en: "Warning",  meaning: "รอ / เตือน / ใกล้หมด", meaning_en: "Waiting / warning / running low",        chip: "bg-amber-50 text-amber-800 border-amber-200",              card: "border-amber-200 bg-amber-50 text-amber-800",              text: "text-amber-600",        dot: "bg-amber-500" },
+  success: { label: "เรียบร้อย", label_en: "Done", meaning: "เสร็จ / ส่งแล้ว / ปกติ", meaning_en: "Done / sent / normal",     chip: "bg-emerald-50 text-emerald-700 border-emerald-200",        card: "border-emerald-200 bg-emerald-50 text-emerald-800",        text: "text-emerald-600",      dot: "bg-emerald-500" },
+  info:    { label: "ข้อมูล", label_en: "Info", meaning: "กำลังทำ / ใหม่ / ข้อมูล", meaning_en: "In progress / new / info",     chip: "bg-status-blue-50 text-status-blue-700 border-status-blue-200", card: "border-status-blue-200 bg-status-blue-50 text-status-blue-800", text: "text-status-blue-600", dot: "bg-status-blue-500" },
+  neutral: { label: "ทั่วไป", label_en: "General", meaning: "ปิด / เก็บแล้ว / ทั่วไป", meaning_en: "Closed / archived / general",      chip: "bg-slate-100 text-slate-600 border-slate-200",             card: "border-slate-200 bg-slate-50 text-slate-700",              text: "text-slate-700",        dot: "bg-slate-400" },
 };
 
 export const isTone = (v: unknown): v is Tone => typeof v === "string" && (TONES as readonly string[]).includes(v);

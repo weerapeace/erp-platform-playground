@@ -32,6 +32,7 @@ import {
 } from "@/lib/brand-fonts-catalog";
 import { studioWrite } from "./use-studio";
 import { useBrandFonts } from "./use-type";
+import { tr } from "@/lib/lang";
 
 const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const card = "rounded-xl border border-slate-200 bg-white p-3";
@@ -40,12 +41,12 @@ const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
 async function sendForm(path: string, form: FormData) {
   const res = await apiFetch(path, { method: "POST", body: form });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.error) throw new Error(j.error || "อัปโหลดไม่สำเร็จ กรุณาลองใหม่");
+  if (!res.ok || j.error) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ กรุณาลองใหม่", "Could not upload. Please try again"));
   return j;
 }
 async function fontBytes(id: string): Promise<Uint8Array> {
   const res = await apiFetch(`/api/order-gift-cards/fonts/${id}`);
-  if (!res.ok) throw new Error("โหลดไฟล์ฟอนต์ไม่สำเร็จ");
+  if (!res.ok) throw new Error(tr("โหลดไฟล์ฟอนต์ไม่สำเร็จ", "Could not load the font file"));
   return new Uint8Array(await res.arrayBuffer());
 }
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "font";
@@ -179,7 +180,7 @@ export function FontRegistry({ api, phone, full = false, fullHref = "/tasks/stud
             </div>
           )}
           {api.loading ? <LoadingState rows={2} /> : api.error ? <ErrorState title={t("โหลดฟอนต์ไม่ได้", "Couldn't load fonts")} hint={api.error} onRetry={() => void api.reload()} /> : (
-            <ul className={full ? "grid gap-1.5 sm:grid-cols-2" : "max-h-[360px] space-y-1 overflow-auto"}>
+            <ul className={full ? "grid grid-cols-1 gap-1.5 sm:grid-cols-2" : "max-h-[360px] space-y-1 overflow-auto"}>
               {!list.length && <li className="py-2 text-center text-[12px] text-slate-500">{trash ? t("ถังขยะว่าง", "Trash is empty") : q ? t("ไม่พบฟอนต์ที่ค้น", "No fonts match") : t("ยังไม่มีฟอนต์แบรนด์ — อัปโหลด หรือเพิ่มจาก Google Fonts", "No brand fonts yet — upload or add from Google Fonts")}</li>}
               {list.map((f) => {
                 const lic = licenseInfo(f.license);
@@ -261,11 +262,11 @@ export function GoogleFontPicker({ api }: { api: ReturnType<typeof useBrandFonts
         <span className="ml-auto text-[11px] text-slate-500">{GOOGLE_THAI_FONTS.length} {t("ตระกูล · ฟรี ใช้ขายได้ (OFL)", "families · free, commercial OK (OFL)")}</span>
       </div>
       {busy && <UploadProgress {...busy} />}
-      <ul className="grid gap-1.5 sm:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
         {fonts.map((f) => (
           <li key={f.dir} className="rounded-lg border border-slate-200 px-2 py-1.5">
             <div className="flex items-baseline gap-2">
-              <span className="truncate text-[17px] text-slate-800" style={{ fontFamily: `'${f.family}', sans-serif` }}>{f.family} · {f.th} กขค</span>
+              <span className="truncate text-[17px] text-slate-800" style={{ fontFamily: `'${f.family}', sans-serif` }}>{f.family}{t(` · ${f.th}`, "")} กขค</span>
               {f.variable && <span className="text-[10px] text-slate-400">{t("ปรับน้ำหนักได้", "variable")}</span>}
             </div>
             <div className="mt-1 flex flex-wrap gap-1">

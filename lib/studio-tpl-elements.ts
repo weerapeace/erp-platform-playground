@@ -7,6 +7,7 @@ import { DECORS, isDecor } from "@/lib/studio-lettering-styles";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { isTypeKey, typeOf, typeTag, typeUrl } from "@/lib/studio-type-art";
 import { cleanFxPart, shrinkBox, type BakedFrom, type PhotoLook } from "@/lib/studio-tpl-fx";
+import { tr } from "@/lib/lang";
 
 export const ELEMENT_MAX = 20;
 /** จุดกลาง x/y และความกว้าง w เป็นสัดส่วนของแผ่น · rot = องศา ตามเข็ม · back = อยู่หลังรูปในช่อง */
@@ -33,13 +34,13 @@ export const cleanPos = (v: Partial<Record<keyof ElementPos, unknown>>): Element
 /** ชิ้นส่วนที่มากับงาน · ข้อมูลผิด = ข้อความให้ผู้ใช้ */
 export function cleanElements(raw: unknown, safeKey: (k: string) => boolean): { ok: true; elements: JobElement[] } | { ok: false; error: string } {
   if (raw == null) return { ok: true, elements: [] };
-  if (!Array.isArray(raw)) return { ok: false, error: "ข้อมูลชิ้นส่วนไม่ถูกต้อง" };
-  if (raw.length > ELEMENT_MAX) return { ok: false, error: `วางชิ้นส่วนได้ไม่เกิน ${ELEMENT_MAX} ชิ้น` };
+  if (!Array.isArray(raw)) return { ok: false, error: tr("ข้อมูลชิ้นส่วนไม่ถูกต้อง", "The element data is not valid") };
+  if (raw.length > ELEMENT_MAX) return { ok: false, error: tr(`วางชิ้นส่วนได้ไม่เกิน ${ELEMENT_MAX} ชิ้น`, `Up to ${ELEMENT_MAX} elements can be placed`) };
   const out: JobElement[] = [];
   for (const it of raw) {
     const o = (it ?? {}) as Record<string, unknown>, id = String(o.id ?? ""), key = typeof o.key === "string" ? o.key : "";
-    if (!/^[a-z0-9]{1,16}$/.test(id) || out.some((x) => x.id === id)) return { ok: false, error: "รหัสชิ้นส่วนไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง" };
-    if (!decorOf(key) && (key.startsWith("drive:") || key.startsWith(DECOR) || !safeKey(key))) return { ok: false, error: "ชิ้นส่วนบางชิ้นใช้ไม่ได้ ลบแล้วเลือกใหม่จากคลัง" };
+    if (!/^[a-z0-9]{1,16}$/.test(id) || out.some((x) => x.id === id)) return { ok: false, error: tr("รหัสชิ้นส่วนไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง", "An element code is not valid. Reload the page and try again") };
+    if (!decorOf(key) && (key.startsWith("drive:") || key.startsWith(DECOR) || !safeKey(key))) return { ok: false, error: tr("ชิ้นส่วนบางชิ้นใช้ไม่ได้ ลบแล้วเลือกใหม่จากคลัง", "Some elements cannot be used. Delete them and pick again from the library") };
     out.push({ id, key, label: String(o.label ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80), ratio: r5(num(o.ratio, 0.05, 20, 1)), opacity: Math.round(num(o.opacity, 5, 100, 100)), flip: o.flip === true, back: o.back === true, ...typeTag(o.type), ...cleanFxPart(o, (k) => !!decorOf(k) || (!k.startsWith(DECOR) && safeKey(k))), ...cleanPos(o) });
   }
   return { ok: true, elements: out };

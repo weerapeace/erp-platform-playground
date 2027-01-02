@@ -4,6 +4,8 @@
 // ห้ามจัดรูปแบบวันที่เองในแต่ละหน้า — ให้เรียก formatDate / formatDateTime จากที่นี่
 // ============================================================
 
+import { tr } from "@/lib/lang";
+
 /** แปลงค่าวันที่ (ISO string / Date / null) → "DD/MM/YYYY". คืน "" ถ้าว่าง */
 export function formatDate(value: unknown): string {
   if (value == null || value === "") return "";
@@ -60,9 +62,9 @@ export function endOfMonthYmd(ymd: string): string {
 export function dateShortcuts(now: Date = new Date()): { key: string; label: string; ymd: string }[] {
   const today = todayBangkok(now);
   return [
-    { key: "today", label: "วันนี้", ymd: today },
-    { key: "tomorrow", label: "พรุ่งนี้", ymd: addDaysYmd(today, 1) },
-    { key: "plus7", label: "+7 วัน", ymd: addDaysYmd(today, 7) },
-    { key: "eom", label: "สิ้นเดือน", ymd: endOfMonthYmd(today) },
+    { key: "today", label: tr("วันนี้", "Today"), ymd: today },
+    { key: "tomorrow", label: tr("พรุ่งนี้", "Tomorrow"), ymd: addDaysYmd(today, 1) },
+    { key: "plus7", label: tr("+7 วัน", "+7 days"), ymd: addDaysYmd(today, 7) },
+    { key: "eom", label: tr("สิ้นเดือน", "End of month"), ymd: endOfMonthYmd(today) },
   ];
 }

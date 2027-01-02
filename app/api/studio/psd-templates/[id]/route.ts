@@ -14,6 +14,8 @@ import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from 
 import { PSD_JOBS_TABLE, PSD_TEMPLATES_TABLE, cleanTplEdit } from "@/lib/studio-psd-templates";
 import { finishSizeRequests, reopenSizeRequests } from "@/lib/studio-size-requests-server";
 import { loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
+import { reqT, reqLang } from "@/lib/lang-server";
+import { runInLang } from "@/lib/lang";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
@@ -26,25 +28,26 @@ async function load(ctx: Ctx) {
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const before = await load(ctx);
-  if (!before) return bad("ไม่พบเทมเพลตนี้", 404);
+  if (!before) return bad(t("ไม่พบเทมเพลตนี้", "Template not found"), 404);
   let body: Record<string, unknown>;
-  try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  try { body = await request.json(); } catch { return bad(t("ข้อมูลที่ส่งมาไม่ถูกต้อง", "The data sent is not valid")); }
   const action = body.action == null ? "update" : String(body.action);
-  if (!["update", "approve", "unpublish", "restore"].includes(action)) return bad("ไม่รู้จักคำสั่งนี้");
+  if (!["update", "approve", "unpublish", "restore"].includes(action)) return bad(t("ไม่รู้จักคำสั่งนี้", "Unknown command"));
   const need = action === "approve" || action === "unpublish" ? STUDIO_APPROVE : STUDIO_EDIT;
-  if (!(await apiCan(request, need))) return bad(need === STUDIO_APPROVE ? "เปิดใช้เทมเพลตได้เฉพาะคนที่มีสิทธิ์อนุมัติ" : "ไม่มีสิทธิ์แก้เทมเพลต", 403);
+  if (!(await apiCan(request, need))) return bad(need === STUDIO_APPROVE ? t("เปิดใช้เทมเพลตได้เฉพาะคนที่มีสิทธิ์อนุมัติ", "Only people who can approve may turn templates on") : t("ไม่มีสิทธิ์แก้เทมเพลต", "You do not have permission to edit templates"), 403);
   const admin = supabaseAdmin(), id = before.id as string, now = new Date().toISOString();
-  if (action !== "restore" && !before.is_active) return bad("เทมเพลตนี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+  if (action !== "restore" && !before.is_active) return bad(t("เทมเพลตนี้อยู่ในถังขยะ — กู้คืนก่อน", "This template is in the trash — restore it first"), 409);
   let patch: Record<string, unknown>;
   if (action === "approve") patch = { status: "live", approved_by: await requestUserId(request), approved_at: now };
   else if (action === "unpublish") patch = { status: "draft", approved_by: null, approved_at: null };
   else if (action === "restore") patch = { is_active: true, deleted_at: null, status: "draft", approved_by: null, approved_at: null };
-  else { const r = cleanTplEdit(body); if (!r.ok) return bad(r.error); patch = r.patch; }
-  if (!Object.keys(patch).length) return bad("ไม่มีอะไรให้บันทึก");
+  else { const r = runInLang(reqLang(request), () => cleanTplEdit(body)); if (!r.ok) return bad(r.error); patch = r.patch; }
+  if (!Object.keys(patch).length) return bad(t("ไม่มีอะไรให้บันทึก", "Nothing to save"));
   const { error } = await admin.from(PSD_TEMPLATES_TABLE).update({ ...patch, updated_at: now }).eq("id", id);
-  if (error) return bad(friendlyDbError(error.message));
+  if (error) return bad(friendlyDbError(error.message, reqLang(request)));
   await writeAuditFor(request, admin, { action, entityType: PSD_TEMPLATES_TABLE, entityId: id, metadata: { code: before.code, version_no: before.version_no, ...auditChangeMeta(before, patch) } });
   let replaced: string[] = [];
   if (action === "unpublish") await reopenSizeRequests(admin, id);
@@ -59,23 +62,24 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
 }
 
 export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const before = await load(ctx);
-  if (!before) return bad("ไม่พบเทมเพลตนี้", 404);
+  if (!before) return bad(t("ไม่พบเทมเพลตนี้", "Template not found"), 404);
   const admin = supabaseAdmin(), id = before.id as string, now = new Date().toISOString();
   if (new URL(request.url).searchParams.get("hard") === "1") {
-    if (!(await apiCan(request, STUDIO_MANAGE))) return bad("ลบถาวรได้เฉพาะหัวหน้า", 403);
-    if (before.is_active) return bad("ลบเข้าถังขยะก่อน แล้วค่อยลบถาวร", 409);
+    if (!(await apiCan(request, STUDIO_MANAGE))) return bad(t("ลบถาวรได้เฉพาะหัวหน้า", "Only managers can delete permanently"), 403);
+    if (before.is_active) return bad(t("ลบเข้าถังขยะก่อน แล้วค่อยลบถาวร", "Move it to the trash first, then delete permanently"), 409);
     const { count } = await admin.from(PSD_JOBS_TABLE).select("id", { count: "exact", head: true }).eq("template_id", id);
-    if (count) return bad(`มีงาน ${count} ชิ้นที่ทำจากเทมเพลตนี้ — ลบถาวรไม่ได้ เก็บไว้ในถังขยะแทน`, 409);
+    if (count) return bad(t(`มีงาน ${count} ชิ้นที่ทำจากเทมเพลตนี้ — ลบถาวรไม่ได้ เก็บไว้ในถังขยะแทน`, `${count} job(s) were made from this template — it cannot be deleted permanently. Keep it in the trash instead`), 409);
     const { error } = await admin.from(PSD_TEMPLATES_TABLE).delete().eq("id", id);
-    if (error) return bad(friendlyDbError(error.message));
+    if (error) return bad(friendlyDbError(error.message, reqLang(request)));
     await writeAuditFor(request, admin, { action: "delete", entityType: PSD_TEMPLATES_TABLE, entityId: id, metadata: { hard: true, before } });
     return NextResponse.json({ data: { id }, error: null });
   }
-  if (before.status === "live" && !(await apiCan(request, STUDIO_APPROVE))) return bad("เทมเพลตที่เปิดใช้แล้ว ลบได้เฉพาะคนที่มีสิทธิ์อนุมัติ", 403);
+  if (before.status === "live" && !(await apiCan(request, STUDIO_APPROVE))) return bad(t("เทมเพลตที่เปิดใช้แล้ว ลบได้เฉพาะคนที่มีสิทธิ์อนุมัติ", "Only people who can approve may delete a template in use"), 403);
   const { error } = await admin.from(PSD_TEMPLATES_TABLE).update({ is_active: false, deleted_at: now, updated_at: now }).eq("id", id);
-  if (error) return bad(friendlyDbError(error.message));
+  if (error) return bad(friendlyDbError(error.message, reqLang(request)));
   await writeAuditFor(request, admin, { action: "archive", entityType: PSD_TEMPLATES_TABLE, entityId: id, metadata: { code: before.code, version_no: before.version_no, name: before.name } });
   return NextResponse.json({ data: { id }, error: null });
 }

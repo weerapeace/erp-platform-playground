@@ -18,6 +18,7 @@
 import { useEffect, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 import { DeviceQrPanel, DEVICE_ICON, DEVICE_LABEL, installAppUrl, useViewportLayout, type AppLite, type DeviceLayout, type DeviceQrOpts } from "@/components/device-view";
 import { IOS_INSTALL_HINT, SAMSUNG_INSTALL_HINT, UNSUPPORTED_INSTALL_HINT, openInChrome, usePwaInstall } from "@/components/pwa-install-button";
 import { QrCode } from "@/components/qr-code";
@@ -205,8 +206,8 @@ export function InstallAppMenuItem({ onClick }: { onClick: () => void }) {
     <button type="button" onClick={onClick}
       className="flex w-full items-center gap-1.5 border-t border-slate-100 px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">
       <Icon name="download" />
-      <span className="flex-1">ติดตั้งแอปบนเครื่อง</span>
-      <span className="text-[10px] text-slate-400">มือถือ · แท็บเล็ต · คอม</span>
+      <span className="flex-1">{tr("ติดตั้งแอปบนเครื่อง", "Install the app")}</span>
+      <span className="text-[10px] text-slate-400">{tr("มือถือ · แท็บเล็ต · คอม", "Phone · tablet · computer")}</span>
     </button>
   );
 }

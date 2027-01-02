@@ -4,12 +4,15 @@
 //   กล่องป้าย/ไอคอน/ของตกแต่ง ได้ "art" (คำบรรยายอังกฤษ) ไว้สั่งวางชิ้นนั้นใหม่ทีละชิ้น หรือรวดเดียวทุกชิ้น
 //   กติกาบริสุทธิ์ ใช้ทั้งหน้าและ API · คู่มือ docs/creative-studio.md (รอบ 14)
 // ============================================================
+import { tr } from "@/lib/lang";
 import { renderPrompt } from "@/lib/subtask-prompt";
 import { extractJsonObject, type ParseResult } from "@/lib/ai-prompt-mode";
 import { normalizeResult, readSystemPrompt, snapFonts, zoneFillKind, zoneInfo, type RefAiResult, type RefZone } from "@/lib/creative-studio-refs";
 
 /** ชื่อ "รุ่น" ที่จดในประวัติผลอ่าน (studio_ref_reads.model) */
 export const STUDIO_READ_PASTE_MODEL = "ChatGPT (วางเอง)";
+/** ชื่อรุ่นที่โชว์บนจอตามภาษา (ค่าที่เก็บเป็นไทยเสมอ) */
+export const readModelLabel = (m: string): string => (m === STUDIO_READ_PASTE_MODEL ? tr(m, "ChatGPT (pasted)") : m);
 /** prompt กลางของปุ่ม (ศูนย์ AI แก้ได้) — {{prompt}} = คำสั่งที่ระบบประกอบให้ (รายชื่อฟอนต์ในคลัง + รูปแบบคำตอบ) */
 export const READ_PASTE_PROMPT_DEFAULT = "{{prompt}}";
 
@@ -34,7 +37,7 @@ export function parseReadPaste(text: string, fontNames: string[]): ParseResult<R
   const j = extractJsonObject(text);
   if (!j.ok) return j;
   const res = snapFonts(normalizeResult(j.value), fontNames);
-  if (!res.zones.length && !res.palette.length) return { ok: false, error: "คำตอบไม่มีกล่องหรือสีเลย — ให้ AI ตอบใหม่ตามรูปแบบที่ขอ" };
+  if (!res.zones.length && !res.palette.length) return { ok: false, error: tr("คำตอบไม่มีกล่องหรือสีเลย — ให้ AI ตอบใหม่ตามรูปแบบที่ขอ", "The answer has no boxes or colours — ask the AI to answer again in the requested format") };
   return { ok: true, value: res };
 }
 

@@ -9,11 +9,13 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { STUDIO_VIEW } from "@/lib/creative-studio";
 import { STUDIO_READS_TABLE, STUDIO_REFS_TABLE, diffRead, normalizeResult, summarizeChanges } from "@/lib/creative-studio-refs";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const admin = supabaseAdmin();
   const [{ data: reads, error }, { data: refs }, canSeeCost] = await Promise.all([
@@ -21,7 +23,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     admin.from(STUDIO_REFS_TABLE).select("id, ai_result").eq("is_active", true).not("ai_result", "is", null).limit(2000),
     apiCan(request, "admin.paid_services"),
   ]);
-  if (error) return NextResponse.json({ data: null, error: "โหลดสรุปไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  if (error) return NextResponse.json({ data: null, error: t("โหลดสรุปไม่สำเร็จ กรุณาลองใหม่", "Could not load the summary. Please try again") }, { status: 500 });
   const rows = (reads ?? []) as { ref_id: string; model: string | null; result: unknown; cost_thb: number | null; chosen: boolean }[];
   const cur = new Map(((refs ?? []) as { id: string; ai_result: unknown }[]).map((r) => [r.id, r.ai_result]));
   const all = rows.filter((r) => r.chosen && cur.has(r.ref_id)).map((r) => diffRead(normalizeResult(r.result), normalizeResult(cur.get(r.ref_id))));

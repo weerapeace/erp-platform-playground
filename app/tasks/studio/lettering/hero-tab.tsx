@@ -84,7 +84,7 @@ export function HeroTab({ api, trash }: { api: LetteringApi; trash: boolean }) {
   if (trash) return grid(rows, "");
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
         <div className="order-2 space-y-3 lg:order-1">
           {api.can.edit && <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
             <div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold text-slate-700">{t("เพิ่มคำเด่น", "Add hero words")}</h2><span className="ml-auto text-[12px] text-slate-500">{t("ฟรี ใช้ ChatGPT หรือ Gemini ของเราเอง", "Free, with your own ChatGPT or Gemini")}</span></div>

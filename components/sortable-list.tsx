@@ -42,6 +42,7 @@ import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEv
 import { createPortal } from "react-dom";
 import { useEscLayer } from "@/components/modal/esc-layer";
 import { blockMoveOrder, groupMenuOrder, indexRange, planSingleMoves } from "@/lib/reorder-many";
+import { tr } from "@/lib/lang";
 
 /** ย้ายสมาชิกในอาเรย์ from → to (คืนอาเรย์ใหม่) */
 export function moveItem<T>(arr: T[], from: number, to: number): T[] {
@@ -299,7 +300,7 @@ export function DragHandle({ title, className = "", menu = true, ...rest }: { ti
   const disabledFor = (a: "up" | "down" | "top" | "bottom") =>
     !pos ? true : inGroup ? groupMenuOrder(pos.count, groupSel, a) == null : reorderTarget(a, pos.i, pos.count) == null;
   const items: { a: "up" | "down" | "top" | "bottom"; label: string }[] = [
-    { a: "top", label: "⤒ ไปบนสุด" }, { a: "up", label: "↑ ขึ้น 1 ช่อง" }, { a: "down", label: "↓ ลง 1 ช่อง" }, { a: "bottom", label: "⤓ ไปล่างสุด" },
+    { a: "top", label: tr("⤒ ไปบนสุด", "⤒ Move to top") }, { a: "up", label: tr("↑ ขึ้น 1 ช่อง", "↑ Up 1") }, { a: "down", label: tr("↓ ลง 1 ช่อง", "↓ Down 1") }, { a: "bottom", label: tr("⤓ ไปล่างสุด", "⤓ Move to bottom") },
   ];
   return (
     <>
@@ -311,14 +312,14 @@ export function DragHandle({ title, className = "", menu = true, ...rest }: { ti
           const d = down.current; down.current = null;
           if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) openMenu();   // แตะเฉย ๆ = เมนู
         }}
-        title={title ?? (canMenu ? "ลากเพื่อจัดลำดับ · แตะ = เมนูขึ้น/ลง" : "ลากเพื่อจัดลำดับ")}
+        title={title ?? (canMenu ? tr("ลากเพื่อจัดลำดับ · แตะ = เมนูขึ้น/ลง", "Drag to reorder · tap = up/down menu") : tr("ลากเพื่อจัดลำดับ", "Drag to reorder"))}
         className={`shrink-0 cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500 select-none leading-none px-0.5 ${className}`}
-        aria-label={title ?? "ลากเพื่อจัดลำดับ"}
+        aria-label={title ?? tr("ลากเพื่อจัดลำดับ", "Drag to reorder")}
       >⠿</span>
       {pos && typeof document !== "undefined" && createPortal(
         <div data-reorder-menu style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 10050 }}
           className="w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-xl" role="menu">
-          <div className="px-2 py-1 text-[11px] text-slate-400">{inGroup ? `ย้าย ${groupSel.length} รายการที่เลือก` : `ลำดับที่ ${pos.i + 1} / ${pos.count}`}</div>
+          <div className="px-2 py-1 text-[11px] text-slate-400">{inGroup ? tr(`ย้าย ${groupSel.length} รายการที่เลือก`, `Move ${groupSel.length} selected items`) : tr(`ลำดับที่ ${pos.i + 1} / ${pos.count}`, `No. ${pos.i + 1} / ${pos.count}`)}</div>
           {items.map((it) => {
             const off = disabledFor(it.a);
             return (
@@ -330,9 +331,9 @@ export function DragHandle({ title, className = "", menu = true, ...rest }: { ti
           <button type="button" role="menuitemcheckbox" aria-checked={groupSel.includes(pos.i)}
             onClick={() => { entry?.toggle(pos.i); setPos(null); }}
             className="flex h-9 w-full items-center rounded-md px-2 text-left text-sm text-slate-700 hover:bg-violet-50">
-            {groupSel.includes(pos.i) ? "☐ เลิกเลือกรายการนี้" : "☑ เลือกรายการนี้"}
+            {groupSel.includes(pos.i) ? tr("☐ เลิกเลือกรายการนี้", "☐ Deselect this item") : tr("☑ เลือกรายการนี้", "☑ Select this item")}
           </button>
-          <div className="px-2 pb-1 text-[10px] text-slate-400">เลือกหลายรายการ = ย้ายพร้อมกัน · คอม: Ctrl+คลิก ⠿</div>
+          <div className="px-2 pb-1 text-[10px] text-slate-400">{tr("เลือกหลายรายการ = ย้ายพร้อมกัน · คอม: Ctrl+คลิก ⠿", "Select several = move together · computer: Ctrl+click ⠿")}</div>
         </div>,
         document.body,
       )}

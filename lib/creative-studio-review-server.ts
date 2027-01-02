@@ -17,8 +17,10 @@ import { STUDIO_TABLE } from "@/lib/creative-studio";
 import { STUDIO_DRAFTS_TABLE, type DraftStatus } from "@/lib/creative-studio-drafts";
 import type { CheckContext } from "@/lib/creative-studio-check";
 import { STUDIO_SUBTASK_SOURCE } from "@/lib/creative-studio-review-sync-server";
+import { langT, reqLang } from "@/lib/lang-server";
+import type { Lang } from "@/lib/lang";
 
-export type ReviewActor = { id: string | null; email: string | null; role: string };
+export type ReviewActor = { id: string | null; email: string | null; role: string; /** ภาษาของข้อความเตือนที่ตอบกลับ */ lang?: Lang };
 export type ReviewImage = { r2_key: string; file_name: string; label: string };
 type Can = (perm: string) => Promise<boolean>;
 type Fail = { ok: false; status: number; error: string };
@@ -71,13 +73,13 @@ export async function submitDraftReview(admin: SupabaseClient, p: {
   project: { id: string; name: string; creative_task_id: string };
   images: ReviewImage[]; actor: ReviewActor; can: Can;
 }): Promise<{ ok: true; subtaskId: string; created: boolean } | Fail> {
-  const taskId = p.project.creative_task_id;
+  const taskId = p.project.creative_task_id, t = langT(p.actor.lang ?? "th");
   const title = `Studio: ${p.project.name} · ${p.draft.name}`.slice(0, 200);
   const description = `แบบร่างจาก Creative Studio ${p.images.length} ขนาด (${p.images.map((i) => i.label).join(", ")}) — เปิดแก้: /tasks/studio?p=${p.project.id}`;
   let sub = await findStudioSubtask(admin, p.draft.id);
   if (sub && sub.task_id !== taskId) sub = null;   // เปลี่ยนใบงานที่ผูกแล้ว → งานย่อยใหม่ในใบงานใหม่
-  if (sub?.status === "approved") return { ok: false, status: 409, error: "แบบร่างนี้อนุมัติในใบงานแล้ว — กด \"เวอร์ชันใหม่\" ก่อนส่งตรวจอีกรอบ" };
-  if (sub?.status === "submitted") return { ok: false, status: 409, error: "แบบร่างนี้รอตรวจอยู่แล้ว" };
+  if (sub?.status === "approved") return { ok: false, status: 409, error: t("แบบร่างนี้อนุมัติในใบงานแล้ว — กด \"เวอร์ชันใหม่\" ก่อนส่งตรวจอีกรอบ", "This draft is already approved in the task — press \"New version\" before sending it for review again") };
+  if (sub?.status === "submitted") return { ok: false, status: 409, error: t("แบบร่างนี้รอตรวจอยู่แล้ว", "This draft is already waiting for review") };
   let created = false;
   if (!sub) {
     const { data: maxRow } = await admin.from("erp_creative_subtasks").select("sort_order").eq("task_id", taskId).order("sort_order", { ascending: false }).limit(1);
@@ -86,7 +88,7 @@ export async function submitDraftReview(admin: SupabaseClient, p: {
       task_id: taskId, title, description, assignee_id: p.actor.id, status: "todo", sort_order: sort,
       config: { source: STUDIO_SUBTASK_SOURCE, studio_draft_id: p.draft.id, studio_project_id: p.project.id },
     }).select("id").single();
-    if (error || !row) return { ok: false, status: 400, error: friendlyDbError(error?.message ?? "สร้างงานย่อยไม่สำเร็จ") };
+    if (error || !row) return { ok: false, status: 400, error: friendlyDbError(error?.message ?? t("สร้างงานย่อยไม่สำเร็จ", "Could not create the subtask"), p.actor.lang) };
     sub = { id: String((row as { id: string }).id), task_id: taskId, status: "todo", title };
     created = true;
     if (p.actor.id) await setSubtaskAssignees(admin, sub.id, [p.actor.id]);
@@ -101,12 +103,12 @@ export async function submitDraftReview(admin: SupabaseClient, p: {
   const { error: attErr } = await admin.from("erp_creative_attachments").insert(p.images.map((im) => ({
     task_id: taskId, subtask_id: sub!.id, kind: "image", label: im.label, r2_key: im.r2_key, file_name: im.file_name, content_type: "image/jpeg", uploaded_by: p.actor.id,
   })));
-  if (attErr) return { ok: false, status: 400, error: friendlyDbError(attErr.message) };
+  if (attErr) return { ok: false, status: 400, error: friendlyDbError(attErr.message, p.actor.lang) };
 
   const r = await updateCreativeSubtask(admin as never, taskId, { subtask_id: sub.id, status: "submitted", from_studio: true }, p.actor, p.can);
   if (r.status >= 400) {
     if (created) await admin.from("erp_creative_subtasks").delete().eq("id", sub.id);   // ส่งไม่ผ่าน (เช่น ใบงานปิดแล้ว) → ไม่ทิ้งงานย่อยค้าง
-    return { ok: false, status: r.status, error: String(r.body.error ?? "ส่งตรวจไม่สำเร็จ") };
+    return { ok: false, status: r.status, error: String(r.body.error ?? t("ส่งตรวจไม่สำเร็จ", "Could not send for review")) };
   }
   await writeAudit(admin, {
     action: "studio:submit_review", entityType: "studio_drafts", entityId: p.draft.id, actorId: p.actor.id, actorName: p.actor.email,
@@ -125,14 +127,14 @@ export async function syncSubtaskFromDraft(admin: SupabaseClient, draftId: strin
     // ถอนกลับเป็นร่าง = ยกเลิกงานย่อยที่ยังรอตรวจ (ระบบทำแทน · ส่งตรวจใหม่จะกลับมาใช้งานย่อยเดิม)
     if (sub.status !== "submitted") return { ok: true, synced: false };
     const { error } = await admin.from("erp_creative_subtasks").update({ status: "canceled", updated_at: new Date().toISOString() }).eq("id", sub.id);
-    if (error) return { ok: false, status: 400, error: friendlyDbError(error.message) };
+    if (error) return { ok: false, status: 400, error: friendlyDbError(error.message, actor.lang) };
     await writeAudit(admin, { action: "subtask:cancel", entityType: "creative_subtask", entityId: sub.id, actorId: actor.id, actorName: actor.email, metadata: { task_id: sub.task_id, via: "studio_withdraw", changes: [{ field: "status", old: sub.status, new: "canceled" }] } });
     return { ok: true, synced: true };
   }
   // กลับเป็น "ส่งตรวจ" (เช่น ย้อนการอนุมัติ/ขอแก้) → งานย่อยกลับเป็นรออนุมัติ · ส่งตรวจครั้งใหม่ใช้ submitDraftReview (แนบรูปใหม่)
   if (target === "submitted" && sub.status !== "approved" && sub.status !== "revision_requested") return { ok: true, synced: false };
   const r = await updateCreativeSubtask(admin as never, sub.task_id, { subtask_id: sub.id, status: target, from_studio: true, ...(comment ? { comment } : {}) }, actor, can);
-  if (r.status >= 400) return { ok: false, status: r.status, error: `เปลี่ยนงานย่อยในใบงานไม่ได้: ${String(r.body.error ?? "")}` };
+  if (r.status >= 400) return { ok: false, status: r.status, error: langT(actor.lang ?? "th")(`เปลี่ยนงานย่อยในใบงานไม่ได้: ${String(r.body.error ?? "")}`, `Could not change the subtask in the task: ${String(r.body.error ?? "")}`) };
   return { ok: true, synced: true };
 }
 
@@ -144,5 +146,5 @@ export async function reviewActorFrom(request: Request): Promise<{ actor: Review
   try { const u = (await sb.auth.getUser()).data.user; id = u?.id ?? null; email = u?.email ?? null; } catch { /* */ }
   try { const { data } = await sb.rpc("erp_current_user"); role = ((data as { role?: string | null } | null)?.role) ?? "viewer"; } catch { /* */ }
   const can: Can = async (perm) => { try { const { data } = await sb.rpc("erp_can", { p_permission: perm }); return data === true; } catch { return false; } };
-  return { actor: { id, email, role }, can };
+  return { actor: { id, email, role, lang: reqLang(request) }, can };
 }

@@ -16,6 +16,7 @@ import { guardFontAccess, loadBrandFonts, saveBrandFontBytes } from "@/lib/brand
 import { cleanGooglePicks, findGoogleFont, GOOGLE_FONT_LICENSE_NOTE, GOOGLE_WEIGHT_NUM, googleFontName, googleFontUrl, googlePsName, TEAM_FONT_SET } from "@/lib/brand-fonts-catalog";
 import { apiCan } from "@/lib/api-auth";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -31,14 +32,15 @@ async function fetchFont(url: string): Promise<Uint8Array | null> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const lt = reqT(request);
   const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   let body: Record<string, unknown>;
-  try { body = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  try { body = await request.json(); } catch { return bad(lt("ข้อมูลไม่ถูกต้อง", "The data is not valid")); }
   const team = body.preset === "team";
-  if (team && !(await apiCan(request, "studio.manage"))) return bad("นำเข้าชุดฟอนต์ทีมได้เฉพาะแอดมิน", 403);
+  if (team && !(await apiCan(request, "studio.manage"))) return bad(lt("นำเข้าชุดฟอนต์ทีมได้เฉพาะแอดมิน", "Only admins can import the team font set"), 403);
   const teamOf = (dir: string) => TEAM_FONT_SET.find((t) => t.dir === dir) ?? null;
   const picks = cleanGooglePicks(body.items).filter((p) => !team || !!teamOf(p.dir));
-  if (!picks.length) return bad("ยังไม่ได้เลือกฟอนต์");
+  if (!picks.length) return bad(lt("ยังไม่ได้เลือกฟอนต์", "No font selected yet"));
   const admin = supabaseAdmin();
   let byName: string | null = null;
   try {
@@ -52,7 +54,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   let existing: Set<string>;
   try { existing = new Set((await loadBrandFonts(admin)).map((f) => f.name.trim().toLowerCase())); }
-  catch { return bad("โหลดทะเบียนฟอนต์ไม่สำเร็จ กรุณาลองใหม่", 500); }
+  catch { return bad(lt("โหลดทะเบียนฟอนต์ไม่สำเร็จ กรุณาลองใหม่", "Could not load the font list. Please try again"), 500); }
 
   const added: BrandFont[] = []; const skipped: string[] = []; const failed: string[] = [];
   // ทีละ 3 ไฟล์พร้อมกัน
@@ -66,11 +68,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const r = await saveBrandFontBytes(admin, buf, name, byName, {
         license: "commercial", license_note: GOOGLE_FONT_LICENSE_NOTE, ps_name: googlePsName(f, p.weight),
         ...(t ? { family: f.family, weight: GOOGLE_WEIGHT_NUM[p.weight] ?? 400, italic: false, font_type: t.type, uses: t.uses } : {}),
-      });
+      }, lt);
       if (!r.ok) { failed.push(name); return; }
       existing.add(name.toLowerCase()); added.push(r.font);
       await writeAuditFor(request, admin, { action: "create", entityType: BRAND_FONTS_TABLE, entityId: r.font.id, metadata: { name, from: team ? "team_preset" : "google_fonts", dir: f.dir, weight: p.weight } });
     }));
   }
-  return NextResponse.json({ data: { added, skipped, failed }, error: added.length || skipped.length ? null : "ดึงฟอนต์ไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: added.length || skipped.length ? 200 : 502 });
+  return NextResponse.json({ data: { added, skipped, failed }, error: added.length || skipped.length ? null : lt("ดึงฟอนต์ไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not get the font. Please try again") }, { status: added.length || skipped.length ? 200 : 502 });
 }

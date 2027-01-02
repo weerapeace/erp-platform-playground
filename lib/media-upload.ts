@@ -16,6 +16,7 @@ import { SMALL_UPLOAD_BYTES, fileMb, uploadMaxBytes, resolveMediaType, sniffMedi
 import { SHRINKABLE_IMAGE_TYPES, shrinkImageToFit } from "@/lib/image-resize";
 import { heicToJpeg } from "@/lib/image-decode";
 import type { AssetRow } from "@/app/api/assets/shared";
+import { tr } from "@/lib/lang";
 
 export { SMALL_UPLOAD_BYTES, BIG_VIDEO_MAX_BYTES, BIG_IMAGE_MAX_BYTES, fileMb, uploadMaxBytes } from "@/lib/media-upload-limits";
 
@@ -41,15 +42,15 @@ export async function normalizeMediaFile(file: File): Promise<File> {
 /** ข้อความเมื่อไฟล์เกินเพดาน */
 export function tooBigMessage(file: { type: string; size: number }): string {
   const isVideo = file.type.startsWith("video/");
-  if (file.type === "image/gif") return `GIF ใหญ่เกิน 4 MB (${fileMb(file.size)}) — แนะนำใช้วิดีโอ MP4 แทน (ไฟล์เล็กกว่ามาก ภาพคมกว่า)`;
-  if (!isVideo && !file.type.startsWith("image/")) return `ไฟล์ชนิดนี้ (${file.type || "ไม่รู้จัก"} · ${fileMb(file.size)}) อัปเป็นรูป/วิดีโอไม่ได้ — ใช้ MP4 / WebM หรือรูป JPG / PNG / WebP`;
-  if (!isVideo && !SHRINKABLE_IMAGE_TYPES.includes(file.type)) return `รูปชนิด ${file.type.replace("image/", "").toUpperCase()} ใหญ่เกิน 4 MB (${fileMb(file.size)}) — บันทึกเป็น JPG / PNG ก่อน (ระบบย่อให้อัตโนมัติ)`;
-  return `ไฟล์ใหญ่เกิน ${fileMb(uploadMaxBytes(file.type))} (${fileMb(file.size)}) — ${isVideo ? "ตัดคลิปให้สั้นลง/ลดความละเอียด หรือใช้ลิงก์ YouTube/Vimeo" : "ย่อรูปก่อนอัปโหลด"}`;
+  if (file.type === "image/gif") return tr(`GIF ใหญ่เกิน 4 MB (${fileMb(file.size)}) — แนะนำใช้วิดีโอ MP4 แทน (ไฟล์เล็กกว่ามาก ภาพคมกว่า)`, `The GIF is over 4 MB (${fileMb(file.size)}) — use an MP4 video instead (much smaller and sharper)`);
+  if (!isVideo && !file.type.startsWith("image/")) return tr(`ไฟล์ชนิดนี้ (${file.type || "ไม่รู้จัก"} · ${fileMb(file.size)}) อัปเป็นรูป/วิดีโอไม่ได้ — ใช้ MP4 / WebM หรือรูป JPG / PNG / WebP`, `This file type (${file.type || "unknown"} · ${fileMb(file.size)}) cannot be uploaded as an image/video — use MP4 / WebM or JPG / PNG / WebP`);
+  if (!isVideo && !SHRINKABLE_IMAGE_TYPES.includes(file.type)) return tr(`รูปชนิด ${file.type.replace("image/", "").toUpperCase()} ใหญ่เกิน 4 MB (${fileMb(file.size)}) — บันทึกเป็น JPG / PNG ก่อน (ระบบย่อให้อัตโนมัติ)`, `The ${file.type.replace("image/", "").toUpperCase()} image is over 4 MB (${fileMb(file.size)}) — save it as JPG / PNG first (it will be reduced for you)`);
+  return tr(`ไฟล์ใหญ่เกิน ${fileMb(uploadMaxBytes(file.type))} (${fileMb(file.size)}) — ${isVideo ? "ตัดคลิปให้สั้นลง/ลดความละเอียด หรือใช้ลิงก์ YouTube/Vimeo" : "ย่อรูปก่อนอัปโหลด"}`, `The file is over ${fileMb(uploadMaxBytes(file.type))} (${fileMb(file.size)}) — ${isVideo ? "trim the clip, lower the resolution, or use a YouTube/Vimeo link" : "make the image smaller before uploading"}`);
 }
 
 /** ข้อความเมื่อไฟล์ใหญ่ส่งตรงเข้า R2 ไม่ได้ (ยังไม่เปิด CORS ของ bucket) */
 export function blockedMessage(file: { size: number }): string {
-  return `ไฟล์ใหญ่ (${fileMb(file.size)}) ยังอัปไม่ได้ — ต้องเปิดสิทธิ์อัปโหลดไฟล์ใหญ่ใน Cloudflare ก่อน 1 ครั้ง (ขั้นตอนในคู่มือ "วิดีโอเว็บ") · ระหว่างนี้ใช้ไฟล์ ≤ 4 MB`;
+  return tr(`ไฟล์ใหญ่ (${fileMb(file.size)}) ยังอัปไม่ได้ — ต้องเปิดสิทธิ์อัปโหลดไฟล์ใหญ่ใน Cloudflare ก่อน 1 ครั้ง (ขั้นตอนในคู่มือ "วิดีโอเว็บ") · ระหว่างนี้ใช้ไฟล์ ≤ 4 MB`, `This file is too big (${fileMb(file.size)}) to upload yet — large uploads must be turned on in Cloudflare once (steps in the "Web video" guide) · use files ≤ 4 MB for now`);
 }
 
 export class MediaUploadError extends Error {
@@ -107,7 +108,7 @@ async function uploadCore(input: File, opts: UploadOpts): Promise<{ key: string;
   if (file.size > SMALL_UPLOAD_BYTES && SHRINKABLE_IMAGE_TYPES.includes(file.type) && !opts.keepOriginal) {
     const s = await shrinkImageToFit(file, SMALL_UPLOAD_BYTES);
     if (s) {
-      opts.onNotice?.(`ย่อรูปให้อัตโนมัติ ${fileMb(file.size)} → ${fileMb(s.file.size)} (${s.width}×${s.height} px) — ยังคมพอสำหรับเว็บ`);
+      opts.onNotice?.(tr(`ย่อรูปให้อัตโนมัติ ${fileMb(file.size)} → ${fileMb(s.file.size)} (${s.width}×${s.height} px) — ยังคมพอสำหรับเว็บ`, `Image reduced ${fileMb(file.size)} → ${fileMb(s.file.size)} (${s.width}×${s.height} px) — still sharp enough for the web`));
       file = s.file;
     }
   }
@@ -118,8 +119,8 @@ async function uploadCore(input: File, opts: UploadOpts): Promise<{ key: string;
     fd.append("file", file);
     fd.append("folder", opts.folder);
     const r = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
-    const j = await r.json().catch(() => ({ error: r.status === 413 ? "ไฟล์ใหญ่เกินที่ระบบรับได้" : "อัปโหลดไม่สำเร็จ" }));
-    if (!j.r2_key) throw new MediaUploadError("failed", j.error ?? "อัปโหลดไม่สำเร็จ");
+    const j = await r.json().catch(() => ({ error: r.status === 413 ? tr("ไฟล์ใหญ่เกินที่ระบบรับได้", "The file is larger than the system accepts") : tr("อัปโหลดไม่สำเร็จ", "Could not upload") }));
+    if (!j.r2_key) throw new MediaUploadError("failed", j.error ?? tr("อัปโหลดไม่สำเร็จ", "Could not upload"));
     return { key: j.r2_key as string, assetId: (j.asset_id as string | null) ?? null, duplicate: j.duplicate === true };
   }
 
@@ -132,19 +133,19 @@ async function uploadCore(input: File, opts: UploadOpts): Promise<{ key: string;
   const j = await r.json().catch(() => ({}));
   // 📚 ไฟล์นี้อยู่ในคลังแล้ว (ชื่อ + ขนาดเท่ากัน) → ใช้ไฟล์เดิม ไม่ต้องส่งซ้ำ
   if (r.ok && j.existing && j.key) {
-    opts.onNotice?.(`มีไฟล์ "${file.name}" ในคลังแล้ว — ใช้ไฟล์เดิม ไม่ต้องอัปซ้ำ`);
+    opts.onNotice?.(tr(`มีไฟล์ "${file.name}" ในคลังแล้ว — ใช้ไฟล์เดิม ไม่ต้องอัปซ้ำ`, `"${file.name}" is already in the library — using it, no need to upload again`));
     return { key: j.key as string, assetId: (j.assetId as string | null) ?? null, duplicate: true };
   }
-  if (!r.ok || !j.url) throw new MediaUploadError("failed", j.error ?? "ขอสิทธิ์อัปโหลดไม่สำเร็จ");
+  if (!r.ok || !j.url) throw new MediaUploadError("failed", j.error ?? tr("ขอสิทธิ์อัปโหลดไม่สำเร็จ", "Could not get upload permission"));
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", j.url as string);
     xhr.setRequestHeader("Content-Type", file.type);
     xhr.upload.onprogress = (e) => e.lengthComputable && opts.onProgress?.(Math.round((e.loaded / e.total) * 100));
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new MediaUploadError("failed", `ที่เก็บไฟล์ตอบ ${xhr.status}`)));
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new MediaUploadError("failed", tr(`ที่เก็บไฟล์ตอบ ${xhr.status}`, `The file store answered ${xhr.status}`))));
     // status 0 = เบราว์เซอร์ถูกกันไม่ให้ส่ง (ยังไม่ได้เปิด CORS ของ bucket) หรือเน็ตหลุด
     xhr.onerror = () => reject(new MediaUploadError("blocked", blockedMessage(file)));
-    xhr.onabort = () => reject(new MediaUploadError("aborted", "ยกเลิกการอัปโหลดแล้ว"));
+    xhr.onabort = () => reject(new MediaUploadError("aborted", tr("ยกเลิกการอัปโหลดแล้ว", "Upload cancelled")));
     opts.onStart?.({ abort: () => xhr.abort() });
     xhr.send(file);
   });

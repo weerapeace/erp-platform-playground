@@ -24,7 +24,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { apiFetch } from "@/lib/api";
 import type { CreativeTaskPickerValue, ParentSkuPickerValue } from "@/components/pickers";
 import { formatDateTime } from "@/lib/date";
-import { STUDIO_STATUSES, filterProjects, statusInfo, type StudioListRow, type StudioStatus } from "@/lib/creative-studio";
+import { studioSizeLabel, STUDIO_STATUSES, filterProjects, statusInfo, type StudioListRow, type StudioStatus } from "@/lib/creative-studio";
 import { StudioNav } from "./studio-nav";
 import { studioWrite, useStudioData } from "./use-studio";
 import { ProjectFormModal } from "./project-form-modal";
@@ -278,7 +278,7 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
       <div className="space-y-0.5 p-2.5">
         <button type="button" onClick={onOpen} className="block w-full truncate text-left text-sm font-medium text-slate-800 hover:text-violet-700">{row.name}</button>
         <div className="truncate text-xs text-slate-500">
-          {[row.brand_name, row.sizes.map((s) => s.label).join(" · ")].filter(Boolean).join(" · ") || "—"}
+          {[row.brand_name, row.sizes.map((s) => studioSizeLabel(s)).join(" · ")].filter(Boolean).join(" · ") || "—"}
         </div>
         <div className="flex items-center gap-2 truncate text-xs text-slate-500">
           {row.products[0] && <span className="inline-flex min-w-0 items-center gap-1 truncate"><Icon name="shopping-bag" />{row.products[0].code}{more}</span>}

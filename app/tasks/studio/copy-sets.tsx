@@ -23,6 +23,7 @@ import {
   type CopyLang, type CopyLibItem, type CopyTone,
 } from "@/lib/creative-studio-copy";
 import { studioWrite } from "./use-studio";
+import { tr } from "@/lib/lang";
 
 const chip = (on: boolean) => `rounded-full border px-2.5 py-0.5 text-[12px] ${on ? "border-violet-400 bg-violet-50 font-medium text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-50";
@@ -61,7 +62,7 @@ export function CopySetsModal({ open, onClose, draftId, sizes, docs, sizeKey, br
     try {
       const r = await apiFetch(`/api/studio/copy-sets?${libScope}`);
       const j = await r.json();
-      if (!r.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      if (!r.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Could not load"));
       setLib(j.data as CopyLibItem[]);
     } catch (e) { setLibErr((e as Error).message); }
   }, [libScope]);
@@ -172,7 +173,7 @@ export function CopySetsModal({ open, onClose, draftId, sizes, docs, sizeKey, br
               <button type="button" onClick={(e) => { e.stopPropagation(); void saveToLib(s, false); }} className="text-slate-400 hover:text-violet-600" title={t("เก็บเข้าคลังข้อความ", "Save to library")} aria-label={t("เก็บ", "Save")}><Icon name="bookmark" /></button>
             </div>
             <div className="mt-0.5 text-slate-500">{boxes.filter((b) => s[b.key] && b !== headline).slice(0, 4).map((b) => s[b.key]).join(" · ")}</div>
-            {w.length > 0 && <div className="mt-0.5 text-[11px] text-amber-600"><Icon name="alert-triangle" /> {t(`ยาวเกินกล่อง ${w.length} ช่อง (${w.map((b) => slotInfo(b.slot).th).join(", ")})`, `${w.length} box(es) too long`)}</div>}
+            {w.length > 0 && <div className="mt-0.5 text-[11px] text-amber-600"><Icon name="alert-triangle" /> {t(`ยาวเกินกล่อง ${w.length} ช่อง (${w.map((b) => slotInfo(b.slot).th).join(", ")})`, `${w.length} box(es) too long (${w.map((b) => slotInfo(b.slot).en).join(", ")})`)}</div>}
           </div>
         );
       })}
@@ -196,7 +197,7 @@ export function CopySetsModal({ open, onClose, draftId, sizes, docs, sizeKey, br
               <div className="mt-0.5 text-slate-500">{vals.filter((v) => v !== (x.values.headline ?? vals[0])).slice(0, 4).join(" · ")}</div>
               <input value={x.note} onClick={(e) => e.stopPropagation()} onChange={(e) => { const note = e.target.value; setLib((l) => (l ?? []).map((y) => (y.id === x.id ? { ...y, note } : y))); }}
                 onBlur={(e) => void patchLib(x, { note: e.target.value })} placeholder={t("โน้ต (เช่น ใช้กับ 11.11)", "Note (e.g. for 11.11)")} className="mt-1 w-full rounded border border-slate-100 px-1.5 py-0.5 text-[11px]" />
-              <div className="mt-0.5 text-[10px] text-slate-400">{x.created_by_name ?? ""} · {new Date(x.created_at).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</div>
+              <div className="mt-0.5 text-[10px] text-slate-400">{x.created_by_name ?? ""} · {new Date(x.created_at).toLocaleDateString(tr("th-TH", "en-GB"), { day: "numeric", month: "short" })}</div>
             </div>
           );
         })}

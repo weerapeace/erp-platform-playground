@@ -6,6 +6,8 @@
  * คู่มือ docs/image-upload-rules.md
  */
 
+import { tr } from "@/lib/lang";
+
 export type ResizeRuleMode = "resize" | "none" | "ask";
 
 export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input", "gift_card", "content_plan_photos", "content_plan_brief", "stock_count"] as const;
@@ -119,22 +121,22 @@ export function keepsOriginalOnDrive(rule: ImageUploadRule): boolean {
 export function validateImageRulePatch(spot: UploadSpotKey, cur: ImageUploadRule, p: RulePatch): { values: RuleValues; error?: undefined } | { error: string } {
   const def = UPLOAD_SPOT_BY_KEY[spot];
   const mode = p.mode === undefined ? cur.mode : p.mode;
-  if (mode !== "resize" && mode !== "none" && mode !== "ask") return { error: "เลือกโหมดไม่ถูกต้อง" };
+  if (mode !== "resize" && mode !== "none" && mode !== "ask") return { error: tr("เลือกโหมดไม่ถูกต้อง", "The selected mode is not valid") };
   let max_px: number | null = cur.max_px;
   if (p.max_px !== undefined) {
     if (p.max_px === null || p.max_px === "") {
-      if (!def.allowAuto) return { error: "ใส่ขนาดเป็นตัวเลข (400 – 8000 px)" };
+      if (!def.allowAuto) return { error: tr("ใส่ขนาดเป็นตัวเลข (400 – 8000 px)", "Enter the size as a number (400 – 8000 px)") };
       max_px = null;
     } else {
       const n = Math.round(Number(p.max_px));
-      if (!Number.isFinite(n) || n < 400 || n > 8000) return { error: "ขนาดต้องอยู่ระหว่าง 400 – 8000 px" };
+      if (!Number.isFinite(n) || n < 400 || n > 8000) return { error: tr("ขนาดต้องอยู่ระหว่าง 400 – 8000 px", "The size must be 400 – 8000 px") };
       max_px = n;
     }
   }
   let quality = cur.quality;
   if (p.quality !== undefined) {
     const q = Math.round(Number(p.quality));
-    if (!Number.isFinite(q) || q < 50 || q > 100) return { error: "คุณภาพรูปต้องอยู่ระหว่าง 50 – 100%" };
+    if (!Number.isFinite(q) || q < 50 || q > 100) return { error: tr("คุณภาพรูปต้องอยู่ระหว่าง 50 – 100%", "Image quality must be 50 – 100%") };
     quality = q;
   }
   let max_kb = cur.max_kb;
@@ -142,14 +144,14 @@ export function validateImageRulePatch(spot: UploadSpotKey, cur: ImageUploadRule
     if (p.max_kb === null || p.max_kb === "") max_kb = null;
     else {
       const n = Math.round(Number(p.max_kb));
-      if (!Number.isFinite(n) || n < MAX_KB_RANGE[0] || n > MAX_KB_RANGE[1]) return { error: "ขนาดไฟล์ต้องอยู่ระหว่าง 50 KB – 20 MB (หรือเว้นว่าง = ไม่จำกัด)" };
+      if (!Number.isFinite(n) || n < MAX_KB_RANGE[0] || n > MAX_KB_RANGE[1]) return { error: tr("ขนาดไฟล์ต้องอยู่ระหว่าง 50 KB – 20 MB (หรือเว้นว่าง = ไม่จำกัด)", "File size must be 50 KB – 20 MB (or leave empty = no limit)") };
       max_kb = n;
     }
   }
   let min_quality = cur.min_quality;
   if (p.min_quality !== undefined) {
     const q = Math.round(Number(p.min_quality));
-    if (!Number.isFinite(q) || q < 30 || q > 100) return { error: "คุณภาพต่ำสุดต้องอยู่ระหว่าง 30 – 100%" };
+    if (!Number.isFinite(q) || q < 30 || q > 100) return { error: tr("คุณภาพต่ำสุดต้องอยู่ระหว่าง 30 – 100%", "Minimum quality must be 30 – 100%") };
     min_quality = q;
   }
   let only_over_kb = cur.only_over_kb;
@@ -157,29 +159,29 @@ export function validateImageRulePatch(spot: UploadSpotKey, cur: ImageUploadRule
     if (p.only_over_kb === null || p.only_over_kb === "") only_over_kb = null;
     else {
       const n = Math.round(Number(p.only_over_kb));
-      if (!Number.isFinite(n) || n < MAX_KB_RANGE[0] || n > MAX_KB_RANGE[1]) return { error: "“ย่อเฉพาะไฟล์ที่ใหญ่กว่า” ต้องอยู่ระหว่าง 50 KB – 20 MB (หรือเว้นว่าง = ย่อทุกไฟล์)" };
+      if (!Number.isFinite(n) || n < MAX_KB_RANGE[0] || n > MAX_KB_RANGE[1]) return { error: tr("“ย่อเฉพาะไฟล์ที่ใหญ่กว่า” ต้องอยู่ระหว่าง 50 KB – 20 MB (หรือเว้นว่าง = ย่อทุกไฟล์)", "“Only reduce files larger than” must be 50 KB – 20 MB (or leave empty = reduce every file)") };
       only_over_kb = n;
     }
   }
   let format = cur.format;
   if (p.format !== undefined) {
-    if (!def.features?.format) return { error: "จุดนี้ยังเลือกชนิดไฟล์ไม่ได้" };
-    if (p.format !== "keep" && p.format !== "webp") return { error: "เลือกชนิดไฟล์ไม่ถูกต้อง" };
+    if (!def.features?.format) return { error: tr("จุดนี้ยังเลือกชนิดไฟล์ไม่ได้", "File types cannot be chosen here yet") };
+    if (p.format !== "keep" && p.format !== "webp") return { error: tr("เลือกชนิดไฟล์ไม่ถูกต้อง", "The selected file type is not valid") };
     format = p.format;
   }
   let keep_drive = cur.keep_drive;
   if (p.keep_drive !== undefined) {
-    if (!def.features?.drive) return { error: "จุดนี้ยังเก็บต้นฉบับที่ Drive ไม่ได้" };
-    if (typeof p.keep_drive !== "boolean") return { error: "ค่าเก็บต้นฉบับไม่ถูกต้อง" };
+    if (!def.features?.drive) return { error: tr("จุดนี้ยังเก็บต้นฉบับที่ Drive ไม่ได้", "Originals cannot be kept in Drive here yet") };
+    if (typeof p.keep_drive !== "boolean") return { error: tr("ค่าเก็บต้นฉบับไม่ถูกต้อง", "The keep-original setting is not valid") };
     keep_drive = p.keep_drive;
   }
   let drive_folder = cur.drive_folder, drive_folder_name = cur.drive_folder_name;
   if (p.drive_folder !== undefined) {
-    if (!def.features?.drive) return { error: "จุดนี้ยังเก็บต้นฉบับที่ Drive ไม่ได้" };
+    if (!def.features?.drive) return { error: tr("จุดนี้ยังเก็บต้นฉบับที่ Drive ไม่ได้", "Originals cannot be kept in Drive here yet") };
     if (p.drive_folder === null || p.drive_folder === "") { drive_folder = null; drive_folder_name = null; }
     else {
       const id = typeof p.drive_folder === "string" ? parseDriveFolderInput(p.drive_folder) : null;
-      if (!id) return { error: "วางลิงก์โฟลเดอร์ Google Drive (drive.google.com/drive/folders/…)" };
+      if (!id) return { error: tr("วางลิงก์โฟลเดอร์ Google Drive (drive.google.com/drive/folders/…)", "Paste a Google Drive folder link (drive.google.com/drive/folders/…)") };
       if (id !== cur.drive_folder) { drive_folder = id; drive_folder_name = null; }   // ชื่อโฟลเดอร์ API เติมหลังเช็กสิทธิ์
     }
   }
@@ -212,11 +214,11 @@ export function decideResize(rule: ImageUploadRule, override: ResizeOverride = "
 
 /** ข้อความสั้นบอกว่ารอบนี้จะทำอะไร เช่น "ย่อ ≤1500px" / "เก็บต้นฉบับ" */
 export function decisionLabel(d: ResizeDecision, lang: "th" | "en" = "th"): string {
-  if (d.kind === "original") return lang === "th" ? "เก็บต้นฉบับ" : "Keep original";
-  if (d.kind === "ask") return lang === "th" ? "ถามตอนอัป" : "Ask on upload";
-  if (d.px == null) return lang === "th" ? "ย่อตามช่อง" : "Per-slot size";
-  const over = d.onlyOverKb ? (lang === "th" ? ` (เกิน ${formatKb(d.onlyOverKb)})` : ` (over ${formatKb(d.onlyOverKb)})`) : "";
-  return (lang === "th" ? `ย่อ ≤${d.px.toLocaleString()}px` : `Resize ≤${d.px.toLocaleString()}px`) + over + (d.format === "webp" ? " · WebP" : "");
+  if (d.kind === "original") return lang === "th" ? tr("เก็บต้นฉบับ", "Keep original") : "Keep original";
+  if (d.kind === "ask") return lang === "th" ? tr("ถามตอนอัป", "Ask on upload") : "Ask on upload";
+  if (d.px == null) return lang === "th" ? tr("ย่อตามช่อง", "Reduce to fit") : "Per-slot size";
+  const over = d.onlyOverKb ? (lang === "th" ? tr(` (เกิน ${formatKb(d.onlyOverKb)})`, ` (over ${formatKb(d.onlyOverKb)})`) : ` (over ${formatKb(d.onlyOverKb)})`) : "";
+  return (lang === "th" ? tr(`ย่อ ≤${d.px.toLocaleString()}px`, `Reduce ≤${d.px.toLocaleString()}px`) : `Resize ≤${d.px.toLocaleString()}px`) + over + (d.format === "webp" ? " · WebP" : "");
 }
 
 /** ขั้นคุณภาพที่จะลองเมื่อไฟล์ใหญ่เกิน (ไฟล์เข้ามาที่คุณภาพ start แล้ว) เช่น 85,60 → [79,73,67,61,60] */
@@ -234,8 +236,8 @@ export function formatKb(kb: number): string {
 
 /** ข้อความแจ้งมุมจอเมื่อระบบลดไฟล์ให้ไม่เกินเพดาน */
 export function capNoteText(name: string, c: { kb: number; quality: number; px: number | null; over: boolean }, maxKb: number): string {
-  const how = `คุณภาพ ${c.quality}%${c.px ? ` · ย่อเหลือ ${c.px.toLocaleString()}px` : ""}`;
+  const how = tr(`คุณภาพ ${c.quality}%${c.px ? ` · ย่อเหลือ ${c.px.toLocaleString()}px` : ""}`, `quality ${c.quality}%${c.px ? ` · reduced to ${c.px.toLocaleString()}px` : ""}`);
   return c.over
-    ? `${name}: ลดสุดแล้วยัง ${formatKb(c.kb)} (เกิน ${formatKb(maxKb)}) · ${how}`
-    : `${name}: ลดเหลือ ${formatKb(c.kb)} (${how})`;
+    ? tr(`${name}: ลดสุดแล้วยัง ${formatKb(c.kb)} (เกิน ${formatKb(maxKb)}) · ${how}`, `${name}: still ${formatKb(c.kb)} at the lowest setting (over ${formatKb(maxKb)}) · ${how}`)
+    : tr(`${name}: ลดเหลือ ${formatKb(c.kb)} (${how})`, `${name}: reduced to ${formatKb(c.kb)} (${how})`);
 }

@@ -20,10 +20,11 @@ import {
   type FreepikKind, type FreepikResult, type FreepikSend,
 } from "@/lib/creative-studio-freepik";
 import { studioWrite } from "./use-studio";
+import { tr } from "@/lib/lang";
 
 const chip = (on: boolean) => `rounded-full border px-2.5 py-0.5 text-[12px] ${on ? "border-violet-400 bg-violet-50 font-medium text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 const btn = "inline-flex h-7 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-50";
-const when = (iso: string) => new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const when = (iso: string) => new Date(iso).toLocaleString(tr("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const checker = "bg-[conic-gradient(#eee_25%,#fff_0_50%,#eee_0_75%,#fff_0)] bg-[length:16px_16px]";
 
 export function FreepikPs({ projectId, initialTerm = "", phone = false }: { projectId: string; initialTerm?: string; phone?: boolean }) {
@@ -100,7 +101,7 @@ export function FreepikPs({ projectId, initialTerm = "", phone = false }: { proj
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
 
-  const lic = (l: FreepikResult["license"]) => <ToneChip tone={LICENSE_INFO[l].tone} title={LICENSE_INFO[l].hint}>{t(LICENSE_INFO[l].th, LICENSE_INFO[l].en)}</ToneChip>;
+  const lic = (l: FreepikResult["license"]) => <ToneChip tone={LICENSE_INFO[l].tone} title={t(LICENSE_INFO[l].hint, LICENSE_INFO[l].hint_en)}>{t(LICENSE_INFO[l].th, LICENSE_INFO[l].en)}</ToneChip>;
   const enriched = term.trim() ? enrichTerm(term, kind) : "";
 
   return (

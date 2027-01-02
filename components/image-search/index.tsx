@@ -22,6 +22,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import type { BomComponent } from "@/app/api/bom/components/route";
 import { LiveCameraSearch } from "./live-camera";
+import { tr } from "@/lib/lang";
 
 const ComponentPicker = dynamic(() => import("@/components/material-picker").then((m) => m.ComponentPicker), { ssr: false });
 
@@ -109,14 +110,14 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
       const token = (await supabaseBrowser.auth.getSession()).data.session?.access_token;
       const res = await fetch("/api/bom/components/image-search", { method: "POST", body: fd, headers: token ? { Authorization: `Bearer ${token}` } : {} });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) { setErr(j.error || "ค้นหาไม่สำเร็จ"); if (j.ready === false) setStatus((s) => (s ? { ...s, ready: false } : s)); return false; }
+      if (!res.ok) { setErr(j.error || tr("ค้นหาไม่สำเร็จ", "Search failed")); if (j.ready === false) setStatus((s) => (s ? { ...s, ready: false } : s)); return false; }
       setHits((j.data ?? []) as ImageHit[]); return true;
-    } catch { setErr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง"); return false; }
+    } catch { setErr(tr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Could not connect. Please try again")); return false; }
     finally { setBusy(false); }
   }, [codesFor, mode]);
 
   const takeFile = useCallback(async (f: Blob | null | undefined) => {
-    if (!f || !f.type.startsWith("image/")) { if (f) toast.error("รองรับเฉพาะไฟล์รูป"); return; }
+    if (!f || !f.type.startsWith("image/")) { if (f) toast.error(tr("รองรับเฉพาะไฟล์รูป", "Image files only")); return; }
     const small = await shrink(f);
     setPhoto(small); setTag(null);
     setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(small); });
@@ -152,11 +153,11 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
       fd.append("sku_id", tag.id); fd.append("image", photo, "photo.jpg");
       const res = await apiFetch("/api/bom/components/image-photo", { method: "POST", body: fd });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) { toast.error(j.error || "บันทึกรูปไม่สำเร็จ"); return; }
+      if (!res.ok) { toast.error(j.error || tr("บันทึกรูปไม่สำเร็จ", "Could not save the image")); return; }
       const id = String(j.id);
-      toast.undo(`ผูกรูปกับ ${tag.code} แล้ว${j.set_cover ? " · ตั้งเป็นรูปปกด้วย" : ""} — ครั้งหน้าค้นเจอ`, async () => {
+      toast.undo(tr(`ผูกรูปกับ ${tag.code} แล้ว${j.set_cover ? " · ตั้งเป็นรูปปกด้วย" : ""} — ครั้งหน้าค้นเจอ`, `Image linked to ${tag.code}${j.set_cover ? " · also set as the cover" : ""} — it will be found next time`), async () => {
         const r = await apiFetch(`/api/bom/components/image-photo?id=${id}`, { method: "DELETE" });
-        if (r.ok) toast.success("ย้อนกลับแล้ว"); else toast.error("ย้อนกลับไม่สำเร็จ");
+        if (r.ok) toast.success(tr("ย้อนกลับแล้ว", "Undone")); else toast.error(tr("ย้อนกลับไม่สำเร็จ", "Could not undo"));
       }, { ms: 10000 });
       if (mode === "pick" && onPick) onPick(tag);
       setTag(null);
@@ -164,9 +165,9 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
   };
 
   const chips: { key: string; label: string }[] = [
-    ...(hasSlot ? [{ key: "_slot", label: "ตามช่อง" }] : []),
+    ...(hasSlot ? [{ key: "_slot", label: tr("ตามช่อง", "This slot") }] : []),
     ...groups.filter((g) => ["อะไหล่", "ซิป", "หนัง", "ผ้า", "PU", "สาย/เทป"].includes(g.name)).map((g) => ({ key: g.code, label: g.name })),
-    { key: "", label: "ทุกหมวด" },
+    { key: "", label: tr("ทุกหมวด", "All categories") },
   ];
 
   const notReady = status && !status.ready;
@@ -176,14 +177,14 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
       {notReady && (
         <div className="px-3 py-2 text-[12px] rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex gap-2">
           <Icon name="alert-triangle" size={16} />
-          <span>ระบบค้นด้วยรูปยังไม่พร้อม — ผู้ดูแลต้องตั้งรหัส Gemini (GEMINI_API_KEY) หรือเปิดฟีเจอร์ในศูนย์ AI ที่เสียเงิน · ระหว่างนี้ค้นด้วยการพิมพ์รหัสได้ตามปกติ</span>
+          <span>{tr("ระบบค้นด้วยรูปยังไม่พร้อม — ผู้ดูแลต้องตั้งรหัส Gemini (GEMINI_API_KEY) หรือเปิดฟีเจอร์ในศูนย์ AI ที่เสียเงิน · ระหว่างนี้ค้นด้วยการพิมพ์รหัสได้ตามปกติ", "Image search is not ready — an admin must add the Gemini key (GEMINI_API_KEY) or turn it on in the paid AI centre · you can still search by typing a code")}</span>
         </div>
       )}
       <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
         onChange={(e) => { void takeFile(e.target.files?.[0]); e.target.value = ""; }} />
 
       <div className="flex gap-1 text-[12px]">
-        {([[true, "camera", "กล้องสด"], [false, "upload", "ถ่าย/อัปโหลดรูป"]] as const).map(([v, ic, lb]) => (
+        {([[true, "camera", tr("กล้องสด", "Live camera")], [false, "upload", tr("ถ่าย/อัปโหลดรูป", "Take/upload photo")]] as const).map(([v, ic, lb]) => (
           <button key={lb} type="button" onClick={() => setLive(v)} aria-pressed={live === v}
             className={`h-8 px-3 rounded-full border inline-flex items-center gap-1 ${live === v ? "bg-blue-50 border-blue-300 text-blue-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
             <Icon name={ic} size={14} /> {lb}
@@ -202,19 +203,19 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
             className={`relative h-36 sm:h-40 rounded-lg border-2 border-dashed flex items-center justify-center cursor-pointer overflow-hidden ${drag ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-slate-50 hover:border-slate-300"}`}>
             {preview
               // eslint-disable-next-line @next/next/no-img-element
-              ? <img src={preview} alt="รูปที่ถ่าย" className="w-full h-full object-contain" />
+              ? <img src={preview} alt={tr("รูปที่ถ่าย", "Your photo")} className="w-full h-full object-contain" />
               : <div className="text-center text-slate-400 text-[12px] px-2 leading-relaxed">
                   <Icon name="camera" size={30} className="mx-auto mb-1" />
-                  แตะเพื่อถ่ายรูป<br /><span className="hidden sm:inline">หรือลากรูปมาวาง / กด Ctrl+V</span>
+                  {tr("แตะเพื่อถ่ายรูป", "Tap to take a photo")}<br /><span className="hidden sm:inline">{tr("หรือลากรูปมาวาง / กด Ctrl+V", "or drop an image / press Ctrl+V")}</span>
                 </div>}
           </div>
           {preview && (
             <button type="button" onClick={() => fileRef.current?.click()} className="w-full h-8 text-xs border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center justify-center gap-1">
-              <Icon name="refresh" size={14} /> ถ่ายใหม่
+              <Icon name="refresh" size={14} /> {tr("ถ่ายใหม่", "Retake")}
             </button>
           )}</>}
           <div>
-            <div className="text-[11px] text-slate-500 mb-1">กรองหมวดก่อนค้น</div>
+            <div className="text-[11px] text-slate-500 mb-1">{tr("กรองหมวดก่อนค้น", "Filter by category first")}</div>
             <div className="flex flex-wrap gap-1">
               {chips.map((c) => (
                 <button key={c.key || "_all"} type="button" onClick={() => changeChip(c.key)}
@@ -222,17 +223,17 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
               ))}
             </div>
           </div>
-          {status && status.ready && <div className="text-[11px] text-slate-400">ค้นได้จากรูปในคลัง {status.indexed.toLocaleString()} รูป</div>}
+          {status && status.ready && <div className="text-[11px] text-slate-400">{tr("ค้นได้จากรูปในคลัง", "Searchable library images:")} {status.indexed.toLocaleString()} {tr("รูป", "Photo")}</div>}
         </div>
 
         {/* ขวา: ผลค้นหา */}
         <div className="flex-1 min-w-0">
-          {!photo && !busy && <div className="h-full min-h-[8rem] flex items-center justify-center text-sm text-slate-400 text-center px-4">{live ? "ส่องอะไหล่ให้อยู่ในกรอบเขียว ถือนิ่ง ๆ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดเอง" : "ถ่ายรูปอะไหล่ในมือ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดให้เลือก"}</div>}
-          {busy && !hits && <div className="py-10 text-center text-sm text-slate-400">กำลังหาตัวที่หน้าตาใกล้ที่สุด…</div>}
+          {!photo && !busy && <div className="h-full min-h-[8rem] flex items-center justify-center text-sm text-slate-400 text-center px-4">{live ? tr("ส่องอะไหล่ให้อยู่ในกรอบเขียว ถือนิ่ง ๆ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดเอง", "Keep the part inside the green frame and hold still — the closest matches appear by themselves") : tr("ถ่ายรูปอะไหล่ในมือ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดให้เลือก", "Take a photo of the part in your hand and pick from the closest matches")}</div>}
+          {busy && !hits && <div className="py-10 text-center text-sm text-slate-400">{tr("กำลังหาตัวที่หน้าตาใกล้ที่สุด…", "Finding the closest matches…")}</div>}
           {err && <div className="px-3 py-2 text-[12px] rounded-lg bg-red-50 text-red-700">{err}</div>}
           {hits && (!busy || live) && (
             <>
-              <div className="text-[12px] text-slate-500 mb-1.5">{hits.length ? `คล้ายที่สุด ${hits.length} อันดับ · ${mode === "pick" ? "กดเพื่อเลือก" : "กดเพื่อดูที่เก็บ"}` : "ยังไม่พบตัวที่หน้าตาใกล้ — ลองเปลี่ยนหมวด หรือผูกรูปกับรหัสด้านล่าง"}</div>
+              <div className="text-[12px] text-slate-500 mb-1.5">{hits.length ? tr(`คล้ายที่สุด ${hits.length} อันดับ · ${mode === "pick" ? "กดเพื่อเลือก" : "กดเพื่อดูที่เก็บ"}`, `Top ${hits.length} matches · ${mode === "pick" ? "press to select" : "press to see where it is kept"}`) : tr("ยังไม่พบตัวที่หน้าตาใกล้ — ลองเปลี่ยนหมวด หรือผูกรูปกับรหัสด้านล่าง", "No close match yet — try another category, or link the photo to a code below")}</div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[46vh] overflow-y-auto pr-1">
                 {hits.map((h) => (
                   <button key={h.id} type="button"
@@ -250,11 +251,11 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
                     </div>
                     <div className="text-[11px] text-slate-700 leading-tight line-clamp-2">{h.name}</div>
                     <div className={`text-[10px] ${h.stock_on_hand === 0 ? "text-red-600" : "text-slate-400"}`}>
-                      {h.stock_on_hand == null ? "ยังไม่มีข้อมูลสต็อก" : `สต็อก ${h.stock_on_hand.toLocaleString()}${h.uom_name ? ` ${h.uom_name}` : ""}`}
+                      {h.stock_on_hand == null ? tr("ยังไม่มีข้อมูลสต็อก", "No stock data yet") : tr(`สต็อก ${h.stock_on_hand.toLocaleString()}${h.uom_name ? ` ${h.uom_name}` : ""}`, `Stock ${h.stock_on_hand.toLocaleString()}${h.uom_name ? ` ${h.uom_name}` : ""}`)}
                     </div>
                     {mode === "scan" && open === h.id && (
                       <div className="mt-1 pt-1 border-t border-slate-100 space-y-0.5">
-                        {(h.locations ?? []).length === 0 && <div className="text-[10px] text-slate-400">ไม่มีของในคลัง</div>}
+                        {(h.locations ?? []).length === 0 && <div className="text-[10px] text-slate-400">{tr("ไม่มีของในคลัง", "None in stock")}</div>}
                         {(h.locations ?? []).map((l, i) => (
                           <div key={i} className="text-[10px] text-slate-600 flex items-center gap-1"><Icon name="map-pin" size={11} />{l.warehouse}{l.location ? ` · ${l.location}` : ""} <span className="ml-auto">{l.qty.toLocaleString()}</span></div>
                         ))}
@@ -269,14 +270,14 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
           {/* ไม่เจอตัวที่ใช่ → ผูกรูปนี้กับรหัส (ครั้งหน้าค้นเจอ) */}
           {photo && (!busy || live) && (
             <div className="mt-3 p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
-              <div className="text-[12px] text-amber-800">ไม่เจอตัวที่ใช่? เลือกรหัสที่ถูก แล้วกด “ใช้รูปนี้เป็นรูปของรหัสนี้” — ครั้งหน้าค้นเจอ</div>
+              <div className="text-[12px] text-amber-800">{tr("ไม่เจอตัวที่ใช่? เลือกรหัสที่ถูก แล้วกด “ใช้รูปนี้เป็นรูปของรหัสนี้” — ครั้งหน้าค้นเจอ", "Not there? Pick the right code and press “Use this photo for this code” — it will be found next time")}</div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="flex-1 min-w-0 bg-white rounded-lg">
-                  <ComponentPicker sku={tag?.code ?? ""} name={tag?.name ?? ""} imageKey={tag?.image_key} placeholder="— พิมพ์หารหัส/ชื่อ —" onPick={setTag} />
+                  <ComponentPicker sku={tag?.code ?? ""} name={tag?.name ?? ""} imageKey={tag?.image_key} placeholder={tr("— พิมพ์หารหัส/ชื่อ —", "— type a code/name —")} onPick={setTag} />
                 </div>
                 <button type="button" disabled={!tag || saving} onClick={() => void tagPhoto()}
                   className="h-9 px-3 text-sm font-medium rounded-lg bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50 shrink-0">
-                  {saving ? "กำลังบันทึก…" : "ใช้รูปนี้เป็นรูปของรหัสนี้"}
+                  {saving ? tr("กำลังบันทึก…", "Saving…") : tr("ใช้รูปนี้เป็นรูปของรหัสนี้", "Use this photo for this code")}
                 </button>
               </div>
             </div>
@@ -295,8 +296,8 @@ export function ImageSearchModal({ open, onClose, onPick, allowedGroupCodes, zIn
   hint?: string;
 }) {
   return (
-    <ERPModal open={open} onClose={onClose} size="xl" title="ค้นด้วยกล้อง / รูป" zIndex={zIndex} description={hint}
-      footer={<button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg ml-auto">ปิด</button>}>
+    <ERPModal open={open} onClose={onClose} size="xl" title={tr("ค้นด้วยกล้อง / รูป", "Search by camera / photo")} zIndex={zIndex} description={hint}
+      footer={<button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg ml-auto">{tr("ปิด", "Close")}</button>}>
       {open && <ImageSearchPanel active={open} mode="pick" allowedGroupCodes={allowedGroupCodes} onPick={(c) => { onPick(c); onClose(); }} />}
     </ERPModal>
   );

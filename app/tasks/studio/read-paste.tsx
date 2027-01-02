@@ -18,6 +18,7 @@ import { elementBatchPrompt, elementHint, elementZones, parseReadPaste, readPast
 import { studioWrite } from "./use-studio";
 import { CompareModal } from "./read-extras";
 import { ElementMaker } from "./element-maker";
+import { tr } from "@/lib/lang";
 
 const img = (key: string, w = 1200) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
 const hasResult = (r: RefAiResult | null | undefined) => !!r && (r.zones.length > 0 || r.palette.length > 0);
@@ -123,7 +124,7 @@ async function uploadOne(projectId: string, file: File, words: string, prompt: s
   if (prompt) fd.append("prompt", prompt.slice(0, 8000));
   const res = await apiFetch(`/api/studio/${projectId}/type`, { method: "POST", body: fd });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.error) throw new Error(j.error || "อัปโหลดไม่สำเร็จ กรุณาลองใหม่");
+  if (!res.ok || j.error) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ กรุณาลองใหม่", "Could not upload. Please try again"));
   return ((j.data ?? []) as Uploaded[])[0] ?? null;
 }
 

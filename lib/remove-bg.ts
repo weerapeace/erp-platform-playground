@@ -9,6 +9,7 @@
  */
 
 import { runOnnx, onnxAvailable, type OnnxProgress } from "@/lib/onnx-run";
+import { tr } from "@/lib/lang";
 
 const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1";
 const MODEL = "Xenova/modnet";
@@ -66,7 +67,7 @@ export async function removeBackground(src: string, opts: { trim?: boolean; onSt
   const seg = await segmenter;
   opts.onStage?.("cutting");
   const [cut] = await seg(src);
-  if (!cut) throw new Error("ตัดพื้นไม่สำเร็จ");
+  if (!cut) throw new Error(tr("ตัดพื้นไม่สำเร็จ", "Could not remove the background"));
   const raw = cut.toCanvas();
   let canvas = document.createElement("canvas");
   canvas.width = raw.width;
@@ -76,7 +77,7 @@ export async function removeBackground(src: string, opts: { trim?: boolean; onSt
   opts.onStage?.("saving");
   const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/webp", 0.92));
   const out = blob ?? (await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png")));
-  if (!out) throw new Error("บันทึกรูปไม่สำเร็จ");
+  if (!out) throw new Error(tr("บันทึกรูปไม่สำเร็จ", "Could not save the image"));
   const ext = out.type === "image/webp" ? "webp" : "png";
   return new File([out], `cutout-${Date.now()}.${ext}`, { type: out.type });
 }
@@ -90,12 +91,12 @@ export async function removeBackground(src: string, opts: { trim?: boolean; onSt
 export async function removePlainBackground(src: HTMLImageElement | HTMLCanvasElement, opts: { maxSide?: number } = {}): Promise<File> {
   const sw = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
   const sh = src instanceof HTMLImageElement ? src.naturalHeight : src.height;
-  if (!sw || !sh) throw new Error("รูปยังโหลดไม่เสร็จ");
+  if (!sw || !sh) throw new Error(tr("รูปยังโหลดไม่เสร็จ", "The image has not finished loading"));
   const k = Math.min(1, (opts.maxSide ?? 1400) / Math.max(sw, sh));
   const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("เบราว์เซอร์นี้ตัดพื้นไม่ได้");
+  if (!ctx) throw new Error(tr("เบราว์เซอร์นี้ตัดพื้นไม่ได้", "This browser cannot remove backgrounds"));
   ctx.drawImage(src, 0, 0, w, h);
   const im = ctx.getImageData(0, 0, w, h); const d = im.data;
   // สีพื้น = ค่ากลางของพิกเซลรอบขอบ · ความต่างของขอบบอกว่าพื้นเรียบแค่ไหน
@@ -117,7 +118,7 @@ export async function removePlainBackground(src: HTMLImageElement | HTMLCanvasEl
     if (x > 0) seed(x - 1, y); if (x < w - 1) seed(x + 1, y); if (y > 0) seed(x, y - 1); if (y < h - 1) seed(x, y + 1);
   }
   const ratio = qt / (w * h);
-  if (ratio < 0.04 || ratio > 0.96) throw new Error("พื้นหลังรูปนี้ไม่เรียบพอ — ลองแบบ AI แทน");
+  if (ratio < 0.04 || ratio > 0.96) throw new Error(tr("พื้นหลังรูปนี้ไม่เรียบพอ — ลองแบบ AI แทน", "This background is not plain enough — try the AI version instead"));
   // ขอบนุ่ม: พิกเซลสินค้าที่ติดพื้น ใส่ความโปร่งตามความใกล้สีพื้น
   for (let p = 0; p < w * h; p++) {
     const i = p * 4;
@@ -129,7 +130,7 @@ export async function removePlainBackground(src: HTMLImageElement | HTMLCanvasEl
   ctx.putImageData(im, 0, 0);
   const out = trimTransparent(c);
   const blob = await new Promise<Blob | null>((res) => out.toBlob(res, "image/webp", 0.92)) ?? await new Promise<Blob | null>((res) => out.toBlob(res, "image/png"));
-  if (!blob) throw new Error("บันทึกรูปไม่สำเร็จ");
+  if (!blob) throw new Error(tr("บันทึกรูปไม่สำเร็จ", "Could not save the image"));
   return new File([blob], `cutout-${Date.now()}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type });
 }
 

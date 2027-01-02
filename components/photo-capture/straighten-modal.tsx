@@ -9,8 +9,10 @@ import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { defaultQuad, isConvexQuad, outputSize, warpQuad, type Pt, type Quad } from "@/lib/perspective-warp";
+import { tr } from "@/lib/lang";
 
 const LABELS = ["บนซ้าย", "บนขวา", "ล่างขวา", "ล่างซ้าย"];
+const LABELS_EN = ["Top left", "Top right", "Bottom right", "Bottom left"];
 
 export function StraightenModal({ open, src, onClose, onDone, maxSide = 2400, zIndex, aspect, initialQuad, title, description }: {
   open: boolean;
@@ -43,7 +45,7 @@ export function StraightenModal({ open, src, onClose, onDone, maxSide = 2400, zI
       if (!alive) return;
       const w = im.naturalWidth, h = im.naturalHeight;
       setSize({ w, h }); setQuad(initialQuad && initialQuad.length === 4 ? initialQuad : defaultQuad(w, h));
-    }).catch(() => toast.error("เปิดรูปไม่ได้"));
+    }).catch(() => toast.error(tr("เปิดรูปไม่ได้", "Could not open the image")));
     return () => { alive = false; };
   }, [open, src]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -73,7 +75,7 @@ export function StraightenModal({ open, src, onClose, onDone, maxSide = 2400, zI
   const ok = !!quad && isConvexQuad(quad);
   const apply = async () => {
     if (!quad || !size) return;
-    if (!ok) { toast.warning("มุมไขว้กันอยู่ — เรียงมุมตามป้าย บนซ้าย → บนขวา → ล่างขวา → ล่างซ้าย"); return; }
+    if (!ok) { toast.warning(tr("มุมไขว้กันอยู่ — เรียงมุมตามป้าย บนซ้าย → บนขวา → ล่างขวา → ล่างซ้าย", "The corners are crossed — order them: top left → top right → bottom right → bottom left")); return; }
     setBusy(true);
     try {
       await new Promise((r) => setTimeout(r, 30));   // ให้หน้าจอโชว์ "กำลังดัด…" ก่อนคำนวณหนัก
@@ -100,26 +102,26 @@ export function StraightenModal({ open, src, onClose, onDone, maxSide = 2400, zI
       const blob = await new Promise<Blob>((res, rej) => c2.toBlob((b) => (b ? res(b) : rej(new Error("toBlob"))), "image/jpeg", 0.9));
       await onDone({ blob, w: out.w, h: out.h, quad });
       onClose();
-    } catch (e) { toast.error("ดัดรูปไม่สำเร็จ: " + ((e as Error).message || "ลองใหม่")); }
+    } catch (e) { toast.error(tr("ดัดรูปไม่สำเร็จ: ", "Could not straighten the image: ") + ((e as Error).message || tr("ลองใหม่", "Try again"))); }
     finally { setBusy(false); }
   };
 
   const pct = (p: Pt) => (size ? { left: `${(p.x / size.w) * 100}%`, top: `${(p.y / size.h) * 100}%` } : {});
   return (
-    <ERPModal open={open} onClose={onClose} title={title ?? "ดัดรูปให้ตรง"} size="xl" loading={busy} zIndex={zIndex}
-      description={description ?? "ลากจุดทั้ง 4 ไปวางที่มุมของแผ่น แล้วกด ดัดให้ตรง — ส่วนนอกกรอบจะถูกตัดทิ้ง"}
+    <ERPModal open={open} onClose={onClose} title={title ?? tr("ดัดรูปให้ตรง", "Straighten image")} size="xl" loading={busy} zIndex={zIndex}
+      description={description ?? tr("ลากจุดทั้ง 4 ไปวางที่มุมของแผ่น แล้วกด ดัดให้ตรง — ส่วนนอกกรอบจะถูกตัดทิ้ง", "Drag the 4 points to the corners of the sheet, then press Straighten — everything outside is cut off")}
       footer={
         <div className="flex items-center justify-between w-full gap-2 flex-wrap">
           <button type="button" onClick={() => size && setQuad(defaultQuad(size.w, size.h))} disabled={busy}
-            className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">วางมุมใหม่</button>
+            className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">{tr("วางมุมใหม่", "Reset corners")}</button>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="h-9 px-3 text-sm rounded-lg text-slate-600 hover:bg-slate-100">ยกเลิก</button>
+            <button type="button" onClick={onClose} className="h-9 px-3 text-sm rounded-lg text-slate-600 hover:bg-slate-100">{tr("ยกเลิก", "Cancel")}</button>
             <button type="button" onClick={() => void apply()} disabled={busy || !quad}
-              className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{busy ? "กำลังดัด…" : "ดัดให้ตรง"}</button>
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{busy ? tr("กำลังดัด…", "Straightening…") : tr("ดัดให้ตรง", "Straighten")}</button>
           </div>
         </div>
       }>
-      {!ok && quad && <p className="mb-2 text-[12px] text-amber-700">มุมไขว้กันอยู่ — เรียงตามป้าย บนซ้าย → บนขวา → ล่างขวา → ล่างซ้าย</p>}
+      {!ok && quad && <p className="mb-2 text-[12px] text-amber-700">{tr("มุมไขว้กันอยู่ — เรียงตามป้าย บนซ้าย → บนขวา → ล่างขวา → ล่างซ้าย", "The corners are crossed — order them: top left → top right → bottom right → bottom left")}</p>}
       <div className="flex justify-center bg-slate-100 rounded-lg p-3 select-none" style={{ touchAction: "none" }}>
         {size && quad ? (
           <div ref={boxRef} className="relative" style={{ aspectRatio: `${size.w} / ${size.h}`, width: `min(100%, calc(60vh * ${size.w / size.h}))` }}
@@ -132,16 +134,16 @@ export function StraightenModal({ open, src, onClose, onDone, maxSide = 2400, zI
               <polygon points={quad.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={ok ? "#3b82f6" : "#f59e0b"} strokeWidth={Math.max(size.w, size.h) / 300} />
             </svg>
             {quad.map((p, i) => (
-              <button key={i} type="button" onPointerDown={onDown(i)} aria-label={`มุม${LABELS[i]}`}
+              <button key={i} type="button" onPointerDown={onDown(i)} aria-label={tr(`มุม${LABELS[i]}`, `${LABELS_EN[i]} corner`)}
                 className="absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full border-[3px] border-blue-500 bg-white/10 shadow-[0_0_0_2px_rgba(255,255,255,0.9)] cursor-grab active:cursor-grabbing"
                 style={{ ...pct(p), touchAction: "none" }}>
                 {/* กลางวงโปร่ง เห็นมุมที่วางอยู่ข้างใต้ · จุดกลาง = ตำแหน่งมุมจริง */}
                 <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-blue-500 ring-1 ring-white" />
-                <span className="absolute left-1/2 -translate-x-1/2 top-full mt-0.5 whitespace-nowrap text-[10.5px] px-1 rounded bg-slate-900/75 text-white">{LABELS[i]}</span>
+                <span className="absolute left-1/2 -translate-x-1/2 top-full mt-0.5 whitespace-nowrap text-[10.5px] px-1 rounded bg-slate-900/75 text-white">{tr(LABELS[i], LABELS_EN[i])}</span>
               </button>
             ))}
           </div>
-        ) : <div className="h-[40vh] flex items-center text-sm text-slate-400">กำลังเปิดรูป…</div>}
+        ) : <div className="h-[40vh] flex items-center text-sm text-slate-400">{tr("กำลังเปิดรูป…", "Opening the image…")}</div>}
       </div>
     </ERPModal>
   );

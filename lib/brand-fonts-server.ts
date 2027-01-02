@@ -11,6 +11,7 @@ import { fontNameInfo, thaiNoGpos } from "@/lib/font-tables";
 import { r2PutObject } from "@/lib/r2";
 import { BRAND_FONTS_TABLE, cleanFontUses, cleanPsName, isFontLicense, isFontType, type BrandFont } from "@/lib/creative-studio-type";
 import { fontRowName, guessFontType, styleFromName } from "@/lib/font-family";
+import { langT } from "@/lib/lang-server";
 
 export const FONT_MAX_BYTES = 4 * 1024 * 1024;   // ทางเข้า API บน Vercel รับได้ ~4.5 MB
 export const FONT_TYPES: Record<string, string> = { ttf: "font/ttf", otf: "font/otf", woff: "font/woff", woff2: "font/woff2" };
@@ -65,13 +66,13 @@ export async function guardFontAccess(request: Request, level: "view" | "edit"):
 }
 
 /** บันทึกไฟล์ฟอนต์ (bytes) → R2 + แถวทะเบียน — ตัวกลางของการอัปโหลดและการเพิ่มจาก Google Fonts (ผู้เรียกเขียน audit เอง) */
-export async function saveBrandFontBytes(admin: SupabaseClient, buf: Uint8Array, name: string, byName: string | null, extra: FontExtra = {}): Promise<UploadFontResult> {
-  if (buf.byteLength > FONT_MAX_BYTES) return { ok: false, error: "ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", status: 400 };
+export async function saveBrandFontBytes(admin: SupabaseClient, buf: Uint8Array, name: string, byName: string | null, extra: FontExtra = {}, t = langT("th")): Promise<UploadFontResult> {
+  if (buf.byteLength > FONT_MAX_BYTES) return { ok: false, error: t("ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", "The font file is larger than 4 MB — try a .woff2 file (smaller)"), status: 400 };
   const fmt = sniffFont(buf);
-  if (!fmt) return { ok: false, error: "ไฟล์นี้ไม่ใช่ฟอนต์ — ใช้ไฟล์ .ttf / .otf / .woff / .woff2", status: 400 };
+  if (!fmt) return { ok: false, error: t("ไฟล์นี้ไม่ใช่ฟอนต์ — ใช้ไฟล์ .ttf / .otf / .woff / .woff2", "This is not a font file — use .ttf / .otf / .woff / .woff2"), status: 400 };
   const id = crypto.randomUUID();
   const key = `gift-card-fonts/${id}.${fmt}`;
-  try { await r2PutObject(key, buf, FONT_TYPES[fmt]); } catch { return { ok: false, error: "อัปโหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง", status: 502 }; }
+  try { await r2PutObject(key, buf, FONT_TYPES[fmt]); } catch { return { ok: false, error: t("อัปโหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not upload the file. Please try again"), status: 502 }; }
   // ตระกูล/น้ำหนัก: ค่าที่ส่งมา > หัวไฟล์ฟอนต์ > เดาจากชื่อ
   const info = fontNameInfo(buf);
   const guess = styleFromName(name);
@@ -88,16 +89,16 @@ export async function saveBrandFontBytes(admin: SupabaseClient, buf: Uint8Array,
   if (extra.ps_name) row.ps_name = extra.ps_name.slice(0, 120);
   else if (info.psName) row.ps_name = cleanPsName(info.psName);
   const { error } = await admin.from(BRAND_FONTS_TABLE).insert(row);
-  if (error) return { ok: false, error: "บันทึกฟอนต์ไม่สำเร็จ ลองใหม่อีกครั้ง", status: 500 };
+  if (error) return { ok: false, error: t("บันทึกฟอนต์ไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not save the font. Please try again"), status: 500 };
   const [font] = await loadBrandFonts(admin, { ids: [id] });
   return { ok: true, font };
 }
 
 /** อัปโหลดฟอนต์ 1 ไฟล์ → R2 + แถวทะเบียน (ผู้เรียกเขียน audit เอง) */
-export async function uploadBrandFont(admin: SupabaseClient, file: File, nameIn: string, byName: string | null, extra: FontExtra = {}): Promise<UploadFontResult> {
-  if (file.size > FONT_MAX_BYTES) return { ok: false, error: "ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", status: 400 };
+export async function uploadBrandFont(admin: SupabaseClient, file: File, nameIn: string, byName: string | null, extra: FontExtra = {}, t = langT("th")): Promise<UploadFontResult> {
+  if (file.size > FONT_MAX_BYTES) return { ok: false, error: t("ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", "The font file is larger than 4 MB — try a .woff2 file (smaller)"), status: 400 };
   const name = (nameIn.trim() || file.name.replace(/\.[^.]+$/, "")).slice(0, 60) || "ฟอนต์แบรนด์";
-  return saveBrandFontBytes(admin, new Uint8Array(await file.arrayBuffer()), name, byName, extra);
+  return saveBrandFontBytes(admin, new Uint8Array(await file.arrayBuffer()), name, byName, extra, t);
 }
 
 // ─── คลังฟอนต์แบบใหม่ (Vector R-D): ตระกูล · ฟอนต์โปรด · ใช้ในกี่ไฟล์ ───

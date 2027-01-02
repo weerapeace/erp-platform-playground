@@ -9,6 +9,7 @@ import { brandColorMap, type StickerRow } from "@/lib/stickers";
 import { CHECKER, StickerArtView } from "./art";
 import { loadArt, send, type ColorMap } from "./render";
 import type { Brand } from "./shared";
+import { tr } from "@/lib/lang";
 
 export function BrandRecolorModal({ rows, brands, zIndex, onClose, onSaved }: { rows: StickerRow[]; brands: Brand[]; zIndex?: number; onClose: () => void; onSaved: () => void }) {
   const t = useT();
@@ -39,7 +40,7 @@ export function BrandRecolorModal({ rows, brands, zIndex, onClose, onSaved }: { 
   const save = async () => {
     setBusy(true);
     try {
-      const name = brand ? `สี ${brand.name}` : `สี ${color}`, name_en = brand ? `${brand.name} colours` : `Colour ${color}`;
+      const name = brand ? tr(`สี ${brand.name}`, `${brand.name} colour`) : tr(`สี ${color}`, `Colour ${color}`), name_en = brand ? `${brand.name} colours` : `Colour ${color}`;
       const j = await send("/api/stickers/palettes", "POST", { name, name_en, items });
       const r = j.data as { done: { id: string; palette_id: string }[]; failed: string[] };
       if (r.failed.length) toast.warning(t(`บันทึกไม่ได้ ${r.failed.length} ชิ้น (อาจเก็บชุดสีเต็มแล้ว)`, `${r.failed.length} could not be saved (colour sets may be full)`));

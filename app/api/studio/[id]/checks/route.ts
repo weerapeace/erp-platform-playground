@@ -10,16 +10,18 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { loadCheckContext } from "@/lib/creative-studio-review-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET(request: NextRequest, ctx: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const { id } = await ctx.params;
-  if (!isUuid(id)) return NextResponse.json({ data: null, error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
+  if (!isUuid(id)) return NextResponse.json({ data: null, error: t("ไม่พบโปรเจกต์นี้", "Project not found") }, { status: 404 });
   const draft = new URL(request.url).searchParams.get("draft");
   const data = await loadCheckContext(supabaseAdmin(), id, isUuid(draft) ? draft : null);
-  if (!data) return NextResponse.json({ data: null, error: "ไม่พบโปรเจกต์นี้" }, { status: 404 });
+  if (!data) return NextResponse.json({ data: null, error: t("ไม่พบโปรเจกต์นี้", "Project not found") }, { status: 404 });
   return NextResponse.json({ data, error: null });
 }

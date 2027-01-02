@@ -21,6 +21,8 @@ import {
   type MaskShape, type ReadChange, type ReadChangeKind, type RefAiResult, type RefZone, type StudioRead, type StudioRef, type TextFx,
 } from "@/lib/creative-studio-refs";
 import { studioWrite } from "./use-studio";
+import { tr } from "@/lib/lang";
+import { readModelLabel } from "@/lib/creative-studio-read-paste";
 
 const img = (key: string | null, w = 800) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}` : "");
 const CHIP = "rounded-full border px-2 py-0.5 text-[11px]";
@@ -36,7 +38,7 @@ export function useRefReads(refId: string, version: string) {
     try {
       const res = await apiFetch(`/api/studio/references/${refId}/reads`);
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Could not load"));
       setData(j.data as ReadsData); setError(null);
     } catch (e) { setError((e as Error).message); }
   }, [refId]);
@@ -182,7 +184,7 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied, ini
       try {
         const res = await apiFetch(`/api/studio/references/${ref_.id}/read`);
         const j = await res.json();
-        if (!res.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+        if (!res.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Could not load"));
         const list = (j.data.compare_models ?? []) as CompareModel[];
         setModels(list); setCurrent(j.data.current_model ?? null);
         setModel((m) => m || list.find((x) => x.id !== j.data.current_model)?.id || list[0]?.id || "");
@@ -211,7 +213,7 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied, ini
       const j = await studioWrite<{ data: StudioRef }>(`/api/studio/references/${ref_.id}/reads`, "PATCH", { read_id: r.id });
       onApplied(j.data, true);
       onClose();
-      toast.undo(t(`ใช้ผลของ ${r.model ?? "AI"} แล้ว`, `Now using ${r.model ?? "AI"}'s result`), async () => {
+      toast.undo(t(`ใช้ผลของ ${r.model ?? "AI"} แล้ว`, `Now using ${r.model ? readModelLabel(r.model) : "AI"}'s result`), async () => {
         const back = prev.readId
           ? await studioWrite<{ data: StudioRef }>(`/api/studio/references/${ref_.id}/reads`, "PATCH", { read_id: prev.readId, ai_result: prev.result, edited: prev.edited })
           : await studioWrite<{ data: StudioRef }>(`/api/studio/references/${ref_.id}`, "PATCH", { ai_result: prev.result });
@@ -241,14 +243,14 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied, ini
           </div>}
           {others.length > 1 && (
             <div className="flex flex-wrap gap-1">
-              {others.map((r) => <button key={r.id} type="button" onClick={() => setPick(r)} className={chipCls(shown?.id === r.id)}>{r.model ?? "—"} · {new Date(r.created_at).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</button>)}
+              {others.map((r) => <button key={r.id} type="button" onClick={() => setPick(r)} className={chipCls(shown?.id === r.id)}>{r.model ? readModelLabel(r.model) : "—"} · {new Date(r.created_at).toLocaleDateString(tr("th-TH", "en-GB"), { day: "numeric", month: "short" })}</button>)}
             </div>
           )}
           <div className="grid gap-3 md:grid-cols-2">
             <BoxPreview r2={ref_.r2_key} result={ref_.ai_result} title={t(`ที่ใช้อยู่ · ${ref_.ai_model ?? "—"}${ref_.ai_edited_at ? " (คนแก้แล้ว)" : ""}`, `Current · ${ref_.ai_model ?? "—"}${ref_.ai_edited_at ? " (edited)" : ""}`)} />
             {shown ? (
               <div>
-                <BoxPreview r2={ref_.r2_key} result={shown.result} title={t(`ผลเทียบ · ${shown.model ?? "—"}`, `Compared · ${shown.model ?? "—"}`)} />
+                <BoxPreview r2={ref_.r2_key} result={shown.result} title={t(`ผลเทียบ · ${shown.model ?? "—"}`, `Compared · ${shown.model ? readModelLabel(shown.model) : "—"}`)} />
                 {dirty && <p className="mt-1 text-[11px] text-amber-600">{t("บันทึกที่แก้ในแผงก่อน ถึงจะเลือกผลนี้ได้", "Save your panel edits first before using this result")}</p>}
                 <button type="button" onClick={() => void use(shown)} disabled={busy || dirty}
                   className="mt-2 w-full rounded-lg border border-violet-300 bg-violet-50 py-2 text-sm font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-50">
@@ -276,7 +278,7 @@ export function ReadStatsModal({ open, onClose }: { open: boolean; onClose: () =
     try {
       const res = await apiFetch("/api/studio/read-stats");
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("โหลดไม่สำเร็จ", "Could not load"));
       setData(j.data as Stats);
     } catch (e) { setError((e as Error).message); }
   }, []);
@@ -308,7 +310,7 @@ export function ReadStatsModal({ open, onClose }: { open: boolean; onClose: () =
                   <thead><tr className="text-left text-slate-400"><th className="py-1">{t("รุ่น", "Model")}</th><th>{t("อ่าน", "Reads")}</th><th>{t("ถูกเลือกใช้", "Chosen")}</th>{data.models.some((m) => m.avg_thb != null) && <th>{t("เฉลี่ย/ครั้ง", "Avg/read")}</th>}</tr></thead>
                   <tbody>
                     {data.models.map((m) => (
-                      <tr key={m.model} className="border-t border-slate-100"><td className="py-1 font-mono">{m.model}</td><td>{m.reads}</td><td>{m.chosen}</td>{m.avg_thb != null && <td>฿{m.avg_thb.toFixed(2)}</td>}</tr>
+                      <tr key={m.model} className="border-t border-slate-100"><td className="py-1 font-mono">{readModelLabel(m.model)}</td><td>{m.reads}</td><td>{m.chosen}</td>{m.avg_thb != null && <td>฿{m.avg_thb.toFixed(2)}</td>}</tr>
                     ))}
                   </tbody>
                 </table>

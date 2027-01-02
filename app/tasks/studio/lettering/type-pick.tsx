@@ -6,7 +6,7 @@ import { useT } from "@/components/i18n";
 import { Choice } from "@/components/choice";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { GOLD, LETTERING_COLORS, LETTERING_STYLES, backdropFor, colorHex } from "@/lib/studio-lettering";
-import { ART_GROUPS, ART_STYLES, artStyle, type ArtGroup } from "@/lib/studio-lettering-styles";
+import { ART_GROUPS, ART_STYLES, METAL_COLORS, artStyle, type ArtGroup } from "@/lib/studio-lettering-styles";
 import { drawLettering, loadLetteringFonts, type LetteringDraft } from "./lettering-render";
 
 export type StyleGroup = "classic" | ArtGroup;
@@ -23,6 +23,7 @@ export function StylePick({ d, group, onGroup, onPick, active = d.style_key, sma
     const me = ++run.current;
     const h = setTimeout(async () => {
       for (const s of stylesIn(group)) {
+        await new Promise((r) => setTimeout(r)); // พักระหว่างแบบ พิมพ์ต่อได้ไม่สะดุด
         const one = withStyle(d, s.key); await loadLetteringFonts(one);
         if (me !== run.current) return;
         const c = thumbs.current[s.key], g = c?.getContext("2d"), a = c && g ? drawLettering(one, 360, 212) : null;
@@ -50,11 +51,12 @@ export function StylePick({ d, group, onGroup, onPick, active = d.style_key, sma
 
 export function LetteringColor({ d, onChange }: { d: LetteringDraft; onChange: (color: string) => void }) {
   const t = useT(), art = artStyle(d.style_key), home = homeColor(d.style_key);
-  const shade = d.color === GOLD || d.color === home || LETTERING_COLORS.some((c) => c.value === d.color) ? null : { color: d.color, th: "", en: "" };
+  const base: { value: string; hex: string; th: string; en: string }[] = art?.group === "metal" ? METAL_COLORS : [...(art ? [{ value: home, hex: home, th: "สีของสไตล์", en: "Style colour" }] : []), ...LETTERING_COLORS.filter((c) => !art || (c.value !== GOLD && c.value !== home))];
+  const shade = d.color === GOLD || d.color === home || base.some((c) => c.value === d.color) ? null : { color: d.color, th: "", en: "" };
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        {[...(art ? [{ value: home, hex: home, th: "สีของสไตล์", en: "Style colour" }] : []), ...LETTERING_COLORS.filter((c) => !art || (c.value !== GOLD && c.value !== home))].map((c) => (
+        {base.map((c) => (
           <button key={c.value} type="button" aria-pressed={d.color === c.value} onClick={() => onChange(c.value)} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] ${d.color === c.value ? "border-violet-500 bg-violet-50 text-violet-700" : "border-slate-300 bg-white text-slate-700"}`}>
             <span className="h-4 w-4 rounded-full border border-slate-300" style={{ background: colorHex(c.value) }} />{t(c.th, c.en)}
           </button>

@@ -464,8 +464,8 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
   const [statsOpen, setStatsOpen] = useState(false);
   const fontOptions = useMemo(() => {
     const extra = draft.fonts.map((f) => f.name).filter((n) => !libFonts.includes(n));
-    return [...libFonts, ...extra].map((n) => ({ value: n, label: n }));
-  }, [draft.fonts, libFonts]);
+    return [...libFonts, ...extra].map((n) => ({ value: n, label: t(n, n.replace("(ค่าเริ่ม)", "(default)")) }));
+  }, [draft.fonts, libFonts, t]);
   const src = cleanSourceUrl(srcDraft);
   const copy = (hex: string) => { void navigator.clipboard?.writeText(hex).then(() => toast.success(t(`คัดลอก ${hex} แล้ว`, `Copied ${hex}`))).catch(() => {}); };
 
@@ -548,7 +548,7 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
         )}
       </Section>
 
-      <Section title={t("ฟอนต์ใกล้เคียง (จากคลังฟอนต์เรา)", "Similar fonts (from our font library)")}action={editable && draft.fonts.length < 5 ? () => setDraft((d) => ({ ...d, fonts: [...d.fonts, { name: FONT_NAMES[0], role: "หัวข้อ" }] })) : undefined}>
+      <Section title={t("ฟอนต์ใกล้เคียง (จากคลังฟอนต์เรา)", "Similar fonts (from our font library)")}action={editable && draft.fonts.length < 5 ? () => setDraft((d) => ({ ...d, fonts: [...d.fonts, { name: FONT_NAMES[0], role: t("หัวข้อ", "Headline") }] })) : undefined}>
         {!draft.fonts.length ? <Hint>{t("ยังไม่มีฟอนต์", "No fonts yet")}</Hint> : (
           <div className="space-y-1.5">
             {draft.fonts.map((f, i) => (

@@ -7,6 +7,8 @@
 // ไม่แตะ DOM / canvas ที่นี่ (เทสต์ได้) · เทสต์: lib/__tests__/vector-split.test.ts
 // ============================================================
 
+import { tr } from "@/lib/lang";
+
 export type Box = { x: number; y: number; w: number; h: number };
 
 /** นามสกุล/ชนิดที่ตัวแยกชิ้นรับ (.eps รับเข้ามาเพื่อบอกวิธีแปลง) */
@@ -39,7 +41,7 @@ export function vectorFileProblem(head: Uint8Array, name: string, type?: string)
   if (isSvgName(name, type)) return null;
   const s = new TextDecoder("latin1").decode(head.slice(0, 2048));
   if (s.includes("%PDF-") || isPostScript(head, name)) return null;
-  return "เปิดได้เฉพาะไฟล์ .ai · .eps · .pdf · .svg";
+  return tr("เปิดได้เฉพาะไฟล์ .ai · .eps · .pdf · .svg", "Only .ai · .eps · .pdf · .svg files can be opened");
 }
 
 /** ใกล้ขาวพอจะนับเป็น "พื้นขาว" */

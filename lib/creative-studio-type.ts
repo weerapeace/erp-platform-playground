@@ -6,8 +6,9 @@
  *   4) เพดานรูป AI ต่อโปรเจกต์ (studio_projects.type_cap) · 5) กดดาว = เก็บเข้าคลังรูป แท็ก "Studio type"
  * เทสต์ lib/__tests__/creative-studio-type.test.ts · คู่มือ docs/creative-studio.md
  */
-import { CARD_FONTS, findCardFont, isUploadFont, type CardDoc } from "@/lib/gift-card-design";
+import { CARD_FONTS, CARD_FONT_LABEL_EN, findCardFont, isUploadFont, type CardDoc } from "@/lib/gift-card-design";
 import { renderPrompt } from "@/lib/subtask-prompt";
+import { tr } from "@/lib/lang";
 
 export const STUDIO_TYPE_TABLE = "studio_type_items";
 export const BRAND_FONTS_TABLE = "gift_card_fonts";
@@ -22,22 +23,22 @@ export const TYPE_PER_RUN = 4;
 export const TYPE_WORDS_MAX = 120;
 
 // ── สไตล์ตัวหนังสือศิลป์ ──
-export type TypeStyle = { key: string; th: string; hint: string };
+export type TypeStyle = { key: string; th: string; en: string; hint: string };
 export const TYPE_STYLES: TypeStyle[] = [
-  { key: "gold", th: "ทองเงา", hint: "luxury glossy gold metallic lettering with subtle bevel and soft highlights" },
-  { key: "neon", th: "นีออน", hint: "glowing neon tube lettering with soft outer glow" },
-  { key: "3d", th: "3D", hint: "bold extruded 3D lettering with soft shadow, playful and punchy" },
-  { key: "script", th: "ลายมือหรู", hint: "elegant flowing brush script with graceful swashes" },
-  { key: "editorial", th: "นิตยสาร", hint: "high-contrast editorial italic serif with elegant swash capitals" },
-  { key: "y2k", th: "Y2K", hint: "bold slanted rounded Y2K display letters with thick outline and small four-point sparkle stars" },
+  { key: "gold", th: "ทองเงา", en: "Glossy gold", hint: "luxury glossy gold metallic lettering with subtle bevel and soft highlights" },
+  { key: "neon", th: "นีออน", en: "Neon", hint: "glowing neon tube lettering with soft outer glow" },
+  { key: "3d", th: "3D", en: "3D", hint: "bold extruded 3D lettering with soft shadow, playful and punchy" },
+  { key: "script", th: "ลายมือหรู", en: "Elegant script", hint: "elegant flowing brush script with graceful swashes" },
+  { key: "editorial", th: "นิตยสาร", en: "Magazine", hint: "high-contrast editorial italic serif with elegant swash capitals" },
+  { key: "y2k", th: "Y2K", en: "Y2K", hint: "bold slanted rounded Y2K display letters with thick outline and small four-point sparkle stars" },
 ];
 export const typeStyle = (k: string | null | undefined) => TYPE_STYLES.find((s) => s.key === k) ?? null;
 
 // ── ขนาดรูป (GPT Image) · ราคาโดยประมาณต่อรูป (คุณภาพ medium · 36 บาท/USD · ราคา ณ 2026-12) ──
-export type TypeShape = { key: "wide" | "square"; th: string; size: string; w: number; h: number; thb: number };
+export type TypeShape = { key: "wide" | "square"; th: string; en: string; size: string; w: number; h: number; thb: number };
 export const TYPE_SHAPES: TypeShape[] = [
-  { key: "wide", th: "แนวนอน", size: "1536x1024", w: 1536, h: 1024, thb: 2.27 },
-  { key: "square", th: "จัตุรัส", size: "1024x1024", w: 1024, h: 1024, thb: 1.51 },
+  { key: "wide", th: "แนวนอน", en: "Landscape", size: "1536x1024", w: 1536, h: 1024, thb: 2.27 },
+  { key: "square", th: "จัตุรัส", en: "Square", size: "1024x1024", w: 1024, h: 1024, thb: 1.51 },
 ];
 export const typeShape = (k: unknown): TypeShape => TYPE_SHAPES.find((s) => s.key === k) ?? TYPE_SHAPES[0];
 
@@ -149,7 +150,7 @@ export function fontLicenseOf(font: string, brandFonts: Pick<BrandFont, "id" | "
 export function docFontWarnings(docs: CardDoc[], brandFonts: Pick<BrandFont, "id" | "name" | "license">[]): { blocked: string[]; unknown: string[] } {
   const used = new Set<string>();
   for (const d of docs) for (const e of d.els) if (e.kind === "text" && e.style?.font) used.add(e.style.font);
-  const nameOf = (f: string) => (isUploadFont(f) ? brandFonts.find((b) => b.id === f.slice(7))?.name ?? "ฟอนต์แบรนด์" : f);
+  const nameOf = (f: string) => (isUploadFont(f) ? brandFonts.find((b) => b.id === f.slice(7))?.name ?? tr("ฟอนต์แบรนด์", "Brand fonts") : f);
   const blocked: string[] = [], unknown: string[] = [];
   for (const f of used) {
     const l = fontLicenseOf(f, brandFonts);
@@ -189,18 +190,18 @@ export function fontMatches(readFonts: string[], mood: string, brandFonts: Pick<
   const names = readFonts.map((n) => n.trim()).filter(Boolean);
   for (const n of names) {
     const f = CARD_FONTS.find((c) => c.family.toLowerCase() === n.toLowerCase());
-    if (f) push({ font: f.family, label: f.label, reason: `ตรงกับที่ AI อ่าน (${n})`, license: "commercial", brand: false });
+    if (f) push({ font: f.family, label: tr(f.label, CARD_FONT_LABEL_EN[f.family] ?? f.label), reason: tr(`ตรงกับที่ AI อ่าน (${n})`, `Matches the AI reading (${n})`), license: "commercial", brand: false });
   }
   const groups = [...names.map(groupOf), groupOf(mood)].filter((g): g is Group => !!g);
   for (const g of groups) {
-    for (const f of CARD_FONTS) if (CARD_GROUP[f.family] === g) push({ font: f.family, label: f.label, reason: "สไตล์ใกล้เคียง", license: "commercial", brand: false });
+    for (const f of CARD_FONTS) if (CARD_GROUP[f.family] === g) push({ font: f.family, label: tr(f.label, CARD_FONT_LABEL_EN[f.family] ?? f.label), reason: tr("สไตล์ใกล้เคียง", "Similar style"), license: "commercial", brand: false });
   }
-  for (const b of brandFonts) push({ font: `upload:${b.id}`, label: `${b.name} (แบรนด์)`, reason: "ฟอนต์แบรนด์", license: b.license, brand: true });
+  for (const b of brandFonts) push({ font: `upload:${b.id}`, label: tr(`${b.name} (แบรนด์)`, `${b.name} (brand)`), reason: tr("ฟอนต์แบรนด์", "Brand fonts"), license: b.license, brand: true });
   const head = out.slice(0, limit);
   if (head.length >= limit) return head;
   for (const f of CARD_FONTS) {
     if (head.length >= limit) break;
-    if (!head.some((x) => x.font === f.family)) head.push({ font: f.family, label: f.label, reason: "ฟอนต์ในระบบ", license: "commercial", brand: false });
+    if (!head.some((x) => x.font === f.family)) head.push({ font: f.family, label: tr(f.label, CARD_FONT_LABEL_EN[f.family] ?? f.label), reason: tr("ฟอนต์ในระบบ", "System fonts"), license: "commercial", brand: false });
   }
   return head;
 }

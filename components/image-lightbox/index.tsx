@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type WheelEve
 import { createPortal } from "react-dom";
 import { useEscLayer } from "@/components/modal/esc-layer";
 import { copyImageToClipboard, downloadImageAsJpg, canCopyImage } from "@/lib/image-clipboard";
+import { tr } from "@/lib/lang";
 
 export type LightboxImage = {
   url: string;
@@ -234,16 +235,16 @@ export function ImageLightbox({ images, index, onClose, onIndex, footer, groups,
 
       {/* ปุ่มซูม + ปิด (มุมขวาบน) */}
       <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
-        <button onClick={(e) => { e.stopPropagation(); setScale((s) => { const n = clampScale(s / 1.3); if (n === 1) reset(); return n; }); }} title="ซูมออก (−)" className={`h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-xl ${side ? "max-sm:hidden" : ""}`}>−</button>
-        <button onClick={(e) => { e.stopPropagation(); setScale((s) => clampScale(s * 1.3)); }} title="ซูมเข้า (+)" className={`h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-xl ${side ? "max-sm:hidden" : ""}`}>＋</button>
-        {zoomed && <button onClick={(e) => { e.stopPropagation(); reset(); }} title="พอดีจอ (0)" className="h-10 px-3 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-sm">⤢</button>}
-        {canCopyImage() && <button onClick={copyImg} title="คัดลอกรูปลงคลิปบอร์ด (Ctrl+V วางได้)" className="h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-lg">{copyState === "ok" ? "✓" : copyState === "err" ? "✕" : "📋"}</button>}
-        <button onClick={downloadJpg} disabled={downloading} title="ดาวน์โหลดรูปนี้เป็น JPG" className="h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-lg disabled:opacity-50">{downloading ? "…" : "⬇"}</button>
-        {side && <button onClick={(e) => { e.stopPropagation(); setInfo((v) => !v); }} title="รายละเอียด" aria-label="รายละเอียด" aria-expanded={info} className={`h-11 w-11 flex items-center justify-center rounded-full text-white font-serif italic text-lg lg:hidden ${info ? "bg-white/40" : "bg-white/15 hover:bg-white/30"}`}>i</button>}
-        <button onClick={(e) => { e.stopPropagation(); onClose(); }} title="ปิด (Esc)" className="h-11 w-11 sm:h-10 sm:w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-xl">✕</button>
+        <button onClick={(e) => { e.stopPropagation(); setScale((s) => { const n = clampScale(s / 1.3); if (n === 1) reset(); return n; }); }} title={tr("ซูมออก (−)", "Zoom out (−)")} className={`h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-xl ${side ? "max-sm:hidden" : ""}`}>−</button>
+        <button onClick={(e) => { e.stopPropagation(); setScale((s) => clampScale(s * 1.3)); }} title={tr("ซูมเข้า (+)", "Zoom in (+)")} className={`h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-xl ${side ? "max-sm:hidden" : ""}`}>＋</button>
+        {zoomed && <button onClick={(e) => { e.stopPropagation(); reset(); }} title={tr("พอดีจอ (0)", "Fit to screen (0)")} className="h-10 px-3 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-sm">⤢</button>}
+        {canCopyImage() && <button onClick={copyImg} title={tr("คัดลอกรูปลงคลิปบอร์ด (Ctrl+V วางได้)", "Copy image to clipboard (paste with Ctrl+V)")} className="h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-lg">{copyState === "ok" ? "✓" : copyState === "err" ? "✕" : "📋"}</button>}
+        <button onClick={downloadJpg} disabled={downloading} title={tr("ดาวน์โหลดรูปนี้เป็น JPG", "Download this image as JPG")} className="h-10 w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-lg disabled:opacity-50">{downloading ? "…" : "⬇"}</button>
+        {side && <button onClick={(e) => { e.stopPropagation(); setInfo((v) => !v); }} title={tr("รายละเอียด", "Details")} aria-label={tr("รายละเอียด", "Details")} aria-expanded={info} className={`h-11 w-11 flex items-center justify-center rounded-full text-white font-serif italic text-lg lg:hidden ${info ? "bg-white/40" : "bg-white/15 hover:bg-white/30"}`}>i</button>}
+        <button onClick={(e) => { e.stopPropagation(); onClose(); }} title={tr("ปิด (Esc)", "Close (Esc)")} className="h-11 w-11 sm:h-10 sm:w-10 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 text-white text-xl">✕</button>
       </div>
 
-      {images.length > 1 && !zoomed && <button onClick={(e) => { e.stopPropagation(); go(-1); }} title="ก่อนหน้า (←)" className={`${navBtn} left-3 z-10 ${follow ? "max-sm:hidden" : ""}`}>‹</button>}
+      {images.length > 1 && !zoomed && <button onClick={(e) => { e.stopPropagation(); go(-1); }} title={tr("ก่อนหน้า (←)", "Previous (←)")} className={`${navBtn} left-3 z-10 ${follow ? "max-sm:hidden" : ""}`}>‹</button>}
       {follow ? (
         <div className="absolute inset-0 flex" style={{ transform: `translateX(calc(-100% + ${slide}px))`, transition: sliding ? "transform 0.2s ease-out" : "none" }}>
           {panel(prevImg && sideImg(prevImg), "p")}
@@ -251,7 +252,7 @@ export function ImageLightbox({ images, index, onClose, onIndex, footer, groups,
           {panel(nextImg && sideImg(nextImg), "n")}
         </div>
       ) : mainImg}
-      {images.length > 1 && !zoomed && <button onClick={(e) => { e.stopPropagation(); go(1); }} title="ถัดไป (→)" className={`${navBtn} right-3 z-10 ${follow ? "max-sm:hidden" : ""}`}>›</button>}
+      {images.length > 1 && !zoomed && <button onClick={(e) => { e.stopPropagation(); go(1); }} title={tr("ถัดไป (→)", "Next (→)")} className={`${navBtn} right-3 z-10 ${follow ? "max-sm:hidden" : ""}`}>›</button>}
 
       {/* แถบล่างแบบเต็ม (มีชิปกลุ่ม/รูปเล็ก): ปุ่มเสริม → ชิปกลุ่ม → แถบรูปเล็ก */}
       {hasDock ? (
@@ -281,14 +282,14 @@ export function ImageLightbox({ images, index, onClose, onIndex, footer, groups,
         </div>
       ) : footer
         ? <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>{footer(index)}</div>
-        : !zoomed && <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-white/45 text-[11px] pointer-events-none">ดับเบิลคลิก/ล้อเมาส์/จีบนิ้ว = ซูม</div>}
+        : !zoomed && <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-white/45 text-[11px] pointer-events-none">{tr("ดับเบิลคลิก/ล้อเมาส์/จีบนิ้ว = ซูม", "Double-click / wheel / pinch = zoom")}</div>}
     </div>
     {/* แผงข้าง (จอใหญ่) */}
     {side && <aside className="absolute inset-y-0 right-0 z-10 hidden w-80 overflow-y-auto border-l border-white/10 bg-neutral-900 p-4 text-sm text-white/90 lg:block" onClick={(e) => e.stopPropagation()}>{side(index)}</aside>}
     {/* แผ่นรายละเอียด (จอเล็ก · ปุ่ม i) */}
     {side && info && (
       <div className="absolute inset-x-0 bottom-0 z-20 max-h-[72vh] overflow-y-auto rounded-t-2xl bg-neutral-900 p-4 pb-6 text-sm text-white/90 lg:hidden" {...stopDock}>
-        <button type="button" onClick={() => setInfo(false)} aria-label="ปิดรายละเอียด" className="mx-auto mb-3 block h-1.5 w-12 rounded-full bg-white/30" />
+        <button type="button" onClick={() => setInfo(false)} aria-label={tr("ปิดรายละเอียด", "Close details")} className="mx-auto mb-3 block h-1.5 w-12 rounded-full bg-white/30" />
         {side(index)}
       </div>
     )}

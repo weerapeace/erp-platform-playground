@@ -55,6 +55,7 @@ import { LayersPanel, useLayerActions, type LayerFx, type LayerInfo, type LayerP
 import { groupKey, newLayerGroupId, type StepDir } from "@/lib/layer-tree";
 import { CardLayers } from "./card-layers";
 import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
+import { tr } from "@/lib/lang";
 export { CardFitNote, askPrintOverflow, fitDoc, useFitTick } from "./fit";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
@@ -732,7 +733,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const ids = new Set(els.map((e) => e.id));
     if (res.sizes?.name) { setDropResult({ name: res.sizes.name, fromPx: res.sizes.fromPx ?? null, toPx: res.sizes.toPx ?? null, fromBytes: res.sizes.before * 1024, toBytes: res.sizes.after * 1024 }); setDropResultCount(res.sizes.count ?? 1); }
     const sz = res.sizes && res.sizes.after < res.sizes.before ? res.sizes : null;
-    const szTh = sz ? ` · ย่อ ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "", szEn = sz ? ` · reduced ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "";
+    const szTh = sz ? tr(` · ย่อ ${formatKb(sz.before)} → ${formatKb(sz.after)}`, ` · reduced ${formatKb(sz.before)} → ${formatKb(sz.after)}`) : "", szEn = sz ? ` · reduced ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "";
     toast.undo(t(`วาง ${els.length} ชิ้น${bgSrc ? " + ตั้งพื้นการ์ด" : ""}แล้ว${szTh}`, `Placed ${els.length} piece${els.length === 1 ? "" : "s"}${bgSrc ? " + set the background" : ""}${szEn}`), () => {
       const cur = docRef.current;
       commit({ ...cur, bg: bgSrc && cur.bg.image === bgSrc ? prevBg : cur.bg, els: cur.els.filter((e) => !ids.has(e.id)) });

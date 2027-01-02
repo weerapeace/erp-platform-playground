@@ -5,6 +5,7 @@
  */
 import { downscaleImageWidth, encodeWebpWithin, shrinkImageToFit, SHRINKABLE_IMAGE_TYPES } from "@/lib/image-resize";
 import { capNoteText, qualitySteps, type ResizeDecision } from "@/lib/image-upload-rules";
+import { tr } from "@/lib/lang";
 
 /** ทางส่งไฟล์ผ่าน ERP (Vercel) รับได้ราว 4.5 MB → ใช้ 4 MB เป็นเพดาน "เก็บต้นฉบับ" ของช่องทั่วไป */
 export const ORIGINAL_PROXY_MAX_BYTES = 4 * 1024 * 1024;
@@ -131,9 +132,9 @@ const mb = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} M
 
 /** ข้อความผลการย่อ · count > 1 = บอกจำนวนไฟล์ด้วย */
 export function resizeResultText(r: ResizeResult, lang: "th" | "en" = "th", count = 1): string {
-  const more = count > 1 ? (lang === "th" ? ` (+อีก ${count - 1} ไฟล์)` : ` (+${count - 1} more)`) : "";
+  const more = count > 1 ? (lang === "th" ? tr(` (+อีก ${count - 1} ไฟล์)`, ` (+${count - 1} more files)`) : ` (+${count - 1} more)`) : "";
   const same = r.fromBytes === r.toBytes && r.fromPx === r.toPx;
-  if (same) return (lang === "th" ? `${r.name} เก็บขนาดเดิม ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}` : `${r.name} kept as is ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}`) + more;
+  if (same) return (lang === "th" ? tr(`${r.name} เก็บขนาดเดิม ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}`, `${r.name} kept at original size ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}`) : `${r.name} kept as is ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}`) + more;
   const px = r.fromPx && r.toPx && r.fromPx !== r.toPx ? `${r.fromPx.toLocaleString()} → ${r.toPx.toLocaleString()}px · ` : "";
-  return (lang === "th" ? `${r.name} ย่อจาก ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}` : `${r.name} reduced ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}`) + more;
+  return (lang === "th" ? tr(`${r.name} ย่อจาก ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}`, `${r.name} reduced from ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}`) : `${r.name} reduced ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}`) + more;
 }

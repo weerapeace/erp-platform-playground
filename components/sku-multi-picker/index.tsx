@@ -17,6 +17,7 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import type { SkuPickerValue } from "@/components/pickers";
 import { looksLikeCodeList, parsePastedCodes } from "@/lib/parse-pasted-codes";
+import { tr } from "@/lib/lang";
 
 const imgUrl = (key: string | null | undefined) =>
   key ? `/api/r2-image?key=${encodeURIComponent(key)}` : null;
@@ -26,19 +27,19 @@ const money = (n: number | null | undefined) =>
 
 // มิติ sort/group/filter กลาง (นิยามครั้งเดียว ใช้ทุกที่ที่เรียก picker — ไม่ hardcode รายหน้า)
 type DimKey = "name" | "code" | "list_price" | "category" | "color" | "uom_name" | "sale_ok";
-const SORT_DIMS: { k: DimKey; label: string }[] = [
-  { k: "code", label: "รหัส" }, { k: "name", label: "ชื่อ" }, { k: "list_price", label: "ราคา" },
+const SORT_DIMS: { k: DimKey; label: string; en: string }[] = [
+  { k: "code", label: "รหัส", en: "Code" }, { k: "name", label: "ชื่อ", en: "Name" }, { k: "list_price", label: "ราคา", en: "Price" },
 ];
-const GROUP_DIMS: { k: DimKey; label: string }[] = [
-  { k: "category", label: "หมวด" }, { k: "color", label: "สี" }, { k: "uom_name", label: "หน่วย" }, { k: "sale_ok", label: "สถานะขาย" },
+const GROUP_DIMS: { k: DimKey; label: string; en: string }[] = [
+  { k: "category", label: "หมวด", en: "Category" }, { k: "color", label: "สี", en: "Colour" }, { k: "uom_name", label: "หน่วย", en: "Unit" }, { k: "sale_ok", label: "สถานะขาย", en: "For sale" },
 ];
 const FILTER_DIMS = GROUP_DIMS;
 // ค่าของมิติ (ใช้ทั้ง group/filter/sort) — null → ป้าย "ไม่ระบุ"
 const dimVal = (s: SkuPickerValue, k: DimKey): string => {
-  if (k === "category") return s.category ?? "(ไม่มีหมวด)";
-  if (k === "color")    return s.color ?? "(ไม่ระบุสี)";
-  if (k === "uom_name") return s.uom_name ?? "(ไม่มีหน่วย)";
-  if (k === "sale_ok")  return s.sale_ok ? "ขายได้" : "ไม่ขาย";
+  if (k === "category") return s.category ?? tr("(ไม่มีหมวด)", "(No category)");
+  if (k === "color")    return s.color ?? tr("(ไม่ระบุสี)", "(No colour)");
+  if (k === "uom_name") return s.uom_name ?? tr("(ไม่มีหน่วย)", "(No unit)");
+  if (k === "sale_ok")  return s.sale_ok ? tr("ขายได้", "For sale") : tr("ไม่ขาย", "Not for sale");
   if (k === "list_price") return String(s.list_price ?? 0);
   return String((s as Record<string, unknown>)[k] ?? "");
 };
@@ -91,7 +92,7 @@ export function SkuMultiPickerModal({
     try {
       const res = await apiFetch("/api/pickers/skus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes, sales_only: salesOnly }) });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || j.error) throw new Error(j.error || "หาไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("หาไม่สำเร็จ", "Search failed"));
       const rows = (j.data ?? []) as SkuPickerValue[];
       const already = rows.filter((r) => excluded.has(r.id)).length;
       const fresh = rows.filter((r) => !excluded.has(r.id) && !picked.has(r.id));
@@ -99,7 +100,7 @@ export function SkuMultiPickerModal({
       setPasteMsg({ added: fresh.length, already, missing: (j.missing ?? []) as string[] });
     } catch (e) {
       setPasteMsg({ added: 0, already: 0, missing: [] });
-      toast.error(e instanceof Error ? e.message : "หาไม่สำเร็จ", { details: e });
+      toast.error(e instanceof Error ? e.message : tr("หาไม่สำเร็จ", "Search failed"), { details: e });
     } finally { setPasting(false); }
   };
 
@@ -115,7 +116,7 @@ export function SkuMultiPickerModal({
     params.set("sort", sortKey === "list_price" ? "price" : sortKey === "name" ? "name" : "code");
     params.set("dir", sortDir);
     if (filterField && filterValue) {
-      if (filterField === "sale_ok") params.set("sale_ok", filterValue === "ขายได้" ? "true" : "false");
+      if (filterField === "sale_ok") params.set("sale_ok", filterValue === tr("ขายได้", "For sale") ? "true" : "false");
       else if (filterField === "category") params.set("category", filterValue);
       else if (filterField === "color") params.set("color", filterValue);
       else if (filterField === "uom_name") params.set("uom", filterValue);
@@ -187,7 +188,7 @@ export function SkuMultiPickerModal({
     if (filterField === "category") return facets.categories;
     if (filterField === "color") return facets.colors;
     if (filterField === "uom_name") return facets.uoms;
-    if (filterField === "sale_ok") return ["ขายได้", "ไม่ขาย"];
+    if (filterField === "sale_ok") return [tr("ขายได้", "For sale"), tr("ไม่ขาย", "Not for sale")];
     return [];
   }, [filterField, facets]);
 
@@ -229,7 +230,7 @@ export function SkuMultiPickerModal({
             : <div className="w-9 h-9 rounded-lg bg-pink-50 flex items-center justify-center text-pink-200 text-sm flex-shrink-0">🖼️</div>}
           <div className="min-w-0 flex-1">
             <div className="font-medium text-slate-700 truncate">{sku.name}</div>
-            <div className="font-mono text-xs text-slate-400">{sku.code}{sku.barcode ? ` · ⌗${sku.barcode}` : ""}{isExcluded ? " · เพิ่มแล้ว" : ""}</div>
+            <div className="font-mono text-xs text-slate-400">{sku.code}{sku.barcode ? ` · ⌗${sku.barcode}` : ""}{isExcluded ? tr(" · เพิ่มแล้ว", " · already added") : ""}</div>
           </div>
           <div className="text-right flex-shrink-0">
             <div className="text-sm font-semibold text-rose-600">฿{money(sku.list_price)}</div>
@@ -241,15 +242,15 @@ export function SkuMultiPickerModal({
   };
 
   return (
-    <ERPModal open={open} onClose={onClose} size="lg" title={title ?? "เลือกสินค้า"}
-      description={description ?? "ติ๊กเลือกได้หลายรายการ แล้วกดเพิ่ม"}
+    <ERPModal open={open} onClose={onClose} size="lg" title={title ?? tr("เลือกสินค้า", "Pick products")}
+      description={description ?? tr("ติ๊กเลือกได้หลายรายการ แล้วกดเพิ่ม", "Tick as many as you like, then press Add")}
       footer={
         <>
-          <span className="mr-auto text-xs text-rose-500">เลือกแล้ว {picked.size} รายการ</span>
-          <button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">ยกเลิก</button>
+          <span className="mr-auto text-xs text-rose-500">{tr("เลือกแล้ว", "Selected")} {picked.size} {tr("รายการ", "items")}</span>
+          <button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{tr("ยกเลิก", "Cancel")}</button>
           <button onClick={confirm} disabled={picked.size === 0}
             className="h-9 px-5 text-sm font-medium bg-gradient-to-r from-pink-500 to-rose-500 text-white rounded-lg hover:from-pink-600 hover:to-rose-600 disabled:opacity-50">
-            เพิ่ม {picked.size > 0 ? `${picked.size} ` : ""}รายการ
+            {tr("เพิ่ม", "Add")} {picked.size > 0 ? `${picked.size} ` : ""}{tr("รายการ", "items")}
           </button>
         </>
       }>
@@ -261,29 +262,29 @@ export function SkuMultiPickerModal({
             e.preventDefault();
             void pasteCodes(text);
           }}
-          placeholder="🔍 ค้นหา SKU / ชื่อสินค้า... · วางรหัสหลายตัวจาก Excel ได้"
+          placeholder={tr("🔍 ค้นหา SKU / ชื่อสินค้า... · วางรหัสหลายตัวจาก Excel ได้", "🔍 Search SKU / product name... · paste several codes from Excel")}
           className="h-10 w-full rounded-lg border border-pink-200 px-3 text-sm outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-100" />
         {tag && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-700">
               <input type="checkbox" checked={tagOn} onChange={(e) => setTagOn(e.target.checked)} />
-              เฉพาะ SKU แท็ก <span className="rounded-full bg-violet-100 px-2 py-0.5 font-medium text-violet-800">{tag.label}</span>
+              {tr("เฉพาะ SKU แท็ก", "Only SKUs tagged")} <span className="rounded-full bg-violet-100 px-2 py-0.5 font-medium text-violet-800">{tag.label}</span>
             </label>
             {tagHint && <span className="text-slate-400">{tagHint}</span>}
           </div>
         )}
-        {pasting && <div className="text-xs text-slate-500">กำลังหารหัสที่วาง…</div>}
+        {pasting && <div className="text-xs text-slate-500">{tr("กำลังหารหัสที่วาง…", "Finding the pasted codes…")}</div>}
         {pasteMsg && !pasting && (
           <div className={`rounded-lg border px-3 py-2 text-xs ${pasteMsg.missing.length ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>📋 ติ๊กให้แล้ว {pasteMsg.added} รายการ</span>
-              {pasteMsg.already > 0 && <span>เพิ่มไว้แล้ว {pasteMsg.already}</span>}
-              {pasteMsg.missing.length > 0 && <span className="font-medium">ไม่พบ {pasteMsg.missing.length} รหัส</span>}
+              <span>{tr("📋 ติ๊กให้แล้ว", "📋 Ticked")} {pasteMsg.added} {tr("รายการ", "items")}</span>
+              {pasteMsg.already > 0 && <span>{tr("เพิ่มไว้แล้ว", "Already added")} {pasteMsg.already}</span>}
+              {pasteMsg.missing.length > 0 && <span className="font-medium">{tr("ไม่พบ", "Not found:")} {pasteMsg.missing.length} {tr("รหัส", "codes")}</span>}
               {pasteMsg.missing.length > 0 && (
                 <button type="button" onClick={() => void navigator.clipboard?.writeText(pasteMsg.missing.join("\n"))}
-                  className="rounded border border-amber-300 bg-white px-2 py-0.5 hover:bg-amber-100">คัดลอกรหัสที่ไม่พบ</button>
+                  className="rounded border border-amber-300 bg-white px-2 py-0.5 hover:bg-amber-100">{tr("คัดลอกรหัสที่ไม่พบ", "Copy codes not found")}</button>
               )}
-              <button type="button" onClick={() => setPasteMsg(null)} className="ml-auto text-slate-400 hover:text-slate-600" aria-label="ปิด">✕</button>
+              <button type="button" onClick={() => setPasteMsg(null)} className="ml-auto text-slate-400 hover:text-slate-600" aria-label={tr("ปิด", "Close")}>✕</button>
             </div>
             {pasteMsg.missing.length > 0 && <div className="mt-1 break-words font-mono text-[11px]">{pasteMsg.missing.slice(0, 40).join(", ")}{pasteMsg.missing.length > 40 ? " …" : ""}</div>}
           </div>
@@ -293,27 +294,27 @@ export function SkuMultiPickerModal({
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="text-slate-400">🗂</span>
           <select value={groupKey} onChange={(e) => setGroupKey(e.target.value as DimKey | "")}
-            className="h-8 rounded-lg border border-slate-200 px-2 bg-white" title="จัดกลุ่มตาม">
-            <option value="">ไม่จัดกลุ่ม</option>
-            {GROUP_DIMS.map((d) => <option key={d.k} value={d.k}>กลุ่ม: {d.label}</option>)}
+            className="h-8 rounded-lg border border-slate-200 px-2 bg-white" title={tr("จัดกลุ่มตาม", "Group by")}>
+            <option value="">{tr("ไม่จัดกลุ่ม", "No grouping")}</option>
+            {GROUP_DIMS.map((d) => <option key={d.k} value={d.k}>{tr("กลุ่ม:", "Group:")} {tr(d.label, d.en)}</option>)}
           </select>
           <span className="ml-1 text-slate-400">🔃</span>
           <select value={sortKey} onChange={(e) => setSortKey(e.target.value as DimKey)}
-            className="h-8 rounded-lg border border-slate-200 px-2 bg-white" title="เรียงตาม">
-            {SORT_DIMS.map((d) => <option key={d.k} value={d.k}>เรียง: {d.label}</option>)}
+            className="h-8 rounded-lg border border-slate-200 px-2 bg-white" title={tr("เรียงตาม", "Sort by")}>
+            {SORT_DIMS.map((d) => <option key={d.k} value={d.k}>{tr("เรียง:", "Sort:")} {tr(d.label, d.en)}</option>)}
           </select>
           <button type="button" onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
-            className="h-8 w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50" title="สลับลำดับ">{sortDir === "asc" ? "▲" : "▼"}</button>
+            className="h-8 w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50" title={tr("สลับลำดับ", "Reverse order")}>{sortDir === "asc" ? "▲" : "▼"}</button>
           <span className="ml-1 text-slate-400">🔎</span>
           <select value={filterField} onChange={(e) => { setFilterField(e.target.value as DimKey | ""); setFilterValue(""); }}
-            className="h-8 rounded-lg border border-slate-200 px-2 bg-white" title="กรองตาม">
-            <option value="">— ไม่กรอง —</option>
-            {FILTER_DIMS.map((d) => <option key={d.k} value={d.k}>กรอง: {d.label}</option>)}
+            className="h-8 rounded-lg border border-slate-200 px-2 bg-white" title={tr("กรองตาม", "Filter by")}>
+            <option value="">{tr("— ไม่กรอง —", "— No filter —")}</option>
+            {FILTER_DIMS.map((d) => <option key={d.k} value={d.k}>{tr("กรอง:", "Filter:")} {tr(d.label, d.en)}</option>)}
           </select>
           {filterField && (
             <select value={filterValue} onChange={(e) => setFilterValue(e.target.value)}
-              className="h-8 rounded-lg border border-slate-200 px-2 bg-white max-w-[160px]" title="ค่าที่กรอง">
-              <option value="">ทั้งหมด</option>
+              className="h-8 rounded-lg border border-slate-200 px-2 bg-white max-w-[160px]" title={tr("ค่าที่กรอง", "Filter value")}>
+              <option value="">{tr("ทั้งหมด", "All")}</option>
               {filterValues.map((v) => <option key={v} value={v}>{v}</option>)}
             </select>
           )}
@@ -324,24 +325,24 @@ export function SkuMultiPickerModal({
             <label className="flex items-center gap-2 text-sm text-rose-500 cursor-pointer select-none">
               <input type="checkbox" checked={allOnPagePicked} onChange={toggleAll}
                 className="rounded border-pink-300 text-pink-500" />
-              เลือกที่โหลดแล้ว ({processed.length} รายการ)
+              {tr("เลือกที่โหลดแล้ว (", "Select loaded (")}{processed.length} {tr("รายการ)", "items)")}
             </label>
             <span className="text-[11px] text-slate-400">
-              พบทั้งหมด {total.toLocaleString("th-TH")} · แสดง {results.length}
+              {tr("พบทั้งหมด", "Found")} {total.toLocaleString("th-TH")} {tr("· แสดง", "· showing")} {results.length}
             </span>
           </div>
         )}
         {total > results.length && (
           <p className="px-1 text-[11px] text-amber-600">
-            ⚠ มี {total.toLocaleString("th-TH")} รายการ — พิมพ์ให้เจาะจงขึ้น (เช่น รหัส/สี) หรือกด “ดูเพิ่มเติม” ด้านล่างให้ครบ
+            {tr("⚠ มี", "⚠ There are")} {total.toLocaleString("th-TH")} {tr("รายการ — พิมพ์ให้เจาะจงขึ้น (เช่น รหัส/สี) หรือกด “ดูเพิ่มเติม” ด้านล่างให้ครบ", "items — type something more specific (code/colour) or press “Show more” below")}
           </p>
         )}
 
         <div className="max-h-[55vh] overflow-auto rounded-lg border border-pink-100">
           {loading ? (
-            <div className="px-4 py-10 text-center text-sm text-pink-300">กำลังโหลด...</div>
+            <div className="px-4 py-10 text-center text-sm text-pink-300">{tr("กำลังโหลด...", "Loading...")}</div>
           ) : processed.length === 0 ? (
-            <div className="px-4 py-10 text-center text-sm text-pink-300">ไม่พบสินค้า</div>
+            <div className="px-4 py-10 text-center text-sm text-pink-300">{tr("ไม่พบสินค้า", "No products found")}</div>
           ) : (
             groups.map(([label, items]) => (
               <div key={label || "_"}>
@@ -359,7 +360,7 @@ export function SkuMultiPickerModal({
           {hasMore && !loading && (
             <button type="button" onClick={() => fetchPage(query, offset)} disabled={loadingMore}
               className="w-full py-2.5 text-sm font-medium text-rose-500 hover:bg-pink-50 disabled:opacity-50 border-t border-pink-50">
-              {loadingMore ? "กำลังโหลด..." : "ดูเพิ่มเติม ↓"}
+              {loadingMore ? tr("กำลังโหลด...", "Loading...") : tr("ดูเพิ่มเติม ↓", "Show more ↓")}
             </button>
           )}
         </div>

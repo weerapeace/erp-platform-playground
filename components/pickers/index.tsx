@@ -72,7 +72,7 @@ interface PickerDropdownProps<T> {
 }
 
 function PickerDropdown<T>({
-  value, onChange, placeholder = "เลือก...", disabled, loading,
+  value, onChange, placeholder = tr("เลือก...", "Select..."), disabled, loading,
   renderTriggerLabel, renderSearchInput, renderList, error,
 }: PickerDropdownProps<T>) {
   const [open, setOpen] = useState(false);
@@ -111,7 +111,7 @@ function PickerDropdown<T>({
       >
         <span className={value ? "text-slate-800" : "text-slate-400"}>
           {loading ? (
-            <span className="flex items-center gap-1.5 text-slate-400"><IconLoader />กำลังโหลด...</span>
+            <span className="flex items-center gap-1.5 text-slate-400"><IconLoader />{tr("กำลังโหลด...", "Loading...")}</span>
           ) : value ? renderTriggerLabel(value) : placeholder}
         </span>
         <div className="flex items-center gap-1 flex-shrink-0 ml-2">
@@ -224,7 +224,7 @@ function TaobaoBadge({ tb }: { tb?: { url: string | null; price_rmb: number | nu
   return (
     <span role={tb.url ? "link" : undefined} tabIndex={tb.url ? 0 : undefined} onClick={tb.url ? open : undefined} onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { if (tb.url && (e.key === "Enter" || e.key === " ")) open(e); }}
-      title={tb.url ? "เชื่อม Taobao แล้ว — กดเพื่อเปิดหน้าร้าน Taobao (แท็บใหม่)" : "เชื่อม Taobao แล้ว"}
+      title={tb.url ? tr("เชื่อม Taobao แล้ว — กดเพื่อเปิดหน้าร้าน Taobao (แท็บใหม่)", "Linked to Taobao — press to open the Taobao shop page (new tab)") : tr("เชื่อม Taobao แล้ว", "Linked to Taobao")}
       className={`shrink-0 inline-flex items-center gap-0.5 text-[10px] leading-4 px-1.5 rounded border border-orange-300 bg-orange-50 text-orange-800 whitespace-nowrap ${tb.url ? "cursor-pointer hover:bg-orange-100" : ""}`}>
       Taobao{tb.price_rmb != null ? ` ¥${tb.price_rmb.toLocaleString("th-TH", { maximumFractionDigits: 4 })}` : ""}{tb.url ? " ↗" : ""}
     </span>
@@ -243,14 +243,14 @@ export function SkuPickerRow({ sku, active, onClick, onMouseEnter, badge, right 
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0"><span className={PICKER_NAME_CLASS + " min-w-0"} title={sku.name}>{sku.name}</span>{badge}</div>
         <div className="text-xs text-slate-400 mt-0.5 truncate">
-          {sku.uom_name ? <>หน่วย: {sku.uom_name}</> : <span>ยังไม่ตั้งหน่วย</span>}
-          {sku.sale_ok === false && <span className="ml-2 text-amber-600">ไม่เปิดขาย</span>}
+          {sku.uom_name ? <>{tr("หน่วย:", "Unit:")} {sku.uom_name}</> : <span>{tr("ยังไม่ตั้งหน่วย", "No unit set")}</span>}
+          {sku.sale_ok === false && <span className="ml-2 text-amber-600">{tr("ไม่เปิดขาย", "Not for sale")}</span>}
         </div>
       </div>
       {priceCol ? (
         <div className="text-right text-xs text-slate-700 tabular-nums">
           {sku.list_price != null ? `฿${Number(sku.list_price).toLocaleString("th-TH")}` : "-"}
-          <div className="text-[10px] text-slate-400">ราคาขาย</div>
+          <div className="text-[10px] text-slate-400">{tr("ราคาขาย", "Price")}</div>
         </div>
       ) : right ? <div className="text-right text-xs text-slate-700">{right}</div> : null}
     </button>
@@ -260,7 +260,7 @@ export function SkuPickerRow({ sku, active, onClick, onMouseEnter, badge, right 
 export function SkuPicker({
   value,
   onChange,
-  placeholder = "เลือก SKU...",
+  placeholder = tr("เลือก SKU...", "Select SKU..."),
   disabled,
   error,
   salesOnly = false,
@@ -352,16 +352,16 @@ export function SkuPicker({
           <div className="p-2 border-b border-slate-100 relative">
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"><IconSearch /></span>
             <input autoFocus type="text" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={scan.onKeyDown}
-              placeholder="ค้นหา SKU / ชื่อสินค้า / ยิงบาร์โค้ด..."
+              placeholder={tr("ค้นหา SKU / ชื่อสินค้า / ยิงบาร์โค้ด...", "Search SKU / product name / scan barcode...")}
               className="w-full h-8 pl-7 pr-10 text-sm bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500" />
-            <button type="button" onClick={() => { setOpen(false); setImgOpen(true); }} title="ค้นด้วยกล้อง / รูป (อะไหล่ · วัตถุดิบที่มีรูป)" aria-label="ค้นด้วยกล้อง"
+            <button type="button" onClick={() => { setOpen(false); setImgOpen(true); }} title={tr("ค้นด้วยกล้อง / รูป (อะไหล่ · วัตถุดิบที่มีรูป)", "Search by camera / photo (parts and materials with photos)")} aria-label={tr("ค้นด้วยกล้อง", "Search by camera")}
               className="absolute right-3 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md text-blue-600 hover:bg-blue-50 flex items-center justify-center"><Icon name="camera" size={16} /></button>
           </div>
 
           <div className="max-h-64 overflow-y-auto">
             {recentShown.length > 0 && (
               <>
-                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400">⏱ เคยใช้ล่าสุด</div>
+                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400">{tr("⏱ เคยใช้ล่าสุด", "⏱ Recently used")}</div>
                 {recentShown.map(sku => (
                   <button key={"recent-" + sku.id} type="button" onClick={() => select(sku)}
                     className={`w-full px-3 py-2 flex items-center gap-2 hover:bg-blue-50 transition-colors text-left ${value?.id === sku.id ? "bg-blue-50" : ""}`}>
@@ -371,13 +371,13 @@ export function SkuPicker({
                     {showSourcing && <TaobaoBadge tb={sku.taobao} />}
                   </button>
                 ))}
-                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400 border-t border-slate-100">ทั้งหมด</div>
+                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400 border-t border-slate-100">{tr("ทั้งหมด", "All")}</div>
               </>
             )}
             {loading ? (
-              <div className="px-3 py-3 flex items-center justify-center gap-2 text-xs text-slate-400"><IconLoader />กำลังค้นหา...</div>
+              <div className="px-3 py-3 flex items-center justify-center gap-2 text-xs text-slate-400"><IconLoader />{tr("กำลังค้นหา...", "Searching...")}</div>
             ) : results.length === 0 ? (
-              <div className="px-3 py-4 text-center text-sm text-slate-400">ไม่พบ SKU</div>
+              <div className="px-3 py-4 text-center text-sm text-slate-400">{tr("ไม่พบ SKU", "No SKU found")}</div>
             ) : (
               results.filter(sku => !recentIds.has(sku.id)).map(sku => (
                 <SkuPickerRow key={sku.id} sku={sku} active={value?.id === sku.id} onClick={() => select(sku)} badge={showSourcing ? <TaobaoBadge tb={sku.taobao} /> : null} />
@@ -386,19 +386,19 @@ export function SkuPicker({
             {!loading && results.length > 0 && results.length < total && (
               <button type="button" onClick={loadMore} disabled={loadingMore}
                 className="w-full px-3 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50 border-t border-slate-100 sticky bottom-0 bg-white disabled:opacity-60">
-                {loadingMore ? "กำลังโหลด..." : `ดูเพิ่มเติม (เหลืออีก ${total - results.length})`}
+                {loadingMore ? tr("กำลังโหลด...", "Loading...") : tr(`ดูเพิ่มเติม (เหลืออีก ${total - results.length})`, `Show more (${total - results.length} left)`)}
               </button>
             )}
           </div>
           {!loading && total > 0 && (
             <div className="px-3 py-1.5 border-t border-slate-100 text-[11px] text-slate-400 bg-slate-50/60">
-              แสดง {results.length} จาก {total} รายการ
+              {tr("แสดง", "Showing")} {results.length} {tr("จาก", "of")} {total} {tr("รายการ", "items")}
             </div>
           )}
         </div>
       </FloatingDropdown>
       {imgOpen && <ImageSearchModal open={imgOpen} zIndex={1100} onClose={() => setImgOpen(false)} onPick={pickFromImage}
-        hint="ส่องของให้อยู่ในกรอบ ถือนิ่ง ๆ ระบบค้นเอง · ตอนนี้ค้นเจอเฉพาะอะไหล่/วัตถุดิบที่มีรูป (สินค้าสำเร็จรูปยังไม่ได้เก็บรูปเข้าระบบค้น)" />}
+        hint={tr("ส่องของให้อยู่ในกรอบ ถือนิ่ง ๆ ระบบค้นเอง · ตอนนี้ค้นเจอเฉพาะอะไหล่/วัตถุดิบที่มีรูป (สินค้าสำเร็จรูปยังไม่ได้เก็บรูปเข้าระบบค้น)", "Keep the item inside the frame and hold still — the search runs by itself · It currently finds only parts/materials with photos (finished products are not in the search yet)")} />}
     </div>
   );
 }
@@ -429,7 +429,7 @@ export async function findParentSkuByCode(code: string): Promise<ParentSkuPicker
   }
 }
 
-export function ParentSkuPicker({ value, onChange, placeholder = "เลือก Parent SKU...", disabled, error, disableCreate, onlyIds, exclude, onPickMany }: {
+export function ParentSkuPicker({ value, onChange, placeholder = tr("เลือก Parent SKU...", "Select Parent SKU..."), disabled, error, disableCreate, onlyIds, exclude, onPickMany }: {
   value: ParentSkuPickerValue | null;
   onChange: (v: ParentSkuPickerValue | null) => void;
   placeholder?: string;
@@ -539,13 +539,13 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
         <div className="bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden">
           <div className="p-2 border-b border-slate-100 relative">
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"><IconSearch /></span>
-            <input autoFocus type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ค้นหา Parent SKU / ชื่อ..."
+            <input autoFocus type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("ค้นหา Parent SKU / ชื่อ...", "Search Parent SKU / name...")}
               className="w-full h-8 pl-7 pr-3 text-sm bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500" />
           </div>
           <div className="max-h-64 overflow-y-auto">
             {recentShown.length > 0 && (
               <>
-                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400">⏱ เคยใช้ล่าสุด</div>
+                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400">{tr("⏱ เคยใช้ล่าสุด", "⏱ Recently used")}</div>
                 {recentShown.map((p) => (
                   <button key={"recent-" + p.id} type="button" onClick={() => select(p)}
                     className={`w-full px-3 py-2 flex items-start gap-2 hover:bg-blue-50 transition-colors text-left ${(multi ? checked.has(p.id) : value?.id === p.id) ? "bg-blue-50" : ""}`}>
@@ -555,13 +555,13 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
                     <span className={PICKER_NAME_CLASS} title={p.name}>{p.name}</span>
                   </button>
                 ))}
-                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400 border-t border-slate-100">ทั้งหมด</div>
+                <div className="px-3 pt-1.5 pb-0.5 text-[11px] text-slate-400 border-t border-slate-100">{tr("ทั้งหมด", "All")}</div>
               </>
             )}
             {loading ? (
-              <div className="px-3 py-3 flex items-center justify-center gap-2 text-xs text-slate-400"><IconLoader />กำลังค้นหา...</div>
+              <div className="px-3 py-3 flex items-center justify-center gap-2 text-xs text-slate-400"><IconLoader />{tr("กำลังค้นหา...", "Searching...")}</div>
             ) : results.length === 0 ? (
-              <div className="px-3 py-4 text-center text-sm text-slate-400">{showCreate ? `ไม่พบ "${query.trim()}"` : "ไม่พบ Parent SKU"}</div>
+              <div className="px-3 py-4 text-center text-sm text-slate-400">{showCreate ? tr(`ไม่พบ "${query.trim()}"`, `"${query.trim()}" not found`) : tr("ไม่พบ Parent SKU", "No Parent SKU found")}</div>
             ) : (
               results.filter((p) => !recentIds.has(p.id) && !excluded.has(p.id)).map((p) => (
                 <button key={p.id} type="button" onClick={() => select(p)}
@@ -577,7 +577,7 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
             {!loading && results.length > 0 && results.length < total && (
               <button type="button" onClick={loadMore} disabled={loadingMore}
                 className="w-full px-3 py-2 text-xs text-blue-700 bg-blue-50/60 hover:bg-blue-50 disabled:opacity-50 border-t border-slate-100">
-                {loadingMore ? "กำลังโหลด…" : `โหลดเพิ่ม (แสดง ${results.length}/${total})`}
+                {loadingMore ? tr("กำลังโหลด…", "Loading…") : tr(`โหลดเพิ่ม (แสดง ${results.length}/${total})`, `Load more (showing ${results.length}/${total})`)}
               </button>
             )}
           </div>
@@ -585,7 +585,7 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
             <button type="button" onClick={createNew} disabled={creating}
               className="w-full px-3 py-2.5 flex items-center gap-2 border-t border-slate-100 text-left text-sm text-violet-700 hover:bg-violet-50 disabled:opacity-50">
               <span className="text-base leading-none">{creating ? "⏳" : "＋"}</span>
-              <span>สร้าง Parent SKU ใหม่ <span className="font-mono font-medium">&quot;{query.trim()}&quot;</span></span>
+              <span>{tr("สร้าง Parent SKU ใหม่", "Create a new Parent SKU")} <span className="font-mono font-medium">&quot;{query.trim()}&quot;</span></span>
             </button>
           )}
           {multi && (

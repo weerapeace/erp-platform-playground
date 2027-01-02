@@ -30,6 +30,7 @@ import {
   PIECE_FIELDS, PIECE_KINDS, autoLevels, cleanPhotoLook, fxDefsSvg, fxUid, legacyCurvePts, lookForCopy, neutralizeTemp, newPieceId, renderFx, resolveLook, scaleFx,
   type BlendMode, type FxFields, type FxLevels, type FxNumKey, type FxObjKey, type FxPiece, type FxPieceKind, type FxStroke, type PhotoLook, type PresetKey,
 } from "@/lib/photo-fx";
+import { tr } from "@/lib/lang";
 
 /** ตัวอย่างบนรูปชุดสำเร็จรูป — รูปของชิ้นนี้ หรือ ข้อความตัวอย่าง (ฟอนต์/สีของชิ้น) */
 export type FxPreview = { src?: string | null; text?: { font: string; color: string }; wMm: number; hMm: number };
@@ -611,7 +612,7 @@ export function PhotoFxPanel({
     if (pc.name) return pc.name;
     const it = kindItem(pc.kind);
     const st = pc.kind === "stroke" ? pc.fx.stroke : null;
-    const posTh = { out: "ด้านนอก", in: "ด้านใน", center: "กึ่งกลาง" } as const, posEn = { out: "outside", in: "inside", center: "center" } as const;
+    const posTh = { out: tr("ด้านนอก", "Outside"), in: tr("ด้านใน", "Inside"), center: tr("กึ่งกลาง", "Centre") } as const, posEn = { out: "outside", in: "inside", center: "center" } as const;
     return st ? `${t(it.th, it.en)} · ${t(posTh[st.pos ?? "out"], posEn[st.pos ?? "out"])} ${st.size} ${t("มม.", "mm")}` : t(it.th, it.en);
   };
   const renamePiece = async (pc: FxPiece) => {

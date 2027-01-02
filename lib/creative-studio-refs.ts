@@ -4,6 +4,8 @@
 //   คนแก้ทับได้ทุกช่อง (ai_edited_at) · อ่านใหม่ = ทับผลเดิม (ย้อนได้จาก audit)
 // ============================================================
 
+import { tr } from "@/lib/lang";
+
 export const STUDIO_REFS_TABLE = "studio_references";
 export const STUDIO_READ_KEY = "ai.studio_read_image";
 export const STUDIO_READ_DEFAULT_MODEL = "gpt-4.1-mini";
@@ -206,9 +208,9 @@ export function cleanSourceUrl(v: unknown): { ok: true; url: string | null } | {
   if (!s) return { ok: true, url: null };
   try {
     const u = new URL(s);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, error: "ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://" };
+    if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, error: tr("ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://", "The link must start with http:// or https://") };
     return { ok: true, url: u.toString() };
-  } catch { return { ok: false, error: "ลิงก์หน้าต้นทางไม่ถูกต้อง" }; }
+  } catch { return { ok: false, error: tr("ลิงก์หน้าต้นทางไม่ถูกต้อง", "The source page link is not valid") }; }
 }
 
 /** ลิงก์รูปที่ให้ระบบไปดึง — https เท่านั้น · ห้ามที่อยู่ภายใน */

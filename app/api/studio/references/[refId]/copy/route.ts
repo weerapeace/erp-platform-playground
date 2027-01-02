@@ -17,6 +17,7 @@ import { STUDIO_REFS_TABLE, ZONE_TYPES, type ZoneType } from "@/lib/creative-stu
 import { STUDIO_COPY_KEY, copyPrompt, parseCopyOptions } from "@/lib/creative-studio-elements";
 import { loadTemplate, promptStatus } from "@/lib/ai-prompt-mode-server";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -45,35 +46,37 @@ async function context(ctx: Ctx, t: ZoneType, current: string) {
 }
 
 export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const lt = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const sp = new URL(request.url).searchParams;
   const t = zoneOf(sp.get("t")) ?? "headline";
   const c = await context(ctx, t, (sp.get("current") ?? "").slice(0, 200));
-  if (!c) return bad("ไม่พบรูปตัวอย่างนี้", 404);
+  if (!c) return bad(lt("ไม่พบรูปตัวอย่างนี้", "Reference image not found"), 404);
   const st = await promptStatus(STUDIO_COPY_KEY, request);
   return NextResponse.json({ data: { prompt: c.prompt, ...st, image: c.imageKey }, error: null });
 }
 
 export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const lt = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   let b: Record<string, unknown>;
-  try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  try { b = await request.json(); } catch { return bad(lt("ข้อมูลไม่ถูกต้อง", "The data is not valid")); }
   const t = zoneOf(b.t);
-  if (!t) return bad("ชนิดกล่องไม่ถูกต้อง");
+  if (!t) return bad(lt("ชนิดกล่องไม่ถูกต้อง", "The box type is not valid"));
   const c = await context(ctx, t, String(b.current ?? "").slice(0, 200));
-  if (!c) return bad("ไม่พบรูปตัวอย่างนี้", 404);
-  if (!c.ref.is_active) return bad("รูปนี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+  if (!c) return bad(lt("ไม่พบรูปตัวอย่างนี้", "Reference image not found"), 404);
+  if (!c.ref.is_active) return bad(lt("รูปนี้อยู่ในถังขยะ — กู้คืนก่อน", "This image is in the trash — restore it first"), 409);
   const urls = c.imageKey ? await imagesToDataUrls([c.imageKey]) : [];
   try {
     const raw = await aiChat("ai.studio_copy", `${c.prompt}\nReturn JSON only: {"options":["...","...","..."]}`,
       [{ type: "text", text: "Write the 3 options now." }, ...imageParts(urls, "low")], 500, undefined, { request });
     const options = parseCopyOptions(raw);
-    if (!options.length) return bad("AI ไม่ได้ส่งข้อความกลับ ลองใหม่อีกครั้ง", 502);
+    if (!options.length) return bad(lt("AI ไม่ได้ส่งข้อความกลับ ลองใหม่อีกครั้ง", "The AI sent no text back. Please try again"), 502);
     await writeAuditFor(request, c.admin, { action: "ai_copy", entityType: STUDIO_REFS_TABLE, entityId: c.ref.id, metadata: { project_id: c.ref.project_id, zone: t, options } });
     return NextResponse.json({ data: { options }, error: null });
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) return NextResponse.json({ data: null, error: e.message, prompt_mode: true }, { status: 409 });
     console.error("[studio/copy]", e);
-    return bad("AI คิดข้อความไม่สำเร็จ ลองใหม่ หรือใช้โหมด prompt", 502);
+    return bad(lt("AI คิดข้อความไม่สำเร็จ ลองใหม่ หรือใช้โหมด prompt", "The AI could not think of text. Try again or use prompt mode"), 502);
   }
 }

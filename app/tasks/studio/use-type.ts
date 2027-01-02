@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { BrandFont, TypeItem } from "@/lib/creative-studio-type";
+import { tr } from "@/lib/lang";
 
 export function useBrandFonts(trash = false) {
   const [fonts, setFonts] = useState<BrandFont[]>([]);
@@ -15,7 +16,7 @@ export function useBrandFonts(trash = false) {
     try {
       const res = await apiFetch(`/api/studio/fonts${trash ? "?trash=1" : ""}`);
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || "โหลดรายชื่อฟอนต์ไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("โหลดรายชื่อฟอนต์ไม่สำเร็จ", "Could not load the fonts"));
       setFonts(j.data ?? []); setCan(j.can ?? { edit: false, manage: false });
     } catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
@@ -46,7 +47,7 @@ export function useTypeItems(projectId: string, trash = false, kind: "type" | "e
       const qs = [trash ? "trash=1" : "", kind === "element" ? "kind=element" : ""].filter(Boolean).join("&");
       const res = await apiFetch(`/api/studio/${projectId}/type${qs ? `?${qs}` : ""}`);
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || "โหลดตัวหนังสือไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("โหลดตัวหนังสือไม่สำเร็จ", "Could not load the lettering"));
       setItems(j.data ?? []); setUsage(j.usage ?? { used: 0, cap: 40 }); setAi(j.ai ?? { available: false, reason: null, shapes: [] });
       setCan(j.can ?? { edit: false, approve: false, manage: false });
     } catch (e) { setError((e as Error).message); }

@@ -215,7 +215,7 @@ export async function framesWithTimes(file: File, n = 4, maxSide = 512): Promise
     if (!file.type.startsWith("video/")) return { frames: [], times: [], len: 0 };
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
-    await new Promise<void>((ok, bad) => { v.onloadeddata = () => ok(); v.onerror = () => bad(new Error("เปิดคลิปไม่ได้")); setTimeout(() => bad(new Error("เปิดคลิปไม่ทัน")), 15000); });
+    await new Promise<void>((ok, bad) => { v.onloadeddata = () => ok(); v.onerror = () => bad(new Error(tr("เปิดคลิปไม่ได้", "Could not open the clip"))); setTimeout(() => bad(new Error(tr("เปิดคลิปไม่ทัน", "The clip took too long to open"))), 15000); });
     const d = isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
     const out: string[] = []; const times: number[] = [];
     for (let i = 0; i < n; i++) {

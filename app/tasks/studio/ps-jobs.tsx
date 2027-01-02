@@ -20,9 +20,10 @@ import type { StudioDraft } from "@/lib/creative-studio-drafts";
 import { psJobStatusInfo, type PsJob } from "@/lib/creative-studio-ps";
 import { docColors, type PaletteColor } from "@/lib/creative-studio-palette";
 import { studioWrite } from "./use-studio";
+import { studioSizeLabel } from "@/lib/creative-studio";
 
 const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(tr("th-TH", "en-GB"), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const mb = (n: number | null) => (n ? `${(n / 1024 / 1024).toFixed(1)} MB` : "");
 
 export function usePsJobs(draftId: string | null, open: boolean) {
@@ -122,7 +123,7 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
             {draft.sizes.map((s) => (
               <label key={s.key} className="inline-flex items-center gap-1.5 text-[13px] text-slate-700">
                 <input type="checkbox" checked={picked.includes(s.key)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, s.key] : p.filter((k) => k !== s.key)))} />
-                {s.label} {s.w}×{s.h}
+                {studioSizeLabel(s)} {s.w}×{s.h}
               </label>
             ))}
           </div>
@@ -172,8 +173,8 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
                       : <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400"><Icon name="document" /></div>}
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-slate-800">{j.size.label} {j.size.w}×{j.size.h}</span>
-                        <ToneChip tone={st.tone}>{st.th}</ToneChip>
+                        <span className="font-medium text-slate-800">{studioSizeLabel(j.size)} {j.size.w}×{j.size.h}</span>
+                        <ToneChip tone={st.tone}>{t(st.th, st.en)}</ToneChip>
                         {j.png_url && <ToneChip tone="success">{t("มี PNG ให้ตรวจ", "PNG ready to review")}</ToneChip>}
                       </div>
                       <div className="text-[12px] text-slate-500">

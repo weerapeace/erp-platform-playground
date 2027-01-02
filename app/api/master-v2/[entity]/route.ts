@@ -72,28 +72,29 @@ type RelationResolve = {
 const SAFE_IDENT = /^[a-z_][a-z0-9_]*$/i;
 
 /** แปลง error จากฐานข้อมูลให้เป็นภาษาคน (ของกลาง — ใช้ทั้ง update/delete/import) */
-export function friendlyDbError(msg: string): string {
+export function friendlyDbError(msg: string, lang: Lang = "th"): string {
+  const tr = langT(lang);
   // คอลัมน์ที่ DB คำนวณเอง — โค้ดใหม่ตัดออกให้แล้ว (stripGenerated)
   // ถ้ายังเห็นข้อความนี้ แปลว่าเป็นโค้ดตัวเก่าที่ค้างอยู่ในเบราว์เซอร์/เซิร์ฟเวอร์
   if (/non-DEFAULT value into column/i.test(msg)) {
     const col = generatedColFromError(msg);
-    return `ช่อง "${col ?? "บางช่อง"}" ระบบคำนวณให้เองอัตโนมัติ กรอกหรือก๊อปค่าเข้าไปไม่ได้ — กด Ctrl+Shift+R แล้วลองใหม่อีกครั้ง`;
+    return tr(`ช่อง "${col ?? "บางช่อง"}" ระบบคำนวณให้เองอัตโนมัติ กรอกหรือก๊อปค่าเข้าไปไม่ได้ — กด Ctrl+Shift+R แล้วลองใหม่อีกครั้ง`, `The field "${col ?? "(some field)"}" is calculated by the system and cannot be typed in — press Ctrl+Shift+R and try again`);
   }
   if (/partners_v2_at_least_one_role/i.test(msg))
-    return "คู่ค้าต้องเป็น 'ลูกค้า' หรือ 'ผู้จำหน่าย' อย่างน้อย 1 อย่าง — ปิดทั้งสองพร้อมกันไม่ได้";
+    return tr("คู่ค้าต้องเป็น 'ลูกค้า' หรือ 'ผู้จำหน่าย' อย่างน้อย 1 อย่าง — ปิดทั้งสองพร้อมกันไม่ได้", "A partner must be a customer, a supplier or both — both cannot be off");
   if (/foreign key|violates foreign key|still referenced|23503/i.test(msg))
-    return "ทำรายการไม่ได้ เพราะมีข้อมูลอื่นอ้างถึงรายการนี้อยู่ (เช่น ถูกใช้ในเอกสาร)";
+    return tr("ทำรายการไม่ได้ เพราะมีข้อมูลอื่นอ้างถึงรายการนี้อยู่ (เช่น ถูกใช้ในเอกสาร)", "This cannot be done because other data uses this item (for example, a document)");
   if (/duplicate key|unique constraint|23505/i.test(msg))
-    return "ข้อมูลซ้ำ — มีค่าที่ต้องไม่ซ้ำกันอยู่แล้วในระบบ";
+    return tr("ข้อมูลซ้ำ — มีค่าที่ต้องไม่ซ้ำกันอยู่แล้วในระบบ", "Duplicate data — a value that must be unique already exists");
   if (/not-null|null value in column|23502/i.test(msg)) {
     // บอกชื่อช่องที่ขาดไปด้วย ไม่งั้นผู้ใช้ไม่รู้ว่าต้องกรอกอะไร (เคสจริง: บริษัทลืมกรอก "รหัส")
     const col = msg.match(/null value in column "([^"]+)"/i)?.[1];
     return col
-      ? `ยังไม่ได้กรอกช่องที่จำเป็น: "${col}" — กรุณากรอกให้ครบแล้วบันทึกใหม่`
-      : "มีช่องที่จำเป็นถูกเว้นว่าง — กรุณากรอกให้ครบ";
+      ? tr(`ยังไม่ได้กรอกช่องที่จำเป็น: "${col}" — กรุณากรอกให้ครบแล้วบันทึกใหม่`, `A required field is empty: "${col}" — fill it in and save again`)
+      : tr("มีช่องที่จำเป็นถูกเว้นว่าง — กรุณากรอกให้ครบ", "A required field is empty — please fill it in");
   }
   if (/check constraint/i.test(msg))
-    return "ค่าที่กรอกไม่ผ่านเงื่อนไขของระบบ (ละเมิดกฎข้อมูล) — กรุณาตรวจสอบค่าอีกครั้ง";
+    return tr("ค่าที่กรอกไม่ผ่านเงื่อนไขของระบบ (ละเมิดกฎข้อมูล) — กรุณาตรวจสอบค่าอีกครั้ง", "The value does not meet the system's rules — please check it again");
   return msg;
 }
 
@@ -104,6 +105,8 @@ export function friendlyDbError(msg: string): string {
  */
 // รายชื่อคอลัมน์ย้ายไปของกลาง lib/generated-columns (หน้าจอใช้ร่วมได้) — คง export ชื่อเดิมไว้ให้ไฟล์ที่ import อยู่
 import { stripGenerated } from "@/lib/generated-columns";
+import { langT } from "@/lib/lang-server";
+import type { Lang } from "@/lib/lang";
 export { stripGenerated };
 
 /**

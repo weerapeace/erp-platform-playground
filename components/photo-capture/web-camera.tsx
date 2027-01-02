@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 
 export function WebCameraModal({ open, onClose, onShots, multiple = true, initialFacing = "environment", zIndex }: {
   open: boolean;
@@ -58,9 +59,9 @@ export function WebCameraModal({ open, onClose, onShots, multiple = true, initia
         if (v) { v.srcObject = s; await v.play().catch(() => {}); setReady(true); }
       } catch (e) {
         const n = (e as { name?: string }).name;
-        setErr(n === "NotAllowedError" ? "ยังไม่ได้อนุญาตให้ใช้กล้อง — กดรูปกุญแจข้างช่องที่อยู่เว็บ แล้วเปิดสิทธิ์กล้อง"
-          : n === "NotFoundError" || n === "OverconstrainedError" ? "ไม่พบกล้องในเครื่องนี้"
-          : "เปิดกล้องในเว็บไม่ได้ — ใช้ปุ่ม ถ่ายรูป (แอปกล้องของเครื่อง) แทน");
+        setErr(n === "NotAllowedError" ? tr("ยังไม่ได้อนุญาตให้ใช้กล้อง — กดรูปกุญแจข้างช่องที่อยู่เว็บ แล้วเปิดสิทธิ์กล้อง", "The camera is not allowed yet — press the lock icon next to the address bar and allow the camera")
+          : n === "NotFoundError" || n === "OverconstrainedError" ? tr("ไม่พบกล้องในเครื่องนี้", "No camera on this device")
+          : tr("เปิดกล้องในเว็บไม่ได้ — ใช้ปุ่ม ถ่ายรูป (แอปกล้องของเครื่อง) แทน", "Could not open the in-page camera — use the Take photo button (the device's camera app) instead"));
       }
     })();
     return () => { alive = false; };
@@ -88,18 +89,18 @@ export function WebCameraModal({ open, onClose, onShots, multiple = true, initia
   const finish = (list = shots) => { stop(); if (list.length) onShots(list); onClose(); };
 
   return (
-    <ERPModal open={open} onClose={() => { stop(); onClose(); }} title="กล้องในเว็บ" size="xl" zIndex={zIndex} hasUnsavedChanges={shots.length > 0}
-      description="จัดแผ่นให้ขอบขนานกับเส้นกริด แล้วกดปุ่มกลมเพื่อถ่าย — ถ่ายต่อได้หลายรูป"
+    <ERPModal open={open} onClose={() => { stop(); onClose(); }} title={tr("กล้องในเว็บ", "In-page camera")} size="xl" zIndex={zIndex} hasUnsavedChanges={shots.length > 0}
+      description={tr("จัดแผ่นให้ขอบขนานกับเส้นกริด แล้วกดปุ่มกลมเพื่อถ่าย — ถ่ายต่อได้หลายรูป", "Line the sheet up with the grid, then press the round button — you can take several")}
       footer={
         <div className="flex items-center justify-between w-full gap-2">
           <div className="flex items-center gap-1.5">
             <button type="button" onClick={() => setFacing((f) => (f === "environment" ? "user" : "environment"))}
-              className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50"><Icon name="refresh" /> สลับกล้อง</button>
+              className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50"><Icon name="refresh" /> {tr("สลับกล้อง", "Switch camera")}</button>
             <button type="button" onClick={() => setGrid((g) => !g)} aria-pressed={grid}
-              className={`h-9 px-3 text-sm rounded-lg border ${grid ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 hover:bg-slate-50"}`}>เส้นกริด</button>
+              className={`h-9 px-3 text-sm rounded-lg border ${grid ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 hover:bg-slate-50"}`}>{tr("เส้นกริด", "Grid")}</button>
           </div>
           <button type="button" onClick={() => finish()} disabled={!shots.length}
-            className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">เสร็จ ({shots.length} รูป)</button>
+            className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{tr("เสร็จ (", "Done (")}{shots.length} {tr("รูป)", "photos)")}</button>
         </div>
       }>
       <div ref={boxRef} className="relative bg-black rounded-lg overflow-hidden flex items-center justify-center h-[62vh] min-h-[280px]">
@@ -117,16 +118,16 @@ export function WebCameraModal({ open, onClose, onShots, multiple = true, initia
         </div>
         {flash && <div className="absolute inset-0 bg-white/70" />}
         {err && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-white/90">{err}</div>}
-        {!err && !ready && <div className="absolute inset-0 flex items-center justify-center text-sm text-white/70">กำลังเปิดกล้อง…</div>}
+        {!err && !ready && <div className="absolute inset-0 flex items-center justify-center text-sm text-white/70">{tr("กำลังเปิดกล้อง…", "Opening the camera…")}</div>}
         {ready && (
-          <button type="button" onClick={() => void snap()} aria-label="ถ่ายรูป"
+          <button type="button" onClick={() => void snap()} aria-label={tr("ถ่ายรูป", "Take photo")}
             className="absolute bottom-4 left-1/2 -translate-x-1/2 w-16 h-16 rounded-full bg-white border-[5px] border-white/50 shadow-lg active:scale-95 transition" />
         )}
         {last && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={last} alt="" className="absolute bottom-4 right-4 w-14 h-14 object-cover rounded-lg border-2 border-white shadow" />
         )}
-        {shots.length > 0 && <span className="absolute top-3 right-3 text-[12px] px-2 py-0.5 rounded-full bg-blue-600 text-white">{shots.length} รูป</span>}
+        {shots.length > 0 && <span className="absolute top-3 right-3 text-[12px] px-2 py-0.5 rounded-full bg-blue-600 text-white">{shots.length} {tr("รูป", "Photo")}</span>}
       </div>
     </ERPModal>
   );

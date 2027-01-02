@@ -25,6 +25,7 @@ import { canvasBgWindow } from "@/lib/website-canvas";
 import dynamic from "next/dynamic";
 import { useT } from "@/components/i18n";
 import type { ImageEditorResult } from "@/components/image-editor";
+import { tr } from "@/lib/lang";
 // ตัวแต่งรูปกลาง (ปุ่ม "แต่งเพิ่ม" · เจ้าของเลือกข้อ 5 · 2026-12-16) โหลดตอนกดครั้งแรก
 const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
 
@@ -37,7 +38,7 @@ export async function loadImageEl(src: string): Promise<HTMLImageElement> {
   // รอ onload (ไม่ใช้ decode() — หน้าที่ถูกซ่อน/อยู่เบื้องหลัง Chrome อาจไม่ decode ให้จนกว่าจะกลับมาแสดง → ค้าง)
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();
-    img.onerror = () => reject(new Error("โหลดรูปไม่ได้"));
+    img.onerror = () => reject(new Error(tr("โหลดรูปไม่ได้", "Could not load the image")));
     img.src = src;
     if (img.complete && img.naturalWidth > 0) resolve();
   });
@@ -85,7 +86,7 @@ export type FreeCropResult = { blob: Blob; w: number; h: number; rotation: numbe
 const FULL = { x: 0, y: 0, w: 100, h: 100 };
 
 /** ✂️ ครอปกรอบอิสระ + หมุน 90° (รูปเดียว) — ดูหัวไฟล์ */
-export function ImageFreeCropModal({ open, src, onClose, onDone, title = "✂️ ครอปรูป", description = "ลากกรอบ = ย้าย · ลากมุม = ย่อ/ขยาย · ลากที่ว่างบนรูป = วาดกรอบใหม่ · นอกกรอบ (ส่วนมืด) จะถูกตัดทิ้ง", maxSide = 2400, initialRect, zIndex }: {
+export function ImageFreeCropModal({ open, src, onClose, onDone, title = tr("✂️ ครอปรูป", "✂️ Crop image"), description = tr("ลากกรอบ = ย้าย · ลากมุม = ย่อ/ขยาย · ลากที่ว่างบนรูป = วาดกรอบใหม่ · นอกกรอบ (ส่วนมืด) จะถูกตัดทิ้ง", "Drag the frame = move · drag a corner = resize · drag an empty area = draw a new frame · the dark area outside is cut off"), maxSide = 2400, initialRect, zIndex }: {
   open: boolean;
   /** ชั้นของป๊อป (เปิดจากป๊อปที่ทำเองซึ่งสูงกว่า z-50) */
   zIndex?: number;
@@ -125,7 +126,7 @@ export function ImageFreeCropModal({ open, src, onClose, onDone, title = "✂️
       setShown(next === 0 ? src : await rotateImageSource(src, next));
       setTurns(next);
       setRect(FULL);
-    } catch { toast.error("หมุนรูปไม่สำเร็จ กรุณาลองใหม่"); }
+    } catch { toast.error(tr("หมุนรูปไม่สำเร็จ กรุณาลองใหม่", "Could not rotate the image. Please try again")); }
     finally { setBusy(false); }
   };
   const use = async () => {
@@ -135,7 +136,7 @@ export function ImageFreeCropModal({ open, src, onClose, onDone, title = "✂️
       const out = await cropImageSource(shown, { x: rect.x / 100, y: rect.y / 100, w: rect.w / 100, h: rect.h / 100 }, { maxSide });
       await onDone({ ...out, rotation: turns, rect });
       onClose();
-    } catch { toast.error("ครอปรูปไม่สำเร็จ กรุณาลองใหม่"); }
+    } catch { toast.error(tr("ครอปรูปไม่สำเร็จ กรุณาลองใหม่", "Could not crop the image. Please try again")); }
     finally { setBusy(false); }
   };
   const dim = "absolute bg-slate-950/55";
@@ -144,13 +145,13 @@ export function ImageFreeCropModal({ open, src, onClose, onDone, title = "✂️
       footer={
         <div className="flex items-center justify-between w-full gap-2 flex-wrap">
           <div className="flex items-center gap-1.5">
-            <button type="button" onClick={() => void rotate(-1)} disabled={busy} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">⟲ หมุนซ้าย</button>
-            <button type="button" onClick={() => void rotate(1)} disabled={busy} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">⟳ หมุนขวา</button>
-            <button type="button" onClick={() => setRect(FULL)} disabled={busy} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">ทั้งรูป</button>
+            <button type="button" onClick={() => void rotate(-1)} disabled={busy} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">{tr("⟲ หมุนซ้าย", "⟲ Rotate left")}</button>
+            <button type="button" onClick={() => void rotate(1)} disabled={busy} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">{tr("⟳ หมุนขวา", "⟳ Rotate right")}</button>
+            <button type="button" onClick={() => setRect(FULL)} disabled={busy} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-50">{tr("ทั้งรูป", "Whole image")}</button>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="h-9 px-3 text-sm rounded-lg text-slate-600 hover:bg-slate-100">ยกเลิก</button>
-            <button type="button" onClick={() => void use()} disabled={busy} className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{busy ? "กำลังทำ…" : "✂️ ใช้ส่วนนี้"}</button>
+            <button type="button" onClick={onClose} className="h-9 px-3 text-sm rounded-lg text-slate-600 hover:bg-slate-100">{tr("ยกเลิก", "Cancel")}</button>
+            <button type="button" onClick={() => void use()} disabled={busy} className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">{busy ? tr("กำลังทำ…", "Working…") : tr("✂️ ใช้ส่วนนี้", "✂️ Use this part")}</button>
           </div>
         </div>
       }>
@@ -229,12 +230,12 @@ export function ImageCropPicker({
   onDone,
   groups,
   error,
-  title = "✂️ ครอปจากรูปสินค้า",
-  description = "เลือกรูปทางซ้าย → ลากกรอบไปตรงส่วนที่ต้องการ · จับมุมกรอบลากเพื่อย่อ/ขยาย (หรือหมุนลูกกลิ้งเมาส์บนรูป)",
+  title = tr("✂️ ครอปจากรูปสินค้า", "✂️ Crop from product photos"),
+  description = tr("เลือกรูปทางซ้าย → ลากกรอบไปตรงส่วนที่ต้องการ · จับมุมกรอบลากเพื่อย่อ/ขยาย (หรือหมุนลูกกลิ้งเมาส์บนรูป)", "Pick a photo on the left → drag the frame to the part you want · drag a corner to resize (or use the mouse wheel on the photo)"),
   aspect = 1,
   outSize = 320,
   folder = "uploads",
-  emptyText = "ยังไม่มีรูปให้เลือก",
+  emptyText = tr("ยังไม่มีรูปให้เลือก", "No photos to pick yet"),
 }: {
   open: boolean;
   onClose: () => void;
@@ -267,7 +268,7 @@ export function ImageCropPicker({
   const [own, setOwn] = useState<string[]>([]);
   const [upBusy, setUpBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const allGroups: CropSourceGroup[] | null = groups === null ? null : [...(own.length ? [{ key: "__own", label: "📤 รูปที่อัปเอง", images: own }] : []), ...groups];
+  const allGroups: CropSourceGroup[] | null = groups === null ? null : [...(own.length ? [{ key: "__own", label: tr("📤 รูปที่อัปเอง", "📤 My uploads"), images: own }] : []), ...groups];
 
   // เปิดมา → เลือกรูปแรกให้
   useEffect(() => {
@@ -280,7 +281,7 @@ export function ImageCropPicker({
   const uploadSource = async (f: File | undefined) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) {
-      toast.error("เลือกไฟล์รูปเท่านั้น");
+      toast.error(tr("เลือกไฟล์รูปเท่านั้น", "Image files only"));
       return;
     }
     setUpBusy(true);
@@ -291,13 +292,13 @@ export function ImageCropPicker({
       fd.append("no_library", "1");
       const j = await apiFetch("/api/admin/upload", { method: "POST", body: fd }).then((r) => r.json());
       if (!j.r2_key) {
-        toast.error(j.error ?? "อัปโหลดไม่สำเร็จ");
+        toast.error(j.error ?? tr("อัปโหลดไม่สำเร็จ", "Could not upload"));
         return;
       }
       setOwn((o) => [j.r2_key, ...o]);
       setSel(j.r2_key);
     } catch {
-      toast.error("อัปโหลดไม่สำเร็จ กรุณาลองใหม่");
+      toast.error(tr("อัปโหลดไม่สำเร็จ กรุณาลองใหม่", "Could not upload. Please try again"));
     } finally {
       setUpBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -306,7 +307,7 @@ export function ImageCropPicker({
   const uploadBtn = (
     <>
       <button type="button" onClick={() => fileRef.current?.click()} disabled={upBusy} className="w-full rounded-lg border border-dashed border-slate-300 px-2 py-2 text-xs text-slate-600 hover:border-blue-400 hover:text-blue-700 disabled:opacity-50">
-        {upBusy ? "กำลังอัปโหลด…" : "📤 อัปรูปอื่นมาครอป"}
+        {upBusy ? tr("กำลังอัปโหลด…", "Uploading…") : tr("📤 อัปรูปอื่นมาครอป", "📤 Upload another image to crop")}
       </button>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void uploadSource(e.target.files?.[0])} />
     </>
@@ -336,13 +337,13 @@ export function ImageCropPicker({
       fd.append("no_library", "1");
       const j = await apiFetch("/api/admin/upload", { method: "POST", body: fd }).then((r) => r.json());
       if (!j.r2_key) {
-        toast.error(j.error ?? "อัปโหลดไม่สำเร็จ");
+        toast.error(j.error ?? tr("อัปโหลดไม่สำเร็จ", "Could not upload"));
         return;
       }
       onDone(j.r2_key);
       onClose();
     } catch {
-      toast.error("ครอปรูปไม่สำเร็จ กรุณาลองใหม่");
+      toast.error(tr("ครอปรูปไม่สำเร็จ กรุณาลองใหม่", "Could not crop the image. Please try again"));
     } finally {
       setBusy(false);
     }
@@ -371,7 +372,7 @@ export function ImageCropPicker({
       footer={
         <div className="flex items-center justify-between w-full gap-3">
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
-            ผลลัพธ์
+            {tr("ผลลัพธ์", "Result")}
             {sel && (
               <>
                 <CropPreview imageKey={sel} win={win} size={56} round />
@@ -382,23 +383,23 @@ export function ImageCropPicker({
           </div>
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-100">
-              ยกเลิก
+              {tr("ยกเลิก", "Cancel")}
             </button>
             <button type="button" disabled={!sel || busy} onClick={() => setFullEdit(true)} title={tt("หมุน · แต่งสี · ยางลบ ในตัวแต่งรูปกลาง", "Rotate · colour · eraser in the image editor")}
               className="px-3 py-1.5 rounded-lg text-sm border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40">
               {tt("แต่งเพิ่ม…", "More edits…")}
             </button>
             <button type="button" disabled={!sel || !win || busy} onClick={use} className="px-4 py-1.5 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">
-              {busy ? "กำลังครอป…" : "✂️ ใช้ส่วนนี้"}
+              {busy ? tr("กำลังครอป…", "Cropping…") : tr("✂️ ใช้ส่วนนี้", "✂️ Use this part")}
             </button>
           </div>
         </div>
       }
     >
       {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">เกิดข้อผิดพลาดในการโหลดรูป ({error})</div>
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{tr("เกิดข้อผิดพลาดในการโหลดรูป (", "Could not load the image (")}{error})</div>
       ) : allGroups === null ? (
-        <div className="py-12 text-center text-sm text-slate-400">กำลังโหลดรูป…</div>
+        <div className="py-12 text-center text-sm text-slate-400">{tr("กำลังโหลดรูป…", "Loading image…")}</div>
       ) : !allGroups.length ? (
         <div className="py-12 text-center text-sm text-slate-500 space-y-3">
           <p>{emptyText}</p>
@@ -437,10 +438,10 @@ export function ImageCropPicker({
                 <div ref={wheelRef}>
                   <ImageCropBox imageKey={sel} box={box} value={crop} onChange={(p) => setCrop((c) => ({ ...c, ...p }))} maxHeight={460} maxZoom={ZOOM_MAX} />
                 </div>
-                <p className="text-center text-[11px] text-slate-400">ลากกลางกรอบ = ย้าย · จับมุม ◻ ลาก = ย่อ/ขยาย (เล็กสุด ≈ 5% ของรูป) · หมุนลูกกลิ้ง = ซูม</p>
+                <p className="text-center text-[11px] text-slate-400">{tr("ลากกลางกรอบ = ย้าย · จับมุม ◻ ลาก = ย่อ/ขยาย (เล็กสุด ≈ 5% ของรูป) · หมุนลูกกลิ้ง = ซูม", "Drag inside = move · drag a corner ◻ = resize (min ≈ 5% of the image) · wheel = zoom")}</p>
               </>
             ) : (
-              <div className="py-12 text-center text-sm text-slate-400">เลือกรูปทางซ้าย</div>
+              <div className="py-12 text-center text-sm text-slate-400">{tr("เลือกรูปทางซ้าย", "Pick a photo on the left")}</div>
             )}
           </div>
         </div>

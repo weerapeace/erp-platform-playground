@@ -125,7 +125,7 @@ export function TypeBoard({ project, phone, onInsert }: { project: StudioListRow
   // ── รายการ: ใส่แบบร่าง · ดาว · แก้คำ · ลบ ──
   const insertItem = async (it: TypeItem) => {
     const ratio = it.width && it.height ? it.width / it.height : await ratioOf(img(it.r2_key, 400));
-    onInsert({ kind: "image", r2Key: it.r2_key, ratio, label: it.words || "ตัวหนังสือศิลป์" });
+    onInsert({ kind: "image", r2Key: it.r2_key, ratio, label: it.words || tr("ตัวหนังสือศิลป์", "Lettering") });
   };
   const act = async (it: TypeItem, action: "star" | "unstar" | "restore") => {
     setBusy(it.id);
@@ -174,7 +174,7 @@ export function TypeBoard({ project, phone, onInsert }: { project: StudioListRow
       </div>
       <div className={card}>
         <div className="mb-2 flex items-center gap-2"><span className="text-[13px] font-medium text-slate-700">{t("ฟอนต์ใกล้เคียง", "Similar fonts")}</span><span className="text-[11px] text-slate-500">{t("ฟรี · แก้คำได้", "Free · editable words")}</span></div>
-        <ul className="space-y-1.5">
+        <ul className="grid grid-cols-1 gap-1.5">
           {matches.map((m) => {
             const lic = licenseInfo(m.license);
             return (
@@ -184,7 +184,7 @@ export function TypeBoard({ project, phone, onInsert }: { project: StudioListRow
                   <div className="truncate text-[11px] text-slate-500">{m.label} · {m.reason}</div>
                 </div>
                 <ToneChip tone={lic.tone}>{t(lic.th, lic.en)}</ToneChip>
-                {canEdit && <button type="button" className={btn} onClick={() => onInsert({ kind: "text", text: words || "พิมพ์ข้อความ", font: m.font })} title={t("ใส่เป็นข้อความในแบบร่าง (แก้คำได้)", "Add as text in the draft (editable)")}>
+                {canEdit && <button type="button" className={btn} onClick={() => onInsert({ kind: "text", text: words || t("พิมพ์ข้อความ", "Your text"), font: m.font })} title={t("ใส่เป็นข้อความในแบบร่าง (แก้คำได้)", "Add as text in the draft (editable)")}>
                   <Icon name="plus" />{phone ? "" : t(" ใส่แบบร่าง", " Add to draft")}</button>}
               </li>
             );
@@ -208,7 +208,7 @@ export function TypeBoard({ project, phone, onInsert }: { project: StudioListRow
         <div className="mt-2 flex flex-wrap gap-1">
           {TYPE_STYLES.map((s) => (
             <button key={s.key} type="button" onClick={() => setStyleKey(s.key)} aria-pressed={styleKey === s.key}
-              className={`h-7 rounded-full border px-2.5 text-[12px] ${styleKey === s.key ? "border-violet-400 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{s.th}</button>
+              className={`h-7 rounded-full border px-2.5 text-[12px] ${styleKey === s.key ? "border-violet-400 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{t(s.th, s.en)}</button>
           ))}
           <span className="mx-1 w-px self-stretch bg-slate-200" />
           {(["wide", "square"] as const).map((k) => (
@@ -252,7 +252,7 @@ export function TypeBoard({ project, phone, onInsert }: { project: StudioListRow
                   <img src={img(it.r2_key, 500)} alt={it.words} loading="lazy" className="mx-auto h-24 w-full object-contain p-1" />
                 </button>
                 <div className="flex items-center gap-1 border-t border-slate-100 px-1.5 py-1 text-[11px] text-slate-500">
-                  <span className="min-w-0 flex-1 truncate" title={it.words}>{typeStyle(it.style_key)?.th ?? (it.source === "manual" ? t("โหมด prompt", "Prompt mode") : "AI")} · {it.words || "—"}</span>
+                  <span className="min-w-0 flex-1 truncate" title={it.words}>{(typeStyle(it.style_key) ? t(typeStyle(it.style_key)!.th, typeStyle(it.style_key)!.en) : null) ?? (it.source === "manual" ? t("โหมด prompt", "Prompt mode") : "AI")} · {it.words || "—"}</span>
                   {!phone && !trash && canEdit && <>
                     <button type="button" disabled={busy === it.id} onClick={() => void act(it, it.starred_at ? "unstar" : "star")} className={`rounded p-1 ${it.starred_at ? "text-amber-500" : "hover:text-amber-500"}`} title={it.starred_at ? t("อยู่ในคลังรูปแล้ว (กดเพื่อเอาออก)", "In the image library (click to remove)") : t("เก็บเข้าคลังรูป", "Save to image library")}><Icon name="star" /></button>
                     <button type="button" onClick={() => setEditing(it)} className="rounded p-1 hover:text-slate-800" title={t("แก้คำ/สไตล์ที่จดไว้", "Edit saved words/style")}><Icon name="pencil" /></button>
@@ -333,7 +333,7 @@ function ItemEditModal({ item, phone, onClose, onSaved }: { item: TypeItem | nul
       <p className="text-[12px] text-slate-500">{t("แก้ได้แค่ข้อมูลที่จดไว้ (ใช้ค้นหา/ตั้งชื่อในคลัง) — คำในรูปแก้ไม่ได้ ถ้าคำผิดให้สร้างใหม่", "Only the saved info can be edited (used for search/naming in the library) — words in the image can't change; regenerate if a word is wrong")}</p>
       <ERPFormField label={t("คำ", "Words")}><ERPInput value={w} maxLength={120} onChange={(e) => setW(e.target.value)} /></ERPFormField>
       <ERPFormField label={t("สไตล์", "Style")}>
-        <ERPSelect value={s} onChange={(e) => setS(e.target.value)} options={[{ value: "", label: t("ไม่ระบุ", "Not set") }, ...TYPE_STYLES.map((x) => ({ value: x.key, label: x.th }))]} />
+        <ERPSelect value={s} onChange={(e) => setS(e.target.value)} options={[{ value: "", label: t("ไม่ระบุ", "Not set") }, ...TYPE_STYLES.map((x) => ({ value: x.key, label: t(x.th, x.en) }))]} />
       </ERPFormField>
       <div className="flex justify-end"><SaveButton onSave={save} saving={saving} disabled={!dirty} /></div>
     </div>

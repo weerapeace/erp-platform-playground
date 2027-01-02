@@ -15,6 +15,7 @@
 import { NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { ACCESS_TEXT, classifyAccessError, type DbErrorLike } from "@/lib/api-access-errors";
+import { reqT } from "@/lib/lang-server";
 
 // แคชผล erp_can ใน isolate (token+permission) อายุสั้น ~60วิ — ลดการยิง RPC ตรวจสิทธิ์ซ้ำทุก API call
 // (1 หน้าเรียกหลาย endpoint ด้วยสิทธิ์เดิม → เดิมยิง erp_can ทุกครั้ง = หลายรอบ Supabase ที่โตเกียว)
@@ -22,8 +23,8 @@ import { ACCESS_TEXT, classifyAccessError, type DbErrorLike } from "@/lib/api-ac
 const canCache = new Map<string, { at: number; ok: boolean }>();
 const CAN_TTL = 60000;
 
-function deny(permission: string) {
-  return NextResponse.json({ data: [], error: `ต้องเข้าสู่ระบบและมีสิทธิ์ใช้งาน (${permission})` }, { status: 401 });
+function deny(permission: string, req: Request) {
+  return NextResponse.json({ data: [], error: reqT(req)(`ต้องเข้าสู่ระบบและมีสิทธิ์ใช้งาน (${permission})`, `You need to sign in and have permission (${permission})`) }, { status: 401 });
 }
 
 /**
@@ -55,7 +56,7 @@ export async function apiCan(request: Request, permission: string): Promise<bool
 /** คืน NextResponse error ถ้าไม่ผ่าน (401/500), คืน null ถ้าผ่าน */
 export async function guardApi(request: Request, permission: string): Promise<NextResponse | null> {
   const ok = await apiCan(request, permission);
-  return ok ? null : deny(permission);
+  return ok ? null : deny(permission, request);
 }
 
 /**

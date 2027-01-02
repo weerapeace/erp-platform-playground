@@ -37,6 +37,7 @@ import { loadShopInfo, matchShop, type VoiceShopInfo } from "./platform-actions"
 import type { SkuWizardResult } from "@/app/master/skus/sku-wizard";
 import type { VoiceLinkPayload } from "@/lib/voice-link-token";
 import type { AddWizardParent, CopySourceRef } from "@/components/platform-listing/add-to-platform-wizard";
+import { tr } from "@/lib/lang";
 
 // ตัวเพิ่ม SKU / ตัวช่วยลงสินค้า หนัก → โหลดเมื่อใช้จริงเท่านั้น (ไม่ถ่วงทุกหน้า)
 const SkuWizard = dynamic(() => import("@/app/master/skus/sku-wizard").then((m) => m.SkuWizard), { ssr: false });
@@ -403,7 +404,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
         offer(j.pageChoices.map((p) => ({ id: `page:${p.id}`, label: p.label })), "record");
       }
     } catch {
-      push("assistant", "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง");
+      push("assistant", tr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", "Could not connect. Please try again"));
     } finally {
       setThinking(false);
     }
@@ -449,7 +450,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
               className={`h-8 w-8 rounded-lg flex items-center justify-center hover:bg-slate-100 ${muted ? "text-slate-300" : "text-slate-600"}`}>
               <Icon name="volume" size={16} />
             </button>
-            <button type="button" onClick={() => setOpen(false)} aria-label="ปิด" className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100">
+            <button type="button" onClick={() => setOpen(false)} aria-label={tr("ปิด", "Close")} className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100">
               <Icon name="x" size={16} />
             </button>
           </div>
@@ -488,8 +489,8 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
                   <button key={c.id} type="button" onClick={() => { push("user", c.label); pick(c); }}
                     className="text-xs px-3 py-1.5 rounded-full border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 text-left">{c.label}</button>
                 ))}
-                <button type="button" onClick={() => { push("user", choiceKind === "tag" ? "เลือกเองในฟอร์ม" : "ยกเลิก"); pick(null); }}
-                  className="text-xs px-3 py-1.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{choiceKind === "tag" ? "เลือกเองในฟอร์ม" : "ยกเลิก"}</button>
+                <button type="button" onClick={() => { push("user", choiceKind === "tag" ? "เลือกเองในฟอร์ม" : tr("ยกเลิก", "Cancel")); pick(null); }}
+                  className="text-xs px-3 py-1.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{choiceKind === "tag" ? "เลือกเองในฟอร์ม" : tr("ยกเลิก", "Cancel")}</button>
               </div>
             )}
             {shopCard && (
@@ -515,9 +516,9 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
                 </dl>
                 <div className="flex gap-2 mt-2.5">
                   <button type="button" onClick={() => void saveConfirmed()} disabled={saving}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-[13px] hover:bg-emerald-700 disabled:opacity-50">{saving ? "กำลังบันทึก…" : "บันทึกเลย"}</button>
+                    className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-[13px] hover:bg-emerald-700 disabled:opacity-50">{saving ? tr("กำลังบันทึก…", "Saving…") : "บันทึกเลย"}</button>
                   <button type="button" onClick={() => openWizard(confirm.tagId)} className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-[13px] hover:bg-slate-50">แก้ในฟอร์ม</button>
-                  <button type="button" onClick={() => { setConfirm(null); say("ยกเลิกแล้วครับ"); }} className="h-8 px-2 rounded-lg text-[13px] text-slate-500 hover:bg-white">ยกเลิก</button>
+                  <button type="button" onClick={() => { setConfirm(null); say("ยกเลิกแล้วครับ"); }} className="h-8 px-2 rounded-lg text-[13px] text-slate-500 hover:bg-white">{tr("ยกเลิก", "Cancel")}</button>
                 </div>
               </div>
             )}

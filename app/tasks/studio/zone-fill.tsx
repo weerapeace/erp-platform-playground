@@ -129,7 +129,7 @@ export function ZoneFillPanel({ projectId, refId, refR2 = null, zone, setZ, edit
           {thumb}
           <div className="min-w-0 flex-1 text-xs">
             {f.price != null && <p className="font-semibold text-rose-600">{baht(f.price)}{f.compare ? <span className="ml-1 font-normal text-slate-400 line-through">{baht(f.compare)}</span> : null}</p>}
-            <p className="truncate text-slate-500">{f.label ?? zoneInfo(zone.t).th}</p>
+            <p className="truncate text-slate-500">{f.label ?? t(zoneInfo(zone.t).th, zoneInfo(zone.t).en)}</p>
           </div>
           {editable && <button type="button" onClick={clear} className="text-slate-400 hover:text-rose-600" title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")}><Icon name="x" /></button>}
         </div>

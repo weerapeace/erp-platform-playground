@@ -5,6 +5,7 @@ import { r2PutObject } from "@/lib/r2";
 import { STUDIO_TYPE_TAG } from "@/lib/creative-studio-type";
 import { LETTERINGS_TABLE, LETTERING_R2_PREFIX, cleanJobLettering, isReady, letteringWords, pngSize, type JobLettering, type Lettering } from "@/lib/studio-lettering";
 import { typeKey } from "@/lib/studio-type-art";
+import { langT } from "@/lib/lang-server";
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
@@ -25,11 +26,11 @@ export async function loadLetterings(admin: SupabaseClient, opts: { ids?: string
 }
 
 /** เก็บ PNG → ที่อยู่ไฟล์ + ขนาดจริง · error = ข้อความให้ผู้ใช้ */
-export async function putLetteringPng(bytes: Uint8Array): Promise<{ key: string; w: number; h: number } | { error: string }> {
+export async function putLetteringPng(bytes: Uint8Array, t = langT("th")): Promise<{ key: string; w: number; h: number } | { error: string }> {
   const z = pngSize(bytes);
-  if (!z) return { error: "รูปตัวหนังสือต้องเป็นไฟล์ PNG" };
+  if (!z) return { error: t("รูปตัวหนังสือต้องเป็นไฟล์ PNG", "The lettering image must be a PNG") };
   const key = `${LETTERING_R2_PREFIX}${crypto.randomUUID()}.png`;
-  try { await r2PutObject(key, bytes, "image/png"); } catch { return { error: "อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง" }; }
+  try { await r2PutObject(key, bytes, "image/png"); } catch { return { error: t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not upload the image. Please try again") }; }
   return { key, ...z };
 }
 
@@ -49,12 +50,12 @@ export async function outOfLibrary(admin: SupabaseClient, x: Lettering): Promise
 }
 
 /** ตัวหนังสือแต่งที่มากับงาน Photoshop → สำเนาที่เก็บในงาน · had = ที่งานนี้ใช้อยู่เดิม (ชุดถูกลบ/แก้ไปแล้วก็ยังแก้งานต่อได้) */
-export async function resolveJobLettering(admin: SupabaseClient, raw: unknown, had: JobLettering | null = null): Promise<{ ok: true; lettering: JobLettering | null } | { ok: false; error: string }> {
+export async function resolveJobLettering(admin: SupabaseClient, raw: unknown, had: JobLettering | null = null, t = langT("th")): Promise<{ ok: true; lettering: JobLettering | null } | { ok: false; error: string }> {
   const c = cleanJobLettering(raw);
   if (c === null) return { ok: true, lettering: null };
-  if (!c) return { ok: false, error: "ตำแหน่งตัวหนังสือไม่ถูกต้อง เลือกตัวหนังสือใหม่แล้วลองอีกครั้ง" };
+  if (!c) return { ok: false, error: t("ตำแหน่งตัวหนังสือไม่ถูกต้อง เลือกตัวหนังสือใหม่แล้วลองอีกครั้ง", "The lettering position is not valid. Pick the lettering again and retry") };
   const x = (await loadLetterings(admin, { ids: [c.id] }))[0];
   if (x && isReady(x)) return { ok: true, lettering: { ...c, key: x.r2_key, label: letteringWords(x), width: x.width, height: x.height, ...(x.kind === "typed" ? { type: typeKey(x) } : {}) } };
   if (had?.id === c.id) return { ok: true, lettering: { ...had, adjust: c.adjust, rect: c.rect } };
-  return { ok: false, error: x && !x.deleted_at ? "ตัวหนังสือนี้ยังไม่มีคนตรวจคำสะกด ตรวจก่อนแล้วค่อยใช้" : "ไม่พบตัวหนังสือที่เลือก เลือกใหม่จากคลัง" };
+  return { ok: false, error: x && !x.deleted_at ? t("ตัวหนังสือนี้ยังไม่มีคนตรวจคำสะกด ตรวจก่อนแล้วค่อยใช้", "No one has checked the spelling of this lettering yet. Check it before using it") : t("ไม่พบตัวหนังสือที่เลือก เลือกใหม่จากคลัง", "The selected lettering was not found. Pick again from the library") };
 }

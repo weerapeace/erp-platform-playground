@@ -11,6 +11,7 @@ import { prepareResizedImage } from "@/components/image-attach";
 import { imageStepProgress, type UploadProgressState } from "@/components/upload-progress";
 import { STUDIO_REF_TAG, type StudioRef } from "@/lib/creative-studio-refs";
 import { studioWrite } from "./use-studio";
+import { tr } from "@/lib/lang";
 
 export function useReferences(projectId: string) {
   const [refs, setRefs] = useState<StudioRef[]>([]);
@@ -24,11 +25,11 @@ export function useReferences(projectId: string) {
     try {
       const res = await apiFetch(`/api/studio/${projectId}/references`);
       const json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || "โหลดรูปตัวอย่างไม่สำเร็จ");
+      if (!res.ok || json.error) throw new Error(json.error || tr("โหลดรูปตัวอย่างไม่สำเร็จ", "Could not load reference images"));
       setRefs(json.data ?? []);
       setCan(json.can ?? { edit: false, manage: false });
     } catch (e) {
-      setError((e as Error).message || "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่");
+      setError((e as Error).message || tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Could not load the data. Please try again"));
     } finally { setLoading(false); }
   }, [projectId]);
   useEffect(() => { setLoading(true); void reload(); }, [reload]);
@@ -61,7 +62,7 @@ export function useReferences(projectId: string) {
           if (sourceUrl) fd.append("keywords", sourceUrl.slice(0, 300));
           const res = await apiFetch("/api/assets", { method: "POST", body: fd });
           const json = await res.json().catch(() => ({}));
-          if (!res.ok || json.error || !json.data?.id) throw new Error(json.error || "อัปโหลดไม่สำเร็จ");
+          if (!res.ok || json.error || !json.data?.id) throw new Error(json.error || tr("อัปโหลดไม่สำเร็จ", "Could not upload"));
           added.push((await attachAsset(json.data.id as string, sourceUrl)).ref);
         } catch (e) { failed.push(`${f.name}: ${(e as Error).message}`); }
       }
@@ -71,17 +72,17 @@ export function useReferences(projectId: string) {
 
   /** ลิงก์รูป https → ดึงรูป → เพิ่ม (pageUrl = หน้าต้นทางที่จะจำไว้ · ไม่ส่ง = ใช้ลิงก์รูป) */
   const addFromLink = useCallback(async (imageUrl: string, pageUrl?: string | null): Promise<StudioRef> => {
-    setProgress({ name: imageUrl, pct: null, label: "กำลังดึงรูปจากลิงก์" });
+    setProgress({ name: imageUrl, pct: null, label: tr("กำลังดึงรูปจากลิงก์", "Getting the image from the link") });
     let file: File;
     try {
       const res = await apiFetch(`/api/studio/fetch-image?url=${encodeURIComponent(imageUrl)}`);
-      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || "ดึงรูปจากลิงก์ไม่สำเร็จ"); }
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || tr("ดึงรูปจากลิงก์ไม่สำเร็จ", "Could not get the image from the link")); }
       const blob = await res.blob();
       const name = (imageUrl.split("/").pop() || "image").split("?")[0].slice(0, 80) || "image";
       file = new File([blob], /\.\w{3,4}$/.test(name) ? name : `${name}.${(blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg")}`, { type: blob.type });
     } finally { setProgress(null); }
     const r = await addFiles([file], pageUrl || imageUrl);
-    if (!r.added.length) throw new Error(r.failed[0] || "เพิ่มรูปไม่สำเร็จ");
+    if (!r.added.length) throw new Error(r.failed[0] || tr("เพิ่มรูปไม่สำเร็จ", "Could not add the image"));
     return r.added[0];
   }, [addFiles]);
 

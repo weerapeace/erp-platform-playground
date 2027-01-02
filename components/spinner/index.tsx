@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { tr } from "@/lib/lang";
 
 export function Spinner({ size = 16, className = "" }: { size?: number; className?: string }) {
   return (
@@ -23,7 +24,7 @@ export function LoadingOverlay({ message }: { message?: string }) {
     <div className="fixed inset-0 z-[400] bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-xl px-7 py-6 flex flex-col items-center gap-3 max-w-[80vw]">
         <Spinner size={34} className="text-indigo-600" />
-        <p className="text-sm text-slate-600 text-center">{message ?? "กำลังทำงาน…"}</p>
+        <p className="text-sm text-slate-600 text-center">{message ?? tr("กำลังทำงาน…", "Working…")}</p>
       </div>
     </div>,
     document.body,

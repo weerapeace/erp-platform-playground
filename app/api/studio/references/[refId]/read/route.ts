@@ -21,6 +21,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { READ_ASK, STUDIO_COMPARE_MODELS, STUDIO_READ_KEY, STUDIO_REFS_TABLE, normalizeResult, readSystemPrompt, snapFonts } from "@/lib/creative-studio-refs";
 import { libraryFonts, loadStudioRefs, recordRead, studioReadModel, studioReadPerCallThb } from "@/lib/creative-studio-server";
 import { STUDIO_READ_PASTE_MODEL, parseReadPaste } from "@/lib/creative-studio-read-paste";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,9 +47,10 @@ async function loadRef(ctx: Ctx) {
 }
 
 export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const l = await loadRef(ctx);
-  if (!l) return bad("ไม่พบรูปตัวอย่างนี้", 404);
+  if (!l) return bad(t("ไม่พบรูปตัวอย่างนี้", "Reference image not found"), 404);
   const [model, canSeeCost, canManage] = await Promise.all([modelFor(), apiCan(request, "admin.paid_services"), apiCan(request, STUDIO_MANAGE)]);
   const perCall = await perCallThb(model);
   const compareModels = canSeeCost || canManage
@@ -63,10 +65,11 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
 }
 
 export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const l = await loadRef(ctx);
-  if (!l) return bad("ไม่พบรูปตัวอย่างนี้", 404);
-  if (!l.ref.is_active) return bad("รูปนี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+  if (!l) return bad(t("ไม่พบรูปตัวอย่างนี้", "Reference image not found"), 404);
+  if (!l.ref.is_active) return bad(t("รูปนี้อยู่ในถังขยะ — กู้คืนก่อน", "This image is in the trash — restore it first"), 409);
   let body: { force?: unknown; compare?: unknown; pasted?: unknown; apply?: unknown } = {};
   try { body = await request.json(); } catch { /* ไม่มี body = ค่าเริ่ม */ }
   const admin = supabaseAdmin();
@@ -82,12 +85,12 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     if (!got.ok) return bad(got.error);
     const apply = body.apply === true;
     const readId = await recordRead(admin, { ref_id: l.ref.id, model: STUDIO_READ_PASTE_MODEL, result: got.value, cost_thb: 0, chosen: apply, created_by: me });
-    if (!readId) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", 500);
+    if (!readId) return bad(t("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", "Could not save the result. Please try again"), 500);
     if (apply) {
       const { error } = await admin.from(STUDIO_REFS_TABLE).update({
         ai_result: got.value, ai_model: STUDIO_READ_PASTE_MODEL, ai_read_at: now, ai_cost_thb: 0, ai_edited_at: null, updated_at: now,
       }).eq("id", l.ref.id);
-      if (error) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่");
+      if (error) return bad(t("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", "Could not save the result. Please try again"));
     }
     await writeAuditFor(request, admin, { action: "ai_read_paste", entityType: STUDIO_REFS_TABLE, entityId: l.ref.id, metadata: { project_id: l.ref.project_id, read_id: readId, applied: apply, zones: got.value.zones.length, ...(apply ? { before } : {}) } });
     const read = { id: readId, ref_id: l.ref.id, model: STUDIO_READ_PASTE_MODEL, result: got.value, cost_thb: 0, chosen: apply, created_at: now };
@@ -96,9 +99,9 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   }
   const compare = typeof body.compare === "string" ? body.compare : null;
   if (compare) {
-    if (!(STUDIO_COMPARE_MODELS as readonly string[]).includes(compare)) return bad("รุ่นนี้ยังไม่เปิดให้เทียบ");
+    if (!(STUDIO_COMPARE_MODELS as readonly string[]).includes(compare)) return bad(t("รุ่นนี้ยังไม่เปิดให้เทียบ", "This model is not open for comparison yet"));
     const [mg, pa] = await Promise.all([apiCan(request, STUDIO_MANAGE), apiCan(request, "admin.paid_services")]);
-    if (!mg && !pa) return bad("เทียบโมเดลได้เฉพาะผู้ดูแลสตูดิโอ", 403);
+    if (!mg && !pa) return bad(t("เทียบโมเดลได้เฉพาะผู้ดูแลสตูดิโอ", "Only Studio admins can compare models"), 403);
   }
 
   // ยกผลเดิมของรูปเดียวกันมาใช้ (ฟรี)
@@ -106,17 +109,17 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const { error } = await admin.from(STUDIO_REFS_TABLE).update({
       ai_result: l.cached.ai_result, ai_model: l.cached.ai_model, ai_read_at: l.cached.ai_read_at, ai_cost_thb: 0, ai_edited_at: null, updated_at: now,
     }).eq("id", l.ref.id);
-    if (error) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่");
+    if (error) return bad(t("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", "Could not save the result. Please try again"));
     await recordRead(admin, { ref_id: l.ref.id, model: l.cached.ai_model, result: l.cached.ai_result, cost_thb: 0, chosen: true, created_by: me });
     await writeAuditFor(request, admin, { action: "ai_read", entityType: STUDIO_REFS_TABLE, entityId: l.ref.id, metadata: { project_id: l.ref.project_id, reused_from: l.cached.id, before } });
     return NextResponse.json({ data: (await loadStudioRefs(admin, l.ref.project_id, { ids: [l.ref.id] }))[0] ?? null, reused: true, error: null });
   }
 
-  if (!openAiKey()) return bad("ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY");
+  if (!openAiKey()) return bad(t("ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY", "AI is not set up — an admin must add OPENAI_API_KEY"));
   const { data: asset } = await admin.from("assets").select("r2_key").eq("id", l.ref.asset_id).maybeSingle();
   const key = (asset as { r2_key: string } | null)?.r2_key;
   const urls = key ? await imagesToDataUrls([key]) : [];
-  if (!urls.length) return bad("อ่านไฟล์รูปไม่ได้ — ลองลบแล้วเพิ่มรูปใหม่");
+  if (!urls.length) return bad(t("อ่านไฟล์รูปไม่ได้ — ลองลบแล้วเพิ่มรูปใหม่", "Could not read the image file — delete it and add a new one"));
 
   const model = compare ?? await modelFor();
   try {
@@ -133,13 +136,13 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const { error } = await admin.from(STUDIO_REFS_TABLE).update({
       ai_result: result, ai_model: model, ai_read_at: now, ai_cost_thb: cost, ai_edited_at: null, updated_at: now,
     }).eq("id", l.ref.id);
-    if (error) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่");
+    if (error) return bad(t("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", "Could not save the result. Please try again"));
     await recordRead(admin, { ref_id: l.ref.id, model, result, cost_thb: cost, chosen: true, created_by: me });
     await writeAuditFor(request, admin, { action: "ai_read", entityType: STUDIO_REFS_TABLE, entityId: l.ref.id, metadata: { project_id: l.ref.project_id, model, est_thb: cost, before } });
     return NextResponse.json({ data: (await loadStudioRefs(admin, l.ref.project_id, { ids: [l.ref.id] }))[0] ?? null, reused: false, error: null });
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError) return bad(e.message, 409);
     console.error("[studio/read]", e);
-    return bad("AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่ หรือใส่สี/กล่องเอง", 502);
+    return bad(t("AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่ หรือใส่สี/กล่องเอง", "The AI could not read the image. Try again, or set the colours and boxes yourself"), 502);
   }
 }

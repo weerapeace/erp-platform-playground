@@ -7,6 +7,7 @@
  * ตาราง: studio_projects (migration 202701041000) · หน้า /tasks/studio · แผน memory ai_creative_studio_plan
  */
 import type { Tone } from "@/lib/tone";
+import { tr } from "@/lib/lang";
 
 export const STUDIO_VIEW = "studio.view";
 export const STUDIO_EDIT = "studio.edit";
@@ -41,8 +42,8 @@ export function statusInfo(s: string) {
 export function canSetStatus(from: StudioStatus, to: StudioStatus, perms: { approve: boolean }): { ok: true } | { ok: false; error: string } {
   if (from === to) return { ok: true };
   const locked = (s: StudioStatus) => s === "approved" || s === "sent";
-  if ((locked(to) || locked(from)) && !perms.approve) return { ok: false, error: "ต้องมีสิทธิ์อนุมัติงาน Studio ถึงจะเปลี่ยนสถานะนี้ได้" };
-  if (to === "sent" && from !== "approved") return { ok: false, error: "ต้องอนุมัติก่อน ถึงจะส่งเข้าคอนเทนต์ได้" };
+  if ((locked(to) || locked(from)) && !perms.approve) return { ok: false, error: tr("ต้องมีสิทธิ์อนุมัติงาน Studio ถึงจะเปลี่ยนสถานะนี้ได้", "You need permission to approve Studio work to set this status") };
+  if (to === "sent" && from !== "approved") return { ok: false, error: tr("ต้องอนุมัติก่อน ถึงจะส่งเข้าคอนเทนต์ได้", "It must be approved before sending to Content") };
   return { ok: true };
 }
 
@@ -65,6 +66,9 @@ export const DEFAULT_STUDIO_SIZES: StudioSize[] = [
   { key: "line", label: "LINE", w: 1040, h: 1040 },
 ];
 
+/** ชื่อขนาดตามภาษา — ชุดตั้งต้นที่เป็นไทยมีคำอังกฤษ · ชื่อที่หัวหน้าตั้งเองแสดงตามที่ตั้ง */
+export const studioSizeLabel = (s: { label: string }): string => (s.label === "เว็บแบนเนอร์" ? tr(s.label, "Web banner") : s.label);
+
 const clampSafe = (n: unknown) => { const v = Number(n); return Number.isFinite(v) ? Math.min(0.45, Math.max(0, Math.round(v * 1000) / 1000)) : 0; };
 /** ตรวจเขตปลอดภัย · ทุกด้าน 0 = ไม่มี (คืน undefined) */
 export function cleanSafe(raw: unknown): SafeZone | undefined {
@@ -80,8 +84,8 @@ const SIZE_KEY_RE = /^[a-z0-9_-]{1,40}$/;
 
 /** ตรวจชุดขนาด (ใช้ทั้งตอนแอดมินแก้ชุด และสำเนาขนาดในโปรเจกต์) · ผิด = error ภาษาคน */
 export function cleanSizes(raw: unknown, opts: { allowEmpty?: boolean } = {}): { ok: true; sizes: StudioSize[] } | { ok: false; error: string } {
-  if (!Array.isArray(raw)) return { ok: false, error: "รูปแบบขนาดไม่ถูกต้อง" };
-  if (raw.length > 30) return { ok: false, error: "ขนาดได้ไม่เกิน 30 แบบ" };
+  if (!Array.isArray(raw)) return { ok: false, error: tr("รูปแบบขนาดไม่ถูกต้อง", "The size format is not valid") };
+  if (raw.length > 30) return { ok: false, error: tr("ขนาดได้ไม่เกิน 30 แบบ", "Up to 30 sizes") };
   const out: StudioSize[] = [];
   const seen = new Set<string>();
   for (const it of raw) {
@@ -89,8 +93,8 @@ export function cleanSizes(raw: unknown, opts: { allowEmpty?: boolean } = {}): {
     const label = String(r.label ?? "").trim().slice(0, 60);
     const w = Math.round(Number(r.w)), h = Math.round(Number(r.h));
     let key = String(r.key ?? "").trim().toLowerCase();
-    if (!label) return { ok: false, error: "ขนาดทุกแบบต้องมีชื่อ" };
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 50 || h < 50 || w > 10000 || h > 10000) return { ok: false, error: `ขนาด "${label}" ต้องกว้าง/สูง 50–10000 px` };
+    if (!label) return { ok: false, error: tr("ขนาดทุกแบบต้องมีชื่อ", "Every size needs a name") };
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 50 || h < 50 || w > 10000 || h > 10000) return { ok: false, error: tr(`ขนาด "${label}" ต้องกว้าง/สูง 50–10000 px`, `Size "${label}" must be 50–10000 px wide and high`) };
     if (!SIZE_KEY_RE.test(key)) key = `s${w}x${h}`;
     let k = key, n = 2;
     while (seen.has(k)) k = `${key}_${n++}`;
@@ -98,7 +102,7 @@ export function cleanSizes(raw: unknown, opts: { allowEmpty?: boolean } = {}): {
     const safe = cleanSafe(r.safe);
     out.push(safe ? { key: k, label, w, h, safe } : { key: k, label, w, h });
   }
-  if (!out.length && !opts.allowEmpty) return { ok: false, error: "เลือกขนาดอย่างน้อย 1 แบบ" };
+  if (!out.length && !opts.allowEmpty) return { ok: false, error: tr("เลือกขนาดอย่างน้อย 1 แบบ", "Pick at least 1 size") };
   return { ok: true, sizes: out };
 }
 
@@ -110,7 +114,7 @@ export function sizesFromConfig(value: unknown): StudioSize[] {
 }
 
 export function sizeText(s: StudioSize): string {
-  return `${s.label} ${s.w}×${s.h}`;
+  return `${studioSizeLabel(s)} ${s.w}×${s.h}`;
 }
 
 // ─── ตรวจค่าโปรเจกต์ ───────────────────────────────────────────────────────
@@ -138,15 +142,15 @@ export function cleanProjectBody(body: Record<string, unknown>, partial: boolean
 
   if (has("name") || !partial) {
     const name = String(body.name ?? "").trim();
-    if (!name) return { ok: false, error: "ใส่ชื่อโปรเจกต์ก่อน" };
-    if (name.length > 200) return { ok: false, error: "ชื่อโปรเจกต์ยาวเกิน 200 ตัวอักษร" };
+    if (!name) return { ok: false, error: tr("ใส่ชื่อโปรเจกต์ก่อน", "Enter a project name first") };
+    if (name.length > 200) return { ok: false, error: tr("ชื่อโปรเจกต์ยาวเกิน 200 ตัวอักษร", "The project name is longer than 200 characters") };
     p.name = name;
   }
   if (has("brand_id")) {
     const v = body.brand_id;
     if (v === null || v === "") p.brand_id = null;
     else if (isUuid(v)) p.brand_id = v;
-    else return { ok: false, error: "แบรนด์ไม่ถูกต้อง" };
+    else return { ok: false, error: tr("แบรนด์ไม่ถูกต้อง", "The brand is not valid") };
   }
   if (has("sizes") || !partial) {
     const r = cleanSizes(body.sizes ?? []);
@@ -155,31 +159,31 @@ export function cleanProjectBody(body: Record<string, unknown>, partial: boolean
   }
   if (has("parent_sku_ids")) {
     const arr = body.parent_sku_ids;
-    if (!Array.isArray(arr)) return { ok: false, error: "รายการสินค้าไม่ถูกต้อง" };
+    if (!Array.isArray(arr)) return { ok: false, error: tr("รายการสินค้าไม่ถูกต้อง", "The product list is not valid") };
     const ids = [...new Set(arr.filter(isUuid))];
-    if (ids.length !== arr.length && arr.some((x) => !isUuid(x))) return { ok: false, error: "รายการสินค้าไม่ถูกต้อง" };
-    if (ids.length > 50) return { ok: false, error: "ผูกสินค้าได้ไม่เกิน 50 รุ่นต่อโปรเจกต์" };
+    if (ids.length !== arr.length && arr.some((x) => !isUuid(x))) return { ok: false, error: tr("รายการสินค้าไม่ถูกต้อง", "The product list is not valid") };
+    if (ids.length > 50) return { ok: false, error: tr("ผูกสินค้าได้ไม่เกิน 50 รุ่นต่อโปรเจกต์", "Up to 50 products can be linked to a project") };
     p.parent_sku_ids = ids;
   }
   if (has("creative_task_id")) {
     const v = body.creative_task_id;
     if (v === null || v === "") p.creative_task_id = null;
     else if (isUuid(v)) p.creative_task_id = v;
-    else return { ok: false, error: "ใบงาน Creative ไม่ถูกต้อง" };
+    else return { ok: false, error: tr("ใบงาน Creative ไม่ถูกต้อง", "The Creative task is not valid") };
   }
   if (has("status")) {
-    if (!isStudioStatus(body.status)) return { ok: false, error: "สถานะไม่ถูกต้อง" };
+    if (!isStudioStatus(body.status)) return { ok: false, error: tr("สถานะไม่ถูกต้อง", "The status is not valid") };
     p.status = body.status;
   }
   if (has("cover_r2_key")) {
     const v = body.cover_r2_key;
     if (v === null || v === "") p.cover_r2_key = null;
     else if (typeof v === "string" && v.length <= 400) p.cover_r2_key = v;
-    else return { ok: false, error: "รูปปกไม่ถูกต้อง" };
+    else return { ok: false, error: tr("รูปปกไม่ถูกต้อง", "The cover image is not valid") };
   }
   if (has("note")) {
     const v = body.note == null ? "" : String(body.note).trim();
-    if (v.length > 2000) return { ok: false, error: "โน้ตยาวเกิน 2000 ตัวอักษร" };
+    if (v.length > 2000) return { ok: false, error: tr("โน้ตยาวเกิน 2000 ตัวอักษร", "The note is longer than 2000 characters") };
     p.note = v || null;
   }
   return { ok: true, patch: p };

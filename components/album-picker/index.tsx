@@ -29,6 +29,7 @@ import { useEscLayer } from "@/components/modal/esc-layer";
 import { rankOptions } from "@/lib/fuzzy-rank";
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";
 import { ALBUM_COLLAPSE_AT, albumFullName, albumNearPath, ancestorIds, buildAlbumOptions, collapseList, type AlbumLike, type AlbumOption } from "@/lib/album-options";
+import { tr } from "@/lib/lang";
 
 export type { AlbumLike, AlbumOption };
 export { buildAlbumOptions, albumFullName };
@@ -172,7 +173,7 @@ function useCanCreate(perm?: string): boolean {
 export async function createAssetAlbum(name: string, parentId: string | null): Promise<AlbumLike> {
   const r = await apiFetch("/api/assets/collections", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, ...(parentId ? { parent_id: parentId } : {}) }) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error || !j.data?.id) throw new Error(j.error || "สร้างอัลบั้มไม่สำเร็จ");
+  if (!r.ok || j.error || !j.data?.id) throw new Error(j.error || tr("สร้างอัลบั้มไม่สำเร็จ", "Could not create the album"));
   return { id: String(j.data.id), name: String(j.data.name ?? name), count: 0, parent_id: parentId, group: null };
 }
 
@@ -187,9 +188,9 @@ function useAlbumCreator(albums: readonly AlbumLike[], opts: { onCreate?: (name:
     try {
       const a = await createAssetAlbum(name, parentId);
       setExtra((x) => [...x, a]); opts.onCreated?.(a);
-      toast.success(`สร้างอัลบั้ม “${a.name}” แล้ว`);
+      toast.success(tr(`สร้างอัลบั้ม “${a.name}” แล้ว`, `Album “${a.name}” created`));
       return a.id;
-    } catch (e) { toast.error(e instanceof Error ? e.message : "สร้างอัลบั้มไม่สำเร็จ"); return null; }
+    } catch (e) { toast.error(e instanceof Error ? e.message : tr("สร้างอัลบั้มไม่สำเร็จ", "Could not create the album")); return null; }
   };
   return { albums: merged, create: allowed ? create : undefined };
 }

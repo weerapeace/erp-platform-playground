@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { withImageWidth } from "@/lib/r2-image";
 import { useCanHover } from "@/lib/use-can-hover";
 import { nextWheelZoom, readHoverDelay } from "@/lib/hover-delay";
+import { tr } from "@/lib/lang";
 
 /** ตั้งเวลาเปิดพรีวิวตามค่าหน่วง (prop ชนะค่าของคน) */
 function useDelayedOpen(delay: number | undefined, openNow: () => void, closeNow: () => void) {
@@ -120,7 +121,7 @@ export function HoverImage({
               className="object-contain" />
           </div>
           {caption && <div className="max-w-full px-1 pt-1 text-xs text-slate-700" style={{ width: `${previewSize}px` }}>{caption}</div>}
-          {wheelZoom && <div className="pt-1 text-center text-[10px] text-slate-400">{scale > 1 ? `ซูม ${scale.toFixed(1)}×` : "หมุนล้อเมาส์ = ซูม"}</div>}
+          {wheelZoom && <div className="pt-1 text-center text-[10px] text-slate-400">{scale > 1 ? tr(`ซูม ${scale.toFixed(1)}×`, `Zoom ${scale.toFixed(1)}×`) : tr("หมุนล้อเมาส์ = ซูม", "Mouse wheel = zoom")}</div>}
         </div>,
         document.body,
       )}

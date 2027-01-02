@@ -41,7 +41,7 @@ type Draft = { /** แบบภาพขยับที่ใช้ */ tpl: stri
 const fresh = (): Draft => ({ tpl: REVEAL_KEY, id: null, name: "", items: sixItems([]), words: { w1: "we", w2: "love", big: "THIS", brand: "LOUIS MONTINI" }, set: REVEAL_DEFAULT, music: null, sfx: { on: true, volume: 0.5 }, albumId: null });
 const ofProject = (p: PromoProject): Draft => ({ tpl: motionTemplate(p.template_key).key, id: p.id, name: p.name, items: sixItems(p.items), words: { w1: p.texts.hl1 ?? "", w2: p.texts.hl2 ?? "", big: p.texts.title ?? "", brand: p.texts.brand ?? "" }, set: cleanReveal(p.options.reveal), music: p.options.music ?? null, sfx: p.options.sfx ?? { on: false, volume: 0.5 }, albumId: p.album_id });
 /** ช่องคำ → ชนิดชิ้นคำของคลังคำ (ดู partOf ใน lib/studio-tpl-words) */
-const BANK: TplText[] = [{ id: "w1", label: "หัวเรื่องบน" }, { id: "w2", label: "คำกลาง" }, { id: "big", label: "หัวเรื่องล่าง" }].map((x) => ({ ...x, label_en: "", text: "" }));
+const BANK: TplText[] = [{ id: "w1", label: "หัวเรื่องบน", label_en: "Top line" }, { id: "w2", label: "คำกลาง", label_en: "Middle" }, { id: "big", label: "หัวเรื่องล่าง", label_en: "Bottom line" }].map((x) => ({ ...x, text: "" }));
 const TOOL = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
 export function MotionTab({ canEdit, active, fest, onEditing }: { canEdit: boolean; active: boolean; fest: Festivals; /** เปิดหน้าแก้อยู่ = ซ่อนแถบแท็บด้านบน */ onEditing: (on: boolean) => void }) {

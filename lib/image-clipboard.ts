@@ -9,6 +9,8 @@
  *   await downloadImageAsJpg(url, "ชื่อไฟล์") // ดาวน์โหลดเป็น .jpg
  */
 
+import { tr } from "@/lib/lang";
+
 /** โหลดรูป → วาดลง canvas → คืน Blob ชนิดที่ต้องการ (jpeg เติมพื้นขาวเพราะไม่มีพื้นโปร่ง) */
 function imageToBlob(url: string, type: "image/png" | "image/jpeg", quality = 0.95): Promise<Blob> {
   return new Promise((resolve, reject) => {
@@ -37,7 +39,7 @@ export function canCopyImage(): boolean {
 
 /** คัดลอกรูปลง clipboard (เป็น PNG — คลิปบอร์ดรองรับดีสุด) · ต้องเรียกใน user gesture (onClick) */
 export async function copyImageToClipboard(url: string): Promise<void> {
-  if (!canCopyImage()) throw new Error("เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป (ลองดาวน์โหลดแทน)");
+  if (!canCopyImage()) throw new Error(tr("เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป (ลองดาวน์โหลดแทน)", "This browser cannot copy images (try downloading instead)"));
   // ส่ง Promise<Blob> เข้า ClipboardItem โดยตรง → Safari/Chrome รองรับ (คงสิทธิ์ user gesture ระหว่างโหลดรูป)
   const item = new ClipboardItem({ "image/png": imageToBlob(url, "image/png") });
   await navigator.clipboard.write([item]);
@@ -89,7 +91,7 @@ export async function downloadImageAsJpg(url: string, filename: string): Promise
 /** คัดลอกรูปที่สร้างเอง (PNG Blob เช่น จาก lib/html-to-png) ลง clipboard
  *  ส่ง Promise<Blob> ได้เลย (เรียกใน onClick ทันที ไม่ต้อง await ก่อน) → คงสิทธิ์ user gesture ระหว่างแปลงรูป */
 export async function copyBlobToClipboard(blob: Blob | Promise<Blob>): Promise<void> {
-  if (!canCopyImage()) throw new Error("เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป (ลองดาวน์โหลดแทน)");
+  if (!canCopyImage()) throw new Error(tr("เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป (ลองดาวน์โหลดแทน)", "This browser cannot copy images (try downloading instead)"));
   await navigator.clipboard.write([new ClipboardItem({ "image/png": Promise.resolve(blob) })]);
 }
 

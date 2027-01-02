@@ -6,6 +6,7 @@
 //   ลิงก์ดาวน์โหลด = ขอใหม่ทุกครั้งตอนแผงรับงาน (ลิงก์ Freepik หมดอายุได้) · ไม่บันทึกลงฐานข้อมูล
 // ============================================================
 import type { Tone } from "@/lib/tone";
+import { tr } from "@/lib/lang";
 
 export const FREEPIK_SENDS_TABLE = "studio_freepik_sends";
 export const FREEPIK_SEND_MAX = 12;
@@ -21,10 +22,10 @@ export const FREEPIK_KINDS: { key: FreepikKind; th: string; en: string }[] = [
 export const isFreepikKind = (v: unknown): v is FreepikKind => v === "icon" || v === "png";
 
 export type FreepikLicense = "free" | "premium" | "unknown";
-export const LICENSE_INFO: Record<FreepikLicense, { th: string; en: string; tone: Tone; hint: string }> = {
-  free: { th: "ฟรี · ต้องให้เครดิต", en: "Free · credit required", tone: "warning", hint: "ไฟล์ฟรีต้องใส่เครดิตผู้สร้างเมื่อเอาไปใช้ (เว้นแต่บัญชีเป็นแบบเสียเงิน)" },
-  premium: { th: "Premium", en: "Premium", tone: "info", hint: "ใช้ได้ตามสิทธิ์ของบัญชี Freepik ที่สมัคร" },
-  unknown: { th: "ไม่ทราบสิทธิ์", en: "Licence unknown", tone: "neutral", hint: "เช็กเงื่อนไขในหน้า Freepik ก่อนใช้งานจริง" },
+export const LICENSE_INFO: Record<FreepikLicense, { th: string; en: string; tone: Tone; hint: string; hint_en: string }> = {
+  free: { th: "ฟรี · ต้องให้เครดิต", en: "Free · credit required", tone: "warning", hint: "ไฟล์ฟรีต้องใส่เครดิตผู้สร้างเมื่อเอาไปใช้ (เว้นแต่บัญชีเป็นแบบเสียเงิน)", hint_en: "Free files need credit to the creator when used (unless the account is Premium)" },
+  premium: { th: "Premium", en: "Premium", tone: "info", hint: "ใช้ได้ตามสิทธิ์ของบัญชี Freepik ที่สมัคร", hint_en: "Use follows the rights of the company Freepik account" },
+  unknown: { th: "ไม่ทราบสิทธิ์", en: "Licence unknown", tone: "neutral", hint: "เช็กเงื่อนไขในหน้า Freepik ก่อนใช้งานจริง", hint_en: "Check the terms on the Freepik page before real use" },
 };
 
 /**
@@ -129,15 +130,15 @@ export function canSendAction(status: SendStatus, action: SendAction, opts: { st
   switch (action) {
     case "claim":
       if (status === "queued" || (status === "placing" && opts.stale)) return { ok: true, to: "placing" };
-      return { ok: false, error: status === "placing" ? "มีเครื่องอื่นกำลังวางชิ้นนี้อยู่" : "ชิ้นนี้ไม่ได้รออยู่ในคิวแล้ว" };
+      return { ok: false, error: status === "placing" ? tr("มีเครื่องอื่นกำลังวางชิ้นนี้อยู่", "Another computer is placing this item") : tr("ชิ้นนี้ไม่ได้รออยู่ในคิวแล้ว", "This item is no longer waiting in the queue") };
     case "done":
-      return status === "placing" ? { ok: true, to: "done" } : { ok: false, error: "ชิ้นนี้ยังไม่ได้เริ่มวาง" };
+      return status === "placing" ? { ok: true, to: "done" } : { ok: false, error: tr("ชิ้นนี้ยังไม่ได้เริ่มวาง", "This item has not started placing yet") };
     case "fail":
-      return status === "placing" || status === "queued" ? { ok: true, to: "failed" } : { ok: false, error: "ชิ้นนี้จบไปแล้ว" };
+      return status === "placing" || status === "queued" ? { ok: true, to: "failed" } : { ok: false, error: tr("ชิ้นนี้จบไปแล้ว", "This item is already finished") };
     case "cancel":
-      return status === "queued" || status === "placing" || status === "failed" ? { ok: true, to: "cancelled" } : { ok: false, error: status === "done" ? "วางแล้ว — ลบลงถังขยะแทน" : "ยกเลิกไปแล้ว" };
+      return status === "queued" || status === "placing" || status === "failed" ? { ok: true, to: "cancelled" } : { ok: false, error: status === "done" ? tr("วางแล้ว — ลบลงถังขยะแทน", "Already placed — move it to the trash instead") : tr("ยกเลิกไปแล้ว", "Already cancelled") };
     case "requeue":
-      return status === "failed" || status === "cancelled" || status === "done" ? { ok: true, to: "queued" } : { ok: false, error: "ชิ้นนี้ยังอยู่ในคิว" };
+      return status === "failed" || status === "cancelled" || status === "done" ? { ok: true, to: "queued" } : { ok: false, error: tr("ชิ้นนี้ยังอยู่ในคิว", "This item is still in the queue") };
   }
 }
 export function isStalePlacing(status: string, claimedAt: string | null, now = Date.now()): boolean {

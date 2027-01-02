@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import type { PushDevice } from "@/app/api/push/subscriptions/route";
 import type { PushPrefs } from "@/lib/push-categories";
 
@@ -220,41 +221,41 @@ export function BrowserPushToggle({ onTest }: { onTest?: () => void }) {
     setMsg(null);
     if (next) {
       const ok = await push.enable();
-      if (!ok && Notification.permission === "denied") setMsg("เบราว์เซอร์บล็อกแจ้งเตือนไว้ — กดรูปกุญแจหน้าช่องที่อยู่เว็บ → การแจ้งเตือน → อนุญาต แล้วเปิดใหม่");
-      else if (ok) setMsg("เปิดแล้ว — ถึงเวลาป๊อปเตือนงาน จะเด้งที่มุมจอ");
+      if (!ok && Notification.permission === "denied") setMsg(tr("เบราว์เซอร์บล็อกแจ้งเตือนไว้ — กดรูปกุญแจหน้าช่องที่อยู่เว็บ → การแจ้งเตือน → อนุญาต แล้วเปิดใหม่", "The browser is blocking notifications — click the lock icon by the address bar → Notifications → Allow, then turn this on again"));
+      else if (ok) setMsg(tr("เปิดแล้ว — ถึงเวลาป๊อปเตือนงาน จะเด้งที่มุมจอ", "On — work reminders will pop up in the corner of the screen"));
     } else {
       await push.disable();
     }
   };
   const test = async () => {
-    setMsg("กำลังส่ง...");
+    setMsg(tr("กำลังส่ง...", "Sending..."));
     try {
       const r = await apiFetch("/api/push/test", { method: "POST" });
       const j = await r.json();
-      setMsg(r.ok ? (j.sent > 0 || j.queued ? "ส่งแล้ว — รอเด้งมุมจอไม่กี่วินาที" : "ส่งไม่ถึง ลองปิดแล้วเปิดใหม่") : (j.error || "ส่งไม่สำเร็จ"));
-    } catch { setMsg("ส่งไม่สำเร็จ"); }
+      setMsg(r.ok ? (j.sent > 0 || j.queued ? tr("ส่งแล้ว — รอเด้งมุมจอไม่กี่วินาที", "Sent — it will pop up in a few seconds") : tr("ส่งไม่ถึง ลองปิดแล้วเปิดใหม่", "Not delivered. Turn this off and on again")) : (j.error || tr("ส่งไม่สำเร็จ", "Could not send")));
+    } catch { setMsg(tr("ส่งไม่สำเร็จ", "Could not send")); }
     onTest?.();
   };
 
   return (
     <div className="px-3 py-2 border-t border-slate-100">
       <label className={`flex items-center gap-2 ${push.support === "unsupported" ? "opacity-50" : "cursor-pointer"}`}>
-        <span className="flex-1 text-xs text-slate-700">🖥️ เด้งที่เบราว์เซอร์นี้ <span className="text-[10px] text-slate-400">(ป๊อปเตือนงาน)</span></span>
+        <span className="flex-1 text-xs text-slate-700">{tr("🖥️ เด้งที่เบราว์เซอร์นี้", "🖥️ Pop up in this browser")} <span className="text-[10px] text-slate-400">{tr("(ป๊อปเตือนงาน)", "(work reminders)")}</span></span>
         <input type="checkbox" className="sr-only peer" checked={on} disabled={push.loading || push.busy || push.support === "unsupported"}
           onChange={(e) => void toggle(e.target.checked)} />
         <span aria-hidden className="relative w-9 h-5 rounded-full bg-slate-300 peer-checked:bg-blue-600 transition-colors after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4" />
       </label>
       {push.support === "unsupported" ? (
-        <p className="mt-1 text-[11px] text-slate-400">เบราว์เซอร์นี้เด้งแจ้งเตือนไม่ได้ — ใช้ Chrome / Edge</p>
+        <p className="mt-1 text-[11px] text-slate-400">{tr("เบราว์เซอร์นี้เด้งแจ้งเตือนไม่ได้ — ใช้ Chrome / Edge", "This browser cannot show notifications — use Chrome / Edge")}</p>
       ) : push.permission === "denied" && !on ? (
-        <p className="mt-1 text-[11px] text-amber-700">เบราว์เซอร์บล็อกแจ้งเตือนไว้ — กดรูปกุญแจหน้าช่องที่อยู่เว็บ → การแจ้งเตือน → อนุญาต</p>
+        <p className="mt-1 text-[11px] text-amber-700">{tr("เบราว์เซอร์บล็อกแจ้งเตือนไว้ — กดรูปกุญแจหน้าช่องที่อยู่เว็บ → การแจ้งเตือน → อนุญาต", "The browser is blocking notifications — click the lock icon by the address bar → Notifications → Allow")}</p>
       ) : on ? (
         <p className="mt-1 text-[11px] text-slate-500">
-          {all ? "เครื่องนี้รับทุกเรื่องจากแอปแจ้งเตือนอยู่แล้ว (รวมป๊อป)" : "ถึงเวลาป๊อปเตือนงาน จะเด้งที่มุมจอ"} ·{" "}
-          <button type="button" onClick={() => void test()} className="text-blue-600 hover:underline">ส่งทดสอบ</button>
+          {all ? tr("เครื่องนี้รับทุกเรื่องจากแอปแจ้งเตือนอยู่แล้ว (รวมป๊อป)", "This device already gets everything from the notification app (reminders included)") : tr("ถึงเวลาป๊อปเตือนงาน จะเด้งที่มุมจอ", "Work reminders pop up in the corner of the screen")} ·{" "}
+          <button type="button" onClick={() => void test()} className="text-blue-600 hover:underline">{tr("ส่งทดสอบ", "Send a test")}</button>
         </p>
       ) : (
-        <p className="mt-1 text-[11px] text-slate-400">เปิดแล้วเบราว์เซอร์จะถาม “อนุญาตแจ้งเตือน” → กดอนุญาต</p>
+        <p className="mt-1 text-[11px] text-slate-400">{tr("เปิดแล้วเบราว์เซอร์จะถาม “อนุญาตแจ้งเตือน” → กดอนุญาต", "The browser will ask to allow notifications → click Allow")}</p>
       )}
       {msg && <p className="mt-1 text-[11px] text-slate-600">{msg}</p>}
       {push.error && <p className="mt-1 text-[11px] text-red-600">{push.error}</p>}

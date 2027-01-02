@@ -163,7 +163,7 @@ export async function materialize(s: StickerRow, map: ColorMap): Promise<AssetRo
   fd.append("file", new File([r.png], `${s.asset.title.replace(/[\\/:*?"<>|]+/g, "_")}.png`, { type: "image/png" }));
   if (r.svg) fd.append("vector", new File([r.svg], "v.svg", { type: "image/svg+xml" }));
   fd.append("title", title); fd.append("width", String(r.w)); fd.append("height", String(r.h));
-  fd.append("tags", "เปลี่ยนสี"); fd.append("source_asset_id", s.id);
+  fd.append("tags", tr("เปลี่ยนสี", "Change colour")); fd.append("source_asset_id", s.id);
   if (s.brand_id) fd.append("brand_id", s.brand_id);
   return (await call("/api/assets", { method: "POST", body: fd })).data as AssetRow;
 }

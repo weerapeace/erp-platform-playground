@@ -31,6 +31,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { resolveTabKit, tabButtonStyle, tabCountStyle, tabListStyle, tabStepStyle, tint, type TabKit } from "@/lib/tab-kit";
 import { useThemeTabKit } from "@/lib/tab-kit-store";
+import { tr } from "@/lib/lang";
 
 export type TabItem = {
   key: string;
@@ -185,7 +186,7 @@ function TabInner({ t, k, active, forceIcon, cornerCount }: { t: TabItem; k: Tab
       {k.counts && t.count != null && t.count !== "" && (cornerCount
         ? (Number(t.count) !== 0 ? <span style={CORNER_COUNT}>{t.count}</span> : null)
         : <span style={tabCountStyle(k)}>{t.count}</span>)}
-      {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={DOT} />}
+      {t.dirty && <span title={tr("ยังไม่ได้บันทึก", "Not saved")} aria-label={tr("ยังไม่ได้บันทึก", "Not saved")} style={DOT} />}
     </>
   );
 }
@@ -219,7 +220,7 @@ function ColorTabStrip({ items, activeKey, onChange, ariaLabel, className = "" }
             {!on && <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: c, flexShrink: 0 }} />}
             {t.icon && <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} />}
             <span>{t.label}{t.count != null && t.count !== "" && <> ({t.count})</>}</span>
-            {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={DOT} />}
+            {t.dirty && <span title={tr("ยังไม่ได้บันทึก", "Not saved")} aria-label={tr("ยังไม่ได้บันทึก", "Not saved")} style={DOT} />}
           </button>
         );
       })}
@@ -264,7 +265,7 @@ function TileTabStrip({ items, activeKey, onChange, ariaLabel, className = "" }:
             )}
             <span className="w-full truncate text-center">{t.label}</span>
             {t.count != null && t.count !== "" && Number(t.count) !== 0 && <span style={CORNER_COUNT}>{t.count}</span>}
-            {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={{ ...DOT, position: "absolute", top: 3, right: 3 }} />}
+            {t.dirty && <span title={tr("ยังไม่ได้บันทึก", "Not saved")} aria-label={tr("ยังไม่ได้บันทึก", "Not saved")} style={{ ...DOT, position: "absolute", top: 3, right: 3 }} />}
           </button>
         );
       })}
@@ -328,7 +329,7 @@ function ThemeTabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile,
           style={{ ...tabButtonStyle({ ...k, style: "pill" }, true), width: "100%", justifyContent: "space-between" }}>
           <span className="flex min-w-0 items-center gap-1.5"><TabInner t={active} k={k} active /></span>
           <span className="flex items-center gap-1.5">
-            {otherDirty && <span title="มีแท็บอื่นที่ยังไม่บันทึก" style={DOT} />}
+            {otherDirty && <span title={tr("มีแท็บอื่นที่ยังไม่บันทึก", "Another tab has unsaved work")} style={DOT} />}
             <Icon name={open ? "chevron-up" : "chevron-down"} />
           </span>
         </button>

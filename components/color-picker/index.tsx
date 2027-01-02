@@ -236,7 +236,7 @@ export function swatchBackground(color: string | null | undefined, css?: string)
 }
 /** ช่องสีกลาง (สีใสเห็นเป็นตาราง) — ใช้ทุกที่ที่โชว์สี: ช่องพื้น/เส้น · รายการสี · เมนูคลิกขวา · ตัวเลือกสี */
 export function ColorChip({ color, css, size = 16, round, className = "", title }: { color?: string | null; css?: string; size?: number; round?: boolean; className?: string; title?: string }) {
-  return <span title={title ?? (isNoColor(color) && !css ? "ไม่มีสี (ใส)" : color ?? undefined)} className={`inline-block shrink-0 border border-[#CFCEC8] ${round ? "rounded-full" : "rounded"} ${className}`} style={{ width: size, height: size, background: swatchBackground(color, css) }} />;
+  return <span title={title ?? (isNoColor(color) && !css ? tr("ไม่มีสี (ใส)", "No colour (transparent)") : color ?? undefined)} className={`inline-block shrink-0 border border-[#CFCEC8] ${round ? "rounded-full" : "rounded"} ${className}`} style={{ width: size, height: size, background: swatchBackground(color, css) }} />;
 }
 
 // ปุ่ม swatch + ช่องพิมพ์ + popover picker (ลอย portal) — ใช้แทน <input type="color"> + ช่อง hex

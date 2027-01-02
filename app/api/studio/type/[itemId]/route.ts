@@ -17,6 +17,7 @@ import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_TABLE, isUuid } from "@/lib/creative
 import { STUDIO_TYPE_TABLE, STUDIO_TYPE_TAG, canTypeAction, cleanWords, typeStyle, type TypeAction } from "@/lib/creative-studio-type";
 import { loadTypeItems } from "@/lib/creative-studio-server";
 import { STUDIO_ELEMENT_TAG, cleanWhat, elementStyle, isElementCategory } from "@/lib/creative-studio-elements";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -34,14 +35,15 @@ const snap = (x: { words: string; style_key: string | null; category?: string | 
   ({ words: x.words, style_key: x.style_key, category: x.category ?? null, starred_at: x.starred_at, asset_id: x.asset_id, deleted_at: x.deleted_at });
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const it = await item(ctx);
-  if (!it) return bad("ไม่พบตัวหนังสือนี้", 404);
+  if (!it) return bad(t("ไม่พบตัวหนังสือนี้", "Lettering not found"), 404);
   let b: Record<string, unknown>;
-  try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  try { b = await request.json(); } catch { return bad(t("ข้อมูลไม่ถูกต้อง", "The data is not valid")); }
   const action = ACTIONS.find((a) => a === b.action);
-  if (!action) return bad("คำสั่งไม่ถูกต้อง");
-  if (!canTypeAction(it, action)) return bad(it.deleted_at ? "ชิ้นนี้อยู่ในถังขยะ — กู้คืนก่อน" : "ทำรายการนี้ไม่ได้ในตอนนี้", 409);
+  if (!action) return bad(t("คำสั่งไม่ถูกต้อง", "The command is not valid"));
+  if (!canTypeAction(it, action)) return bad(it.deleted_at ? t("ชิ้นนี้อยู่ในถังขยะ — กู้คืนก่อน", "This item is in the trash — restore it first") : t("ทำรายการนี้ไม่ได้ในตอนนี้", "This cannot be done right now"), 409);
   const admin = supabaseAdmin();
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = { updated_at: now };
@@ -68,7 +70,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
         width: it.width, height: it.height, status: "active", source: "upload", uploaded_by: me,
         brand_id: (proj as { brand_id: string | null } | null)?.brand_id ?? null, keywords: it.words || null,
       }).select("id").single();
-      if (error || !ins) return bad("เก็บเข้าคลังรูปไม่สำเร็จ กรุณาลองใหม่", 500);
+      if (error || !ins) return bad(t("เก็บเข้าคลังรูปไม่สำเร็จ กรุณาลองใหม่", "Could not save to the image library. Please try again"), 500);
       assetId = (ins as { id: string }).id;
     }
     await attachTags(admin, assetId, [it.kind === "element" ? STUDIO_ELEMENT_TAG : STUDIO_TYPE_TAG]);
@@ -81,7 +83,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   }
 
   const { error } = await admin.from(STUDIO_TYPE_TABLE).update(patch).eq("id", it.id);
-  if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
+  if (error) return bad(t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"), 500);
   const [after] = await loadTypeItems(admin, { ids: [it.id] });
   await writeAuditFor(request, admin, { action: action === "restore" ? "restore" : action === "edit" ? "update" : action, entityType: STUDIO_TYPE_TABLE, entityId: it.id,
     metadata: { project_id: it.project_id, changes: auditDiff(snap(it), snap(after)) } });
@@ -89,23 +91,24 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
 }
 
 export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const hard = new URL(request.url).searchParams.get("hard") === "1";
   const denied = await guardApi(request, hard ? STUDIO_MANAGE : STUDIO_EDIT); if (denied) return denied;
   const it = await item(ctx);
-  if (!it) return bad("ไม่พบตัวหนังสือนี้", 404);
+  if (!it) return bad(t("ไม่พบตัวหนังสือนี้", "Lettering not found"), 404);
   const admin = supabaseAdmin();
   if (hard) {
-    if (!it.deleted_at) return bad("ย้ายเข้าถังขยะก่อน จึงลบถาวรได้", 409);
+    if (!it.deleted_at) return bad(t("ย้ายเข้าถังขยะก่อน จึงลบถาวรได้", "Move it to the trash before deleting permanently"), 409);
     // ไฟล์รูปใน R2 ไม่ลบ — ถ้าเคยเก็บเข้าคลังรูป รูปในคลังยังต้องเปิดได้
     const { error } = await admin.from(STUDIO_TYPE_TABLE).delete().eq("id", it.id);
-    if (error) return bad("ลบไม่สำเร็จ กรุณาลองใหม่", 500);
+    if (error) return bad(t("ลบไม่สำเร็จ กรุณาลองใหม่", "Could not delete. Please try again"), 500);
     await writeAuditFor(request, admin, { action: "delete", entityType: STUDIO_TYPE_TABLE, entityId: it.id, metadata: { project_id: it.project_id, hard: true, before: snap(it), r2_key: it.r2_key } });
     return NextResponse.json({ data: { id: it.id }, error: null });
   }
-  if (it.deleted_at) return bad("ชิ้นนี้อยู่ในถังขยะแล้ว");
+  if (it.deleted_at) return bad(t("ชิ้นนี้อยู่ในถังขยะแล้ว", "This item is already in the trash"));
   const now = new Date().toISOString();
   const { error } = await admin.from(STUDIO_TYPE_TABLE).update({ is_active: false, deleted_at: now, updated_at: now }).eq("id", it.id);
-  if (error) return bad("ลบไม่สำเร็จ กรุณาลองใหม่", 500);
+  if (error) return bad(t("ลบไม่สำเร็จ กรุณาลองใหม่", "Could not delete. Please try again"), 500);
   // ?undo=1 = กดย้อนกลับทันทีหลังสร้าง → เอาออกจากคลังกลางด้วย เฉพาะไฟล์ที่เกิดจากชิ้นนี้เอง (key เดียวกัน) · ลบปกติ = ในคลังกลางยังอยู่
   if (new URL(request.url).searchParams.get("undo") === "1" && it.kind === "element" && it.asset_id)
     await admin.from("assets").update({ status: "trashed", trashed_at: now }).eq("id", it.asset_id).eq("r2_key", it.r2_key);

@@ -13,14 +13,16 @@
  * ใช้คู่กับ copyBlobToClipboard / downloadBlob ใน lib/image-clipboard · ปุ่มกลาง = components/report/save-image-button
  */
 
+import { tr } from "@/lib/lang";
+
 async function toDataUrl(src: string): Promise<string> {
   const res = await fetch(src, { credentials: "same-origin" });
-  if (!res.ok) throw new Error(`โหลดรูปไม่ได้ (${res.status})`);
+  if (!res.ok) throw new Error(tr(`โหลดรูปไม่ได้ (${res.status})`, `Could not load the image (${res.status})`));
   const blob = await res.blob();
   return await new Promise<string>((resolve, reject) => {
     const fr = new FileReader();
     fr.onload = () => resolve(String(fr.result));
-    fr.onerror = () => reject(new Error("อ่านรูปไม่ได้"));
+    fr.onerror = () => reject(new Error(tr("อ่านรูปไม่ได้", "Could not read the image")));
     fr.readAsDataURL(blob);
   });
 }
@@ -63,7 +65,7 @@ async function rasterize(xhtml: string, width: number, height: number, o: Raster
   image.decoding = "sync";
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve();
-    image.onerror = () => reject(new Error("แปลงเป็นรูปไม่สำเร็จ"));
+    image.onerror = () => reject(new Error(tr("แปลงเป็นรูปไม่สำเร็จ", "Could not turn it into an image")));
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   });
 
@@ -71,19 +73,19 @@ async function rasterize(xhtml: string, width: number, height: number, o: Raster
   canvas.width = Math.round(width * o.scale);
   canvas.height = Math.round(height * o.scale);
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("เบราว์เซอร์นี้วาดรูปไม่ได้");
+  if (!ctx) throw new Error(tr("เบราว์เซอร์นี้วาดรูปไม่ได้", "This browser cannot draw the image"));
   ctx.fillStyle = o.background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.scale(o.scale, o.scale);
   ctx.drawImage(image, 0, 0);
   return await new Promise<Blob>((resolve, reject) => {
-    try { canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("แปลงเป็นรูปไม่สำเร็จ"))), o.type, o.quality); }
-    catch { reject(new Error("เบราว์เซอร์นี้ไม่ยอมให้แปลงเป็นรูป (ลองใช้ Chrome)")); }
+    try { canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(tr("แปลงเป็นรูปไม่สำเร็จ", "Could not turn it into an image")))), o.type, o.quality); }
+    catch { reject(new Error(tr("เบราว์เซอร์นี้ไม่ยอมให้แปลงเป็นรูป (ลองใช้ Chrome)", "This browser does not allow turning it into an image (try Chrome)"))); }
   });
 }
 
 export async function htmlToPngBlob(html: string, opts: { width?: number; scale?: number; background?: string } = {}): Promise<Blob> {
-  if (typeof document === "undefined") throw new Error("ใช้ได้เฉพาะในเบราว์เซอร์");
+  if (typeof document === "undefined") throw new Error(tr("ใช้ได้เฉพาะในเบราว์เซอร์", "Works only in a browser"));
   const width = opts.width ?? 960;
   const scale = opts.scale ?? 2;
   const background = opts.background ?? "#ffffff";
@@ -111,7 +113,7 @@ export async function htmlToPngBlob(html: string, opts: { width?: number; scale?
  *   width = ความกว้างกระดาษบนจอ (px) — ใบที่มี min-width กว้างกว่านี้ ใช้ความกว้างจริงของใบ
  */
 export async function htmlDocToImageBlob(docHtml: string, opts: { width?: number; scale?: number; background?: string; type?: "image/png" | "image/jpeg"; quality?: number } = {}): Promise<Blob> {
-  if (typeof document === "undefined") throw new Error("ใช้ได้เฉพาะในเบราว์เซอร์");
+  if (typeof document === "undefined") throw new Error(tr("ใช้ได้เฉพาะในเบราว์เซอร์", "Works only in a browser"));
   const background = opts.background ?? "#ffffff";
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
@@ -122,14 +124,14 @@ export async function htmlDocToImageBlob(docHtml: string, opts: { width?: number
     // srcdoc = โดเมนเดียวกับเว็บ → ลิงก์รูปแบบย่อ (/api/r2-image?…) อ้างเว็บจริงได้ · ไม่รันสคริปต์ในใบ
     await new Promise<void>((resolve) => { frame.onload = () => resolve(); frame.srcdoc = docHtml.replace(/<script\b[\s\S]*?<\/script>/gi, ""); });
     const doc = frame.contentDocument;
-    if (!doc?.documentElement) throw new Error("เปิดเอกสารไม่ได้");
+    if (!doc?.documentElement) throw new Error(tr("เปิดเอกสารไม่ได้", "Could not open the document"));
     await inlineImages(doc);
     await (doc.fonts?.ready ?? Promise.resolve());
     const root = doc.documentElement;
     const width = Math.max(1, Math.ceil(Math.max(root.scrollWidth, doc.body?.scrollWidth ?? 0)));
     const height = Math.max(1, Math.ceil(Math.max(root.scrollHeight, doc.body?.scrollHeight ?? 0)));
     const scale = fitImageScale(width, height, opts.scale ?? 2);
-    if (!scale) throw new Error("ใบยาวเกินจะทำเป็นรูปเดียวได้ — ลองกรองให้น้อยลง หรือใช้บันทึก PDF");
+    if (!scale) throw new Error(tr("ใบยาวเกินจะทำเป็นรูปเดียวได้ — ลองกรองให้น้อยลง หรือใช้บันทึก PDF", "Too long for a single image — filter it down or save as PDF"));
     // ส่วนหัว (<head>) ไม่ต้องวาด · พื้นใบขาว (ไม่งั้นส่วนที่โปร่งใสกลายเป็นดำใน JPG)
     const guard = doc.createElement("style");
     guard.textContent = `head, script { display: none !important; } html { background: ${background}; }`;

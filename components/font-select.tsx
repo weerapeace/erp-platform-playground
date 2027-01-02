@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { tr } from "@/lib/lang";
 
 export interface FontOption {
   value: string;
@@ -58,7 +59,7 @@ export function FontSelect({
   sample = DEFAULT_SAMPLE,
   className,
   title,
-  placeholder = "เลือกฟอนต์",
+  placeholder = tr("เลือกฟอนต์", "Select font"),
   size = "md",
 }: {
   value: string;
@@ -208,13 +209,13 @@ export function FontSelect({
                     setQ(e.target.value);
                     setActive(0);
                   }}
-                  placeholder="ค้นหาฟอนต์…"
+                  placeholder={tr("ค้นหาฟอนต์…", "Search fonts…")}
                   className="w-full h-8 rounded-lg border border-slate-200 px-2.5 text-sm focus:outline-none focus:border-blue-400"
                 />
               </div>
             )}
             <div className="overflow-y-auto py-1">
-              {!shown.length && <p className="px-3 py-4 text-center text-xs text-slate-400">ไม่พบฟอนต์ที่ค้นหา</p>}
+              {!shown.length && <p className="px-3 py-4 text-center text-xs text-slate-400">{tr("ไม่พบฟอนต์ที่ค้นหา", "No matching font")}</p>}
               {shown.map((o, i) => {
                 const head = o.group && o.group !== lastGroup ? o.group : null;
                 lastGroup = o.group;

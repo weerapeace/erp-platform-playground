@@ -14,6 +14,7 @@ import { isTypeKey } from "@/lib/studio-type-art";
 import { cleanPieces, type TplPiece } from "@/lib/studio-tpl-pieces";
 import { cleanSwatches, isSwatchId, type TplSwatch } from "@/lib/studio-tpl-swatches";
 import { cleanElements, type JobElement } from "@/lib/studio-tpl-elements";
+import { tr } from "@/lib/lang";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
 export const PSD_JOBS_TABLE = "studio_psd_jobs";
@@ -102,13 +103,13 @@ const bytesOf = (v: unknown) => (Number(v) > 0 ? Math.round(Number(v)) : null);
 export const ALBUM_MIN = 2, ALBUM_MAX = 10;
 /** แบบแผ่นของอัลบั้ม 1 ขนาด · ผิด = ข้อความบอกเหตุผล */
 function cleanPages(raw: unknown[], size: string): TplPage[] | string {
-  if (raw.length > 12) return `ขนาด ${size} มีแบบแผ่นได้ไม่เกิน 12 แบบ`;
+  if (raw.length > 12) return tr(`ขนาด ${size} มีแบบแผ่นได้ไม่เกิน 12 แบบ`, `Size ${size} can have up to 12 page designs`);
   const out: TplPage[] = [];
   for (const it of raw) {
     const r = (it ?? {}) as Record<string, unknown>, key = sizeKey(r.key), slots = cleanSlots(r.slots);
-    if (!key || out.some((x) => x.key === key)) return `ขนาด ${size} มีรหัสแผ่นไม่ถูกต้องหรือซ้ำกัน`;
-    if (!isDriveId(r.psd_file_id)) return `ขนาด ${size} แผ่น ${key} ยังไม่มีไฟล์ PSD ใน Google Drive`;
-    if (!slots.length) return `ขนาด ${size} แผ่น ${key} ไม่มีช่องรูป`;
+    if (!key || out.some((x) => x.key === key)) return tr(`ขนาด ${size} มีรหัสแผ่นไม่ถูกต้องหรือซ้ำกัน`, `Size ${size} has page codes that are not valid or repeated`);
+    if (!isDriveId(r.psd_file_id)) return tr(`ขนาด ${size} แผ่น ${key} ยังไม่มีไฟล์ PSD ใน Google Drive`, `Size ${size}, page ${key} has no PSD in Google Drive yet`);
+    if (!slots.length) return tr(`ขนาด ${size} แผ่น ${key} ไม่มีช่องรูป`, `Size ${size}, page ${key} has no photo slot`);
     out.push({ key, label: s(r.label, 60) || key, label_en: s(r.label_en, 60), psd_file_id: r.psd_file_id, psd_bytes: bytesOf(r.psd_bytes), cover_key: isTplKey(r.cover_key) ? r.cover_key : null, preview_key: isTplKey(r.preview_key) ? r.preview_key : null, slots, texts: cleanTexts(r.texts), color: cleanHex(r.color) });
   }
   return out;
@@ -116,26 +117,26 @@ function cleanPages(raw: unknown[], size: string): TplPage[] | string {
 
 /** ขนาดของเทมเพลตที่ส่งเข้ามา · ผิด = บอกเป็นภาษาคน */
 export function cleanTplSizes(raw: unknown): { ok: true; sizes: TplSize[] } | { ok: false; error: string } {
-  if (!Array.isArray(raw) || !raw.length) return { ok: false, error: "เทมเพลตต้องมีอย่างน้อย 1 ขนาด" };
-  if (raw.length > 6) return { ok: false, error: "เทมเพลตมีได้ไม่เกิน 6 ขนาด" };
+  if (!Array.isArray(raw) || !raw.length) return { ok: false, error: tr("เทมเพลตต้องมีอย่างน้อย 1 ขนาด", "A template needs at least 1 size") };
+  if (raw.length > 6) return { ok: false, error: tr("เทมเพลตมีได้ไม่เกิน 6 ขนาด", "A template can have up to 6 sizes") };
   const out: TplSize[] = [];
   for (const it of raw) {
     const r = (it ?? {}) as Record<string, unknown>, key = sizeKey(r.key);
     const w = Math.round(Number(r.w)), h = Math.round(Number(r.h));
-    if (!key || out.some((x) => x.key === key)) return { ok: false, error: "รหัสขนาดไม่ถูกต้องหรือซ้ำกัน" };
-    if (!(w >= 200 && w <= 10000 && h >= 200 && h <= 10000)) return { ok: false, error: `ขนาด ${key} ต้องกว้าง/สูง 200–10000 px` };
-    if (!isDriveId(r.psd_file_id)) return { ok: false, error: `ขนาด ${key} ยังไม่มีไฟล์ PSD ใน Google Drive` };
+    if (!key || out.some((x) => x.key === key)) return { ok: false, error: tr("รหัสขนาดไม่ถูกต้องหรือซ้ำกัน", "Size codes are not valid or repeated") };
+    if (!(w >= 200 && w <= 10000 && h >= 200 && h <= 10000)) return { ok: false, error: tr(`ขนาด ${key} ต้องกว้าง/สูง 200–10000 px`, `Size ${key} must be 200–10000 px wide and high`) };
+    if (!isDriveId(r.psd_file_id)) return { ok: false, error: tr(`ขนาด ${key} ยังไม่มีไฟล์ PSD ใน Google Drive`, `Size ${key} has no PSD in Google Drive yet`) };
     const pages = Array.isArray(r.pages) && r.pages.length ? cleanPages(r.pages, key) : null;
     if (typeof pages === "string") return { ok: false, error: pages };
     const slots = pages ? [] : cleanSlots(r.slots), pieces = pages ? [] : cleanPieces(r.pieces, slots.map((x) => x.n)), swatches = pages ? [] : cleanSwatches(r.swatches), texts = pages ? [] : cleanTexts(r.texts);
-    if (!pages && !slots.length) return { ok: false, error: `ขนาด ${key} ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])` };
+    if (!pages && !slots.length) return { ok: false, error: tr(`ขนาด ${key} ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])`, `Size ${key} has no photo slot (layer named [รูป 1])`) };
     out.push({
       key, label: s(r.label, 40) || key, w, h, psd_file_id: r.psd_file_id, psd_bytes: bytesOf(r.psd_bytes),
       cover_key: isTplKey(r.cover_key) ? r.cover_key : null, preview_key: isTplKey(r.preview_key) ? r.preview_key : null,
       slots, texts, color: cleanHex(r.color), fonts: (Array.isArray(r.fonts) ? r.fonts : []).map((f) => s(f, 80)).filter(Boolean).slice(0, 20), ...(pages ? { pages } : {}), ...(pieces.length ? { pieces } : {}), ...(swatches.length ? { swatches } : {}),
     });
   }
-  if (out.some((x) => !!x.pages !== !!out[0].pages)) return { ok: false, error: "ทุกขนาดต้องเป็นอัลบั้มเหมือนกัน หรือเป็นแผ่นเดียวเหมือนกัน" };
+  if (out.some((x) => !!x.pages !== !!out[0].pages)) return { ok: false, error: tr("ทุกขนาดต้องเป็นอัลบั้มเหมือนกัน หรือเป็นแผ่นเดียวเหมือนกัน", "Every size must be an album, or every size must be a single page") };
   return { ok: true, sizes: out };
 }
 
@@ -147,7 +148,7 @@ export function cleanLesson(raw: unknown): TplLesson[] {
 /** ชื่อ/โน้ต/บทเรียน ที่ผู้ใช้แก้ได้ (ส่งมาเฉพาะช่องที่แก้) */
 export function cleanTplEdit(body: Record<string, unknown>): { ok: true; patch: Record<string, unknown> } | { ok: false; error: string } {
   const p: Record<string, unknown> = {};
-  if ("name" in body) { const n = s(body.name, 80); if (!n) return { ok: false, error: "ใส่ชื่อเทมเพลตก่อน" }; p.name = n; }
+  if ("name" in body) { const n = s(body.name, 80); if (!n) return { ok: false, error: tr("ใส่ชื่อเทมเพลตก่อน", "Name the template first") }; p.name = n; }
   if ("name_en" in body) p.name_en = s(body.name_en, 80) || null;
   if ("note" in body) p.note = s(body.note, 500) || null;
   if ("note_en" in body) p.note_en = s(body.note_en, 500) || null;
@@ -159,9 +160,9 @@ export type JobInput = { title: string; project_id: string | null; size_key: str
 /** ตรวจงานก่อนเข้าคิว: รูปครบทุกช่อง · เก็บเฉพาะคำที่ต่างจากแบบ · สีต้องเป็นรหัสสี */
 export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTemplate, "name" | "sizes">, safeKey: (k: string) => boolean): { ok: true; input: JobInput } | { ok: false; error: string } {
   const size = tpl.sizes.find((z) => z.key === body.size_key);
-  if (!size) return { ok: false, error: "เลือกขนาดก่อน" };
+  if (!size) return { ok: false, error: tr("เลือกขนาดก่อน", "Pick a size first") };
   const head = { title: s(body.title, 80) || tpl.name, project_id: isUuid(body.project_id) ? body.project_id : null, size_key: size.key };
-  if (body.color != null && body.color !== "" && !cleanHex(body.color)) return { ok: false, error: "รหัสสีไม่ถูกต้อง" };
+  if (body.color != null && body.color !== "" && !cleanHex(body.color)) return { ok: false, error: tr("รหัสสีไม่ถูกต้อง", "The colour code is not valid") };
   const color = cleanHex(body.color);
   if (size.pages) {
     const a = cleanAlbum(body, size.pages, safeKey);
@@ -171,8 +172,8 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
   for (const sl of size.slots) {
     const p = rawP[sl.n] as Record<string, unknown> | undefined, key = s(p?.key, 400);
     if (!key && sl.opt) continue;
-    if (!key) return { ok: false, error: `ยังไม่ได้ใส่${sl.th}` };
-    if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: `${sl.th} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง` };
+    if (!key) return { ok: false, error: tr(`ยังไม่ได้ใส่${sl.th}`, `${sl.en || sl.th} is still empty`) };
+    if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: tr(`${sl.th} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง`, `${sl.en || sl.th} cannot be used. Pick another image from the library`) };
     const rk = s(p?.raw, 400);
     photos[sl.n] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}), ...cleanFxPart(p, safeKey) };
   }
@@ -191,18 +192,18 @@ export const wordId = (uid: string, textId: string) => `${isSharedText(textId) ?
 const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : undefined);
 function cleanAlbum(body: Record<string, unknown>, types: TplPage[], safeKey: (k: string) => boolean): { ok: true; v: Pick<JobInput, "pages" | "photos" | "words"> } | { ok: false; error: string } {
   const raw = Array.isArray(body.pages) ? (body.pages as Record<string, unknown>[]) : [], pages: JobPage[] = [];
-  if (raw.length < ALBUM_MIN || raw.length > ALBUM_MAX) return { ok: false, error: `อัลบั้มต้องมี ${ALBUM_MIN}–${ALBUM_MAX} แผ่น` };
+  if (raw.length < ALBUM_MIN || raw.length > ALBUM_MAX) return { ok: false, error: tr(`อัลบั้มต้องมี ${ALBUM_MIN}–${ALBUM_MAX} แผ่น`, `An album needs ${ALBUM_MIN}–${ALBUM_MAX} pages`) };
   const rawP = (body.photos ?? {}) as Record<string, unknown>, rawW = (body.words ?? {}) as Record<string, unknown>;
   const photos: Record<string, JobPhoto> = {}, words: Record<string, string> = {};
   for (let i = 0; i < raw.length; i++) {
     const uid = s(raw[i]?.uid, 12), type = types.find((x) => x.key === raw[i]?.page);
-    if (!/^[a-z0-9]{1,12}$/.test(uid) || pages.some((p) => p.uid === uid)) return { ok: false, error: "รหัสแผ่นไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง" };
-    if (!type) return { ok: false, error: `แผ่น ${i + 1} ใช้แบบที่ไม่มีในขนาดนี้` };
+    if (!/^[a-z0-9]{1,12}$/.test(uid) || pages.some((p) => p.uid === uid)) return { ok: false, error: tr("รหัสแผ่นไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง", "The page code is not valid. Reload the page and try again") };
+    if (!type) return { ok: false, error: tr(`แผ่น ${i + 1} ใช้แบบที่ไม่มีในขนาดนี้`, `Page ${i + 1} uses a design this size does not have`) };
     pages.push({ uid, page: type.key });
     for (const sl of type.slots) {
-      const p = rawP[photoId(uid, sl.n)] as Record<string, unknown> | undefined, key = s(p?.key, 400), at = `แผ่น ${i + 1} ${sl.th}`;
-      if (!key) return { ok: false, error: `ยังไม่ได้ใส่รูป ${at}` };
-      if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: `รูป ${at} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง` };
+      const p = rawP[photoId(uid, sl.n)] as Record<string, unknown> | undefined, key = s(p?.key, 400), at = tr(`แผ่น ${i + 1} ${sl.th}`, `page ${i + 1}, ${sl.en || sl.th}`);
+      if (!key) return { ok: false, error: tr(`ยังไม่ได้ใส่รูป ${at}`, `Photo missing: ${at}`) };
+      if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: tr(`รูป ${at} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง`, `Photo cannot be used: ${at}. Pick another image from the library`) };
       const rk = s(p?.raw, 400), blur = num(p?.blur, 0, 100), zoom = num(p?.zoom, 50, 120);
       photos[photoId(uid, sl.n)] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}), ...(blur !== undefined ? { blur } : {}), ...(zoom !== undefined ? { zoom } : {}), ...cleanFxPart(p, safeKey) };
     }

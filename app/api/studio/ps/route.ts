@@ -12,6 +12,7 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
 import { STUDIO_EDIT, STUDIO_VIEW } from "@/lib/creative-studio";
 import { loadPsJobs } from "@/lib/creative-studio-server";
+import { reqLang } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -35,5 +36,5 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       apiCan(request, STUDIO_EDIT),
     ]);
     return NextResponse.json({ data, me, can: { edit }, error: null });
-  } catch (e) { return NextResponse.json({ data: null, error: friendlyDbError((e as Error).message) }, { status: 500 }); }
+  } catch (e) { return NextResponse.json({ data: null, error: friendlyDbError((e as Error).message, reqLang(request)) }, { status: 500 }); }
 }

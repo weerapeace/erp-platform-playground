@@ -15,6 +15,7 @@ import { scoreRow, tokenize } from "@/lib/search-score";
 /** แหล่งของรูปภายใน Parent — ใช้ทำป้าย/ปุ่มกรองย่อย */
 export type ParentImageGroup = "parent" | "sku" | "description";
 export const PARENT_IMAGE_GROUP_LABEL: Record<ParentImageGroup, string> = { parent: "รูป Parent", sku: "รูป SKU ลูก", description: "รูป Description" };
+export const PARENT_IMAGE_GROUP_LABEL_EN: Record<ParentImageGroup, string> = { parent: "Parent images", sku: "Child SKU images", description: "Description images" };
 
 /** รูปที่ยังไม่อยู่ในคลัง (มีแค่ในแกลเลอรีสินค้า) ใช้ id ขึ้นต้นนี้ */
 export const PARENT_ATT_PREFIX = "att:";

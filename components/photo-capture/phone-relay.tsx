@@ -11,6 +11,7 @@ import { ERPModal } from "@/components/modal";
 import { QrCode } from "@/components/qr-code";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 
 const newToken = () => {
   const a = new Uint8Array(16);
@@ -45,7 +46,7 @@ export function PhoneRelayModal({ open, onClose, onFiles, zIndex }: { open: bool
           onFilesRef.current([new File([blob], name, { type: blob.type || "image/jpeg" })]);
         }
         setErr("");
-      } catch { if (alive) setErr("เชื่อมต่อไม่ได้ชั่วคราว — กำลังลองใหม่"); }
+      } catch { if (alive) setErr(tr("เชื่อมต่อไม่ได้ชั่วคราว — กำลังลองใหม่", "Connection lost for a moment — trying again")); }
     };
     const t = setInterval(() => void poll(), 2000);
     return () => { alive = false; clearInterval(t); };
@@ -53,16 +54,16 @@ export function PhoneRelayModal({ open, onClose, onFiles, zIndex }: { open: bool
 
   const url = token && typeof window !== "undefined" ? `${window.location.origin}/photo-relay/${token}` : "";
   return (
-    <ERPModal open={open} onClose={onClose} title="ถ่ายจากมือถือ" size="sm" zIndex={zIndex}
-      description="สแกน QR ด้วยกล้องมือถือ → ถ่ายรูป → กดส่ง รูปจะเด้งมาที่จอนี้เอง (มือถือต้องล็อกอินระบบไว้)">
+    <ERPModal open={open} onClose={onClose} title={tr("ถ่ายจากมือถือ", "Use phone camera")} size="sm" zIndex={zIndex}
+      description={tr("สแกน QR ด้วยกล้องมือถือ → ถ่ายรูป → กดส่ง รูปจะเด้งมาที่จอนี้เอง (มือถือต้องล็อกอินระบบไว้)", "Scan the QR with your phone → take photos → press send; they appear on this screen (the phone must be signed in)")}>
       <div className="flex flex-col items-center gap-3 py-2 text-center">
         {url ? <QrCode text={url} size={200} /> : <div className="h-[200px] w-[200px] animate-pulse rounded-lg bg-slate-100" />}
         <div className="flex items-center gap-2 text-sm text-slate-600">
           <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-          {got > 0 ? `ได้รับแล้ว ${got} รูป — ถ่ายต่อได้ หรือปิดหน้าต่างนี้` : "รอรูปจากมือถือ…"}
+          {got > 0 ? tr(`ได้รับแล้ว ${got} รูป — ถ่ายต่อได้ หรือปิดหน้าต่างนี้`, `${got} photo(s) received — take more, or close this window`) : tr("รอรูปจากมือถือ…", "Waiting for photos from the phone…")}
         </div>
         {err && <div className="text-[12px] text-amber-700">{err}</div>}
-        <div className="flex items-center gap-1 text-[11.5px] text-slate-400"><Icon name="lock" /> ลิงก์ใช้ได้เฉพาะตอนหน้าต่างนี้เปิดอยู่ · รูปพักชั่วคราวแล้วลบทันที</div>
+        <div className="flex items-center gap-1 text-[11.5px] text-slate-400"><Icon name="lock" /> {tr("ลิงก์ใช้ได้เฉพาะตอนหน้าต่างนี้เปิดอยู่ · รูปพักชั่วคราวแล้วลบทันที", "The link works only while this window is open · photos are held briefly and then deleted")}</div>
       </div>
     </ERPModal>
   );

@@ -15,6 +15,7 @@
  */
 import { useRef, useState, type CSSProperties } from "react";
 import { getLayoutPref, setLayoutPref } from "@/lib/modal-layout-pref";
+import { tr } from "@/lib/lang";
 
 export const SPLIT_HANDLE_W = 14;
 
@@ -66,14 +67,14 @@ export function useSplitWidth(prefKey: string, opts: { min: number; reserve: num
 }
 
 /** เส้นแบ่งแนวตั้ง (ซ่อนบนจอเล็ก — ส่ง className กำหนดเองได้ เช่น "hidden xl:flex") */
-export function SplitHandle({ split, className = "hidden lg:flex", label = "ปรับความกว้างพรีวิว", title }: { split: SplitWidth; className?: string; label?: string; /** ข้อความเมื่อชี้ (ไม่ส่ง = "ลากเพื่อ{label} · ดับเบิลคลิก = ค่าเริ่ม") — ส่งเองเมื่อต้องการ 2 ภาษา */ title?: string }) {
+export function SplitHandle({ split, className = "hidden lg:flex", label = tr("ปรับความกว้างพรีวิว", "Resize preview"), title }: { split: SplitWidth; className?: string; label?: string; /** ข้อความเมื่อชี้ (ไม่ส่ง = "ลากเพื่อ{label} · ดับเบิลคลิก = ค่าเริ่ม") — ส่งเองเมื่อต้องการ 2 ภาษา */ title?: string }) {
   const dragRef = useRef(false); // อ่านใน pointermove ได้ทันที (state อัปเดตไม่ทันระหว่างลากเร็ว)
   return (
     <div
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      title={title ?? `ลากเพื่อ${label} · ดับเบิลคลิก = ค่าเริ่ม`}
+      title={title ?? tr(`ลากเพื่อ${label} · ดับเบิลคลิก = ค่าเริ่ม`, `Drag to ${label.charAt(0).toLowerCase() + label.slice(1)} · double-click = default`)}
       className={`group ${className} cursor-col-resize select-none items-center justify-center self-stretch`}
       style={{ touchAction: "none" }}
       onPointerDown={(e) => {

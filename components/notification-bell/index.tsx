@@ -8,6 +8,8 @@ import { goAppLink } from "@/lib/open-param";
 import type { Notification } from "@/app/api/notifications/route";
 import { useNotificationFeed } from "./feed";
 import { NotifCornerPopup, StyledNotifCard, notifStyleOf } from "./styled";
+import { tr } from "@/lib/lang";
+import { useT } from "@/components/i18n";
 
 // ---- Event type → icon ----
 const EVENT_ICON: Record<string, string> = {
@@ -19,14 +21,15 @@ const EVENT_ICON: Record<string, string> = {
 
 export function relTime(iso: string): string {
   const diff = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (diff < 60)    return "เมื่อสักครู่";
-  if (diff < 3600)  return `${Math.floor(diff/60)} นาทีที่แล้ว`;
-  if (diff < 86400) return `${Math.floor(diff/3600)} ชม.ที่แล้ว`;
-  if (diff < 86400*7) return `${Math.floor(diff/86400)} วันที่แล้ว`;
-  return new Date(iso).toLocaleDateString("th-TH", { day:"numeric", month:"short" });
+  if (diff < 60)    return tr("เมื่อสักครู่", "Just now");
+  if (diff < 3600)  return tr(`${Math.floor(diff/60)} นาทีที่แล้ว`, `${Math.floor(diff/60)} min ago`);
+  if (diff < 86400) return tr(`${Math.floor(diff/3600)} ชม.ที่แล้ว`, `${Math.floor(diff/3600)} hr ago`);
+  if (diff < 86400*7) return tr(`${Math.floor(diff/86400)} วันที่แล้ว`, `${Math.floor(diff/86400)} days ago`);
+  return new Date(iso).toLocaleDateString(tr("th-TH", "en-GB"), { day:"numeric", month:"short" });
 }
 
 export function NotificationBell() {
+  useT();   // อยู่บนแถบตลอด — วาดใหม่เมื่อรู้ภาษาของผู้ใช้ (ข้อความข้างในใช้ tr)
   const { user } = useAuth();
   const router = useRouter();
   // ข้อมูลจากตัวดึงกลาง (ถามทุก 30 วิเฉพาะตอนแท็บเปิด · ใช้ร่วมกับการ์ดแจ้งเตือนลอย ไม่ยิงซ้ำ)
@@ -69,7 +72,7 @@ export function NotificationBell() {
     <div className="relative" ref={boxRef}>
       {/* รอบ 4: แจ้งเตือนที่กฎตั้ง "เด้งมุมจอ" (ใช้ข้อมูลชุดเดียวกัน ไม่ยิงเพิ่ม) */}
       <NotifCornerPopup uid={user.id} items={items} onOpen={markRead} onAck={(n) => void markReadFeed(n)} />
-      <button onClick={() => setOpen(o => !o)} aria-label="การแจ้งเตือน" data-tm-bell-btn="" data-tm-new={unread > 0 ? "1" : undefined}
+      <button onClick={() => setOpen(o => !o)} aria-label={tr("การแจ้งเตือน", "Notifications")} data-tm-bell-btn="" data-tm-new={unread > 0 ? "1" : undefined}
         className="relative w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 transition-colors">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
           className="text-slate-600" data-tm-bell="" data-tm-new={unread > 0 ? "1" : undefined}>
@@ -86,20 +89,20 @@ export function NotificationBell() {
       {open && (
         <div className={`absolute right-0 z-40 w-96 bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden ${openUp ? "bottom-full mb-2" : "top-full mt-2"}`}>
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 bg-slate-50">
-            <h3 className="text-sm font-semibold text-slate-800">การแจ้งเตือน</h3>
+            <h3 className="text-sm font-semibold text-slate-800">{tr("การแจ้งเตือน", "Notifications")}</h3>
             {unread > 0 && (
               <button onClick={markAllRead}
-                className="text-xs text-blue-600 hover:underline">อ่านทั้งหมด</button>
+                className="text-xs text-blue-600 hover:underline">{tr("อ่านทั้งหมด", "Mark all as read")}</button>
             )}
           </div>
 
           <div className="max-h-96 overflow-y-auto">
             {loading && items.length === 0 ? (
-              <div className="px-4 py-8 text-center text-sm text-slate-400">กำลังโหลด...</div>
+              <div className="px-4 py-8 text-center text-sm text-slate-400">{tr("กำลังโหลด...", "Loading...")}</div>
             ) : items.length === 0 ? (
               <div className="px-4 py-12 text-center">
                 <div className="text-3xl mb-2 opacity-30">🔔</div>
-                <p className="text-sm text-slate-400">ยังไม่มีการแจ้งเตือน</p>
+                <p className="text-sm text-slate-400">{tr("ยังไม่มีการแจ้งเตือน", "No notifications yet")}</p>
               </div>
             ) : (
               items.map(n => {
@@ -133,9 +136,9 @@ export function NotificationBell() {
 
           <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
             <Link href="/dashboard" onClick={() => setOpen(false)}
-              className="text-xs font-medium text-blue-600 hover:underline">ดูงานทั้งหมด →</Link>
-            <Link href="/notify" onClick={() => setOpen(false)} title="ติดตั้งแอปแจ้งเตือนบนมือถือ · เด้งเตือนเข้าเครื่อง"
-              className="text-xs font-medium text-slate-500 hover:text-blue-600 hover:underline">📱 แอปแจ้งเตือนบนมือถือ</Link>
+              className="text-xs font-medium text-blue-600 hover:underline">{tr("ดูงานทั้งหมด →", "See all tasks →")}</Link>
+            <Link href="/notify" onClick={() => setOpen(false)} title={tr("ติดตั้งแอปแจ้งเตือนบนมือถือ · เด้งเตือนเข้าเครื่อง", "Install the notification app on your phone · alerts go to the device")}
+              className="text-xs font-medium text-slate-500 hover:text-blue-600 hover:underline">{tr("📱 แอปแจ้งเตือนบนมือถือ", "📱 Phone notification app")}</Link>
           </div>
         </div>
       )}

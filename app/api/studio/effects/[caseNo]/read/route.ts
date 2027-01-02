@@ -17,6 +17,7 @@ import { STUDIO_EDIT, STUDIO_MANAGE } from "@/lib/creative-studio";
 import { READ_ASK, STUDIO_COMPARE_MODELS, STUDIO_READ_KEY, normalizeResult, readSystemPrompt, snapFonts } from "@/lib/creative-studio-refs";
 import { EFFECT_CASES_TABLE, EFFECT_READS_TABLE, autoScore, effectCase } from "@/lib/creative-studio-effects";
 import { libraryFonts, loadEffects, studioReadModel, studioReadPerCallThb } from "@/lib/creative-studio-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,23 +26,24 @@ export const maxDuration = 90;
 const bad = (error: string, status = 400, extra: Record<string, unknown> = {}) => NextResponse.json({ data: null, error, ...extra }, { status });
 
 export async function POST(request: NextRequest, ctx: { params: Promise<{ caseNo: string }> }): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const n = Number((await ctx.params).caseNo);
   const c = effectCase(n);
-  if (!c) return bad("ไม่พบข้อนี้", 404);
+  if (!c) return bad(t("ไม่พบข้อนี้", "Test case not found"), 404);
   let b: { model?: unknown; force?: unknown } = {};
   try { b = await request.json(); } catch { /* ค่าเริ่ม */ }
   const admin = supabaseAdmin();
   const { data: row } = await admin.from(EFFECT_CASES_TABLE).select("asset_id").eq("case_no", n).maybeSingle();
   const assetId = (row as { asset_id: string | null } | null)?.asset_id;
-  if (!assetId) return bad("ข้อนี้ยังไม่มีรูปตัวอย่าง — ใส่รูปก่อน");
+  if (!assetId) return bad(t("ข้อนี้ยังไม่มีรูปตัวอย่าง — ใส่รูปก่อน", "This case has no sample image yet — add one first"));
 
   const def = await studioReadModel();
   const model = typeof b.model === "string" && b.model ? b.model : def;
   const canSeeCost = await apiCan(request, "admin.paid_services");
   if (model !== def) {
-    if (!(STUDIO_COMPARE_MODELS as readonly string[]).includes(model)) return bad("รุ่นนี้ยังไม่เปิดให้เทียบ");
-    if (!canSeeCost && !(await apiCan(request, STUDIO_MANAGE))) return bad("เทียบรุ่นได้เฉพาะผู้ดูแลสตูดิโอ", 403);
+    if (!(STUDIO_COMPARE_MODELS as readonly string[]).includes(model)) return bad(t("รุ่นนี้ยังไม่เปิดให้เทียบ", "This model is not open for comparison yet"));
+    if (!canSeeCost && !(await apiCan(request, STUDIO_MANAGE))) return bad(t("เทียบรุ่นได้เฉพาะผู้ดูแลสตูดิโอ", "Only Studio admins can compare models"), 403);
   }
   const hide = <T extends { cost_thb: number | null }>(r: T): T => (canSeeCost ? r : { ...r, cost_thb: null });
 
@@ -54,11 +56,11 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ caseNo
     }
   }
 
-  if (!openAiKey()) return bad("ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY");
+  if (!openAiKey()) return bad(t("ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY", "AI is not set up — an admin must add OPENAI_API_KEY"));
   const { data: asset } = await admin.from("assets").select("r2_key").eq("id", assetId).maybeSingle();
   const key = (asset as { r2_key: string } | null)?.r2_key;
   const urls = key ? await imagesToDataUrls([key]) : [];
-  if (!urls.length) return bad("อ่านไฟล์รูปไม่ได้ — ลองเปลี่ยนรูปใหม่");
+  if (!urls.length) return bad(t("อ่านไฟล์รูปไม่ได้ — ลองเปลี่ยนรูปใหม่", "Could not read the image file — try another image"));
   try {
     const lib = await libraryFonts(admin);
     const raw = await aiChat(STUDIO_READ_KEY, readSystemPrompt(lib.names), [{ type: "text", text: READ_ASK }, ...imageParts(urls, "high")], 2400, model, { request });
@@ -70,7 +72,7 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ caseNo
     const { data: ins, error } = await admin.from(EFFECT_READS_TABLE).insert({
       case_no: n, asset_id: assetId, model, result, cost_thb: cost, auto_pass: score.pass, hits: score.hits, created_by: uid,
     }).select("id").single();
-    if (error || !ins) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่");
+    if (error || !ins) return bad(t("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", "Could not save the result. Please try again"));
     const id = (ins as { id: string }).id;
     await writeAuditFor(request, admin, { action: "ai_effect_read", entityType: EFFECT_READS_TABLE, entityId: id, metadata: { case_no: n, model, est_thb: cost, auto_pass: score.pass, hits: score.hits } });
     const r = (await loadEffects(admin, { readIds: [id] })).reads[0];
@@ -78,6 +80,6 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ caseNo
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) return bad(e.message, 409, { prompt_mode: true });
     console.error("[studio/effects/read]", e);
-    return bad("AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่", 502);
+    return bad(t("AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่", "The AI could not read the image. Please try again"), 502);
   }
 }

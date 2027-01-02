@@ -26,6 +26,8 @@ import {
 } from "@/lib/creative-studio-ps";
 import { loadBrandFonts } from "@/lib/brand-fonts-server";
 import { loadPsJobs } from "@/lib/creative-studio-server";
+import { reqT, reqLang } from "@/lib/lang-server";
+import { runInLang } from "@/lib/lang";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -43,11 +45,12 @@ async function load(ctx: Ctx) {
 const one = async (id: string) => (await loadPsJobs(supabaseAdmin(), { ids: [id] }))[0] ?? null;
 
 export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const r = await load(ctx);
-  if (!r) return bad("ไม่พบงานนี้", 404);
+  if (!r) return bad(t("ไม่พบงานนี้", "Job not found"), 404);
   const job = await one(r.id);
-  if (!job) return bad("ไม่พบงานนี้", 404);
+  if (!job) return bad(t("ไม่พบงานนี้", "Job not found"), 404);
   const doc = cleanDoc(r.before.doc_snapshot);
   // รอบ 5: ฟอนต์แบรนด์ที่ตั้งชื่อ Photoshop ไว้ → ใช้ฟอนต์จริงแทน Kanit
   const upIds = [...new Set(doc.els.map((e) => (e.kind === "text" ? e.style?.font ?? "" : "")).filter((f) => f.startsWith("upload:")).map((f) => f.slice(7)))];
@@ -58,13 +61,14 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const r = await load(ctx);
-  if (!r) return bad("ไม่พบงานนี้", 404);
+  if (!r) return bad(t("ไม่พบงานนี้", "Job not found"), 404);
   let body: Record<string, unknown>;
-  try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  try { body = await request.json(); } catch { return bad(t("ข้อมูลที่ส่งมาไม่ถูกต้อง", "The data sent is not valid")); }
   const action = String(body.action ?? "") as PsAction;
-  if (!ACTIONS.includes(action)) return bad("ไม่รู้จักคำสั่งนี้");
+  if (!ACTIONS.includes(action)) return bad(t("ไม่รู้จักคำสั่งนี้", "Unknown command"));
   const admin = supabaseAdmin();
   const now = new Date().toISOString();
   let uid: string | null = null;
@@ -74,15 +78,15 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   if (action === "restore") {
     if (!r.before.is_active) {
       const { error } = await admin.from(STUDIO_PS_TABLE).update({ is_active: true, deleted_at: null, updated_at: now }).eq("id", r.id);
-      if (error) return bad(friendlyDbError(error.message));
+      if (error) return bad(friendlyDbError(error.message, reqLang(request)));
       await writeAuditFor(request, admin, { action: "restore", entityType: STUDIO_PS_TABLE, entityId: r.id, metadata: meta });
     }
     return NextResponse.json({ data: await one(r.id), error: null });
   }
-  if (!r.before.is_active) return bad("งานนี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+  if (!r.before.is_active) return bad(t("งานนี้อยู่ในถังขยะ — กู้คืนก่อน", "This job is in the trash — restore it first"), 409);
   const status = (isPsJobStatus(r.before.status) ? r.before.status : "queued") as PsJobStatus;
   // รับต่อได้: งานค้างเกิน 20 นาที หรือคนเดิมกดสร้างใหม่ (Photoshop ปิดกลางคัน)
-  const ok = canPsAction(status, action, { staleBuilding: isStaleBuilding(status, r.before.claimed_at as string | null) || (!!uid && r.before.claimed_by === uid) });
+  const ok = runInLang(reqLang(request), () => canPsAction(status, action, { staleBuilding: isStaleBuilding(status, r.before.claimed_at as string | null) || (!!uid && r.before.claimed_by === uid) }));
   if (!ok.ok) return bad(ok.error, 409);
 
   const patch: Record<string, unknown> = { status: ok.to };
@@ -90,28 +94,28 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     Object.assign(patch, { claimed_by: uid, claimed_at: now, machine: cleanMachine(body.machine), error: null });
   } else if (action === "done") {
     const fileId = String(body.psd_file_id ?? "");
-    if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) return bad("ไม่พบไฟล์ PSD ที่อัปขึ้น Drive");
+    if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) return bad(t("ไม่พบไฟล์ PSD ที่อัปขึ้น Drive", "The PSD uploaded to Drive was not found"));
     const meta2 = await driveFileMeta(fileId).catch(() => null);
-    if (!meta2) return bad("ไม่พบไฟล์ PSD ใน Drive — ลองบันทึกกลับใหม่อีกครั้ง", 404);
+    if (!meta2) return bad(t("ไม่พบไฟล์ PSD ใน Drive — ลองบันทึกกลับใหม่อีกครั้ง", "PSD not found in Drive — try saving it back again"), 404);
     Object.assign(patch, {
       psd_file_id: fileId, psd_link: `https://drive.google.com/file/d/${fileId}/view`, psd_bytes: meta2.size ?? null,
       fonts_missing: cleanFontList(body.fonts_missing ?? r.before.fonts_missing), error: null,
     });
   } else if (action === "fail") {
-    const msg = String(body.error ?? "").trim().slice(0, 300) || "สร้าง PSD ไม่สำเร็จ";
+    const msg = String(body.error ?? "").trim().slice(0, 300) || t("สร้าง PSD ไม่สำเร็จ", "Could not create the PSD");
     Object.assign(patch, { error: msg, ...(body.fonts_missing ? { fonts_missing: cleanFontList(body.fonts_missing) } : {}) });
   } else if (action === "png") {
     const aid = String(body.png_asset_id ?? "");
-    if (!isUuid(aid)) return bad("ไม่พบรูป PNG ที่อัปขึ้นคลัง");
+    if (!isUuid(aid)) return bad(t("ไม่พบรูป PNG ที่อัปขึ้นคลัง", "The PNG uploaded to the library was not found"));
     const { data: a } = await admin.from("assets").select("id, r2_key").eq("id", aid).maybeSingle();
     const asset = a as { id: string; r2_key: string | null } | null;
-    if (!asset?.r2_key) return bad("ไม่พบรูป PNG ในคลัง", 404);
+    if (!asset?.r2_key) return bad(t("ไม่พบรูป PNG ในคลัง", "PNG not found in the library"), 404);
     Object.assign(patch, { png_asset_id: asset.id, png_url: asset.r2_key, png_at: now });
   } else if (action === "requeue") {
     Object.assign(patch, { claimed_by: null, claimed_at: null, machine: null, error: null });
   }
   const { error } = await admin.from(STUDIO_PS_TABLE).update({ ...patch, updated_at: now }).eq("id", r.id);
-  if (error) return bad(friendlyDbError(error.message));
+  if (error) return bad(friendlyDbError(error.message, reqLang(request)));
   await writeAuditFor(request, admin, {
     action: action === "done" ? "update" : action, entityType: STUDIO_PS_TABLE, entityId: r.id,
     metadata: { ...meta, ps_action: action, ...auditChangeMeta(r.before, patch) },
@@ -120,16 +124,17 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
 }
 
 export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const r = await load(ctx);
-  if (!r) return bad("ไม่พบงานนี้", 404);
+  if (!r) return bad(t("ไม่พบงานนี้", "Job not found"), 404);
   const admin = supabaseAdmin();
   const meta = { draft_id: r.before.draft_id, project_id: r.before.project_id, version_no: r.before.version_no, size: r.before.size_key, psd_file_id: r.before.psd_file_id };
   if (new URL(request.url).searchParams.get("hard") === "1") {
-    if (!(await apiCan(request, STUDIO_MANAGE))) return bad("ลบถาวรได้เฉพาะหัวหน้า", 403);
-    if (r.before.is_active) return bad("ลบเข้าถังขยะก่อน แล้วค่อยลบถาวร", 409);
+    if (!(await apiCan(request, STUDIO_MANAGE))) return bad(t("ลบถาวรได้เฉพาะหัวหน้า", "Only managers can delete permanently"), 403);
+    if (r.before.is_active) return bad(t("ลบเข้าถังขยะก่อน แล้วค่อยลบถาวร", "Move it to the trash first, then delete permanently"), 409);
     const { error } = await admin.from(STUDIO_PS_TABLE).delete().eq("id", r.id);
-    if (error) return bad(friendlyDbError(error.message));
+    if (error) return bad(friendlyDbError(error.message, reqLang(request)));
     const { doc_snapshot: _snap, ...rest } = r.before;
     void _snap;
     await writeAuditFor(request, admin, { action: "delete", entityType: STUDIO_PS_TABLE, entityId: r.id, metadata: { ...meta, hard: true, before: rest } });
@@ -137,7 +142,7 @@ export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextRespon
   }
   const now = new Date().toISOString();
   const { error } = await admin.from(STUDIO_PS_TABLE).update({ is_active: false, deleted_at: now, updated_at: now }).eq("id", r.id);
-  if (error) return bad(friendlyDbError(error.message));
+  if (error) return bad(friendlyDbError(error.message, reqLang(request)));
   await writeAuditFor(request, admin, { action: "archive", entityType: STUDIO_PS_TABLE, entityId: r.id, metadata: meta });
   return NextResponse.json({ data: { id: r.id }, error: null });
 }

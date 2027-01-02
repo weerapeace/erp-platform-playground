@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { StudioListRow, StudioSize } from "@/lib/creative-studio";
+import { tr } from "@/lib/lang";
 
 export type StudioData = {
   rows: StudioListRow[];
@@ -24,10 +25,10 @@ export function useStudioData(trash: boolean) {
     try {
       const res = await apiFetch(`/api/studio${trash ? "?trash=1" : ""}`);
       const json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || "โหลดไม่สำเร็จ");
+      if (!res.ok || json.error) throw new Error(json.error || tr("โหลดไม่สำเร็จ", "Could not load"));
       setData({ rows: json.data ?? [], sizes: json.sizes ?? [], brands: json.brands ?? [], can: json.can ?? EMPTY.can });
     } catch (e) {
-      setError((e as Error).message || "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่");
+      setError((e as Error).message || tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Could not load the data. Please try again"));
     } finally {
       setLoading(false);
     }
@@ -41,6 +42,6 @@ export function useStudioData(trash: boolean) {
 export async function studioWrite<T = unknown>(path: string, method: "POST" | "PATCH" | "DELETE" | "PUT", body?: unknown): Promise<T> {
   const res = await apiFetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.error) throw new Error(json.error || "บันทึกไม่สำเร็จ กรุณาลองใหม่");
+  if (!res.ok || json.error) throw new Error(json.error || tr("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"));
   return json as T;
 }

@@ -62,11 +62,11 @@ export function buildErrorReport(msg: string, details?: string, env?: { url?: st
   const ua = env?.ua ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
   const at = (env?.at ?? new Date()).toLocaleString("th-TH", { hour12: false });
   return [
-    "ข้อผิดพลาด: " + msg,
-    details ? "รายละเอียด:\n" + details : "",
-    url ? "หน้า: " + url : "",
-    "เวลา: " + at,
-    ua ? "เบราว์เซอร์: " + ua : "",
+    tr("ข้อผิดพลาด: ", "Error: ") + msg,
+    details ? tr("รายละเอียด:\n", "Details:\n") + details : "",
+    url ? tr("หน้า: ", "Page: ") + url : "",
+    tr("เวลา: ", "Time: ") + at,
+    ua ? tr("เบราว์เซอร์: ", "Browser: ") + ua : "",
   ].filter(Boolean).join("\n");
 }
 

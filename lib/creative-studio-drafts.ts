@@ -11,17 +11,18 @@ import {
 import { cleanSizes, safeOf, type StudioSize } from "@/lib/creative-studio";
 import { baht, zoneInfo, type RefAiResult, type RefZone } from "@/lib/creative-studio-refs";
 import type { Tone } from "@/lib/tone";
+import { tr } from "@/lib/lang";
 
 export const STUDIO_DRAFTS_TABLE = "studio_drafts";
 export const STUDIO_DRAFTS_MAX = 50;
 export const STUDIO_TEMPLATES_MAX = 200;
 
 export type DraftStatus = "draft" | "review" | "approved" | "changes";
-export const DRAFT_STATUSES: { key: DraftStatus; th: string; tone: Tone }[] = [
-  { key: "draft", th: "ร่าง", tone: "neutral" },
-  { key: "review", th: "ส่งตรวจ", tone: "warning" },
-  { key: "approved", th: "อนุมัติ", tone: "success" },
-  { key: "changes", th: "ส่งกลับแก้", tone: "danger" },
+export const DRAFT_STATUSES: { key: DraftStatus; th: string; en: string; tone: Tone }[] = [
+  { key: "draft", th: "ร่าง", en: "Draft", tone: "neutral" },
+  { key: "review", th: "ส่งตรวจ", en: "In review", tone: "warning" },
+  { key: "approved", th: "อนุมัติ", en: "Approved", tone: "success" },
+  { key: "changes", th: "ส่งกลับแก้", en: "Needs edits", tone: "danger" },
 ];
 export const isDraftStatus = (v: unknown): v is DraftStatus => DRAFT_STATUSES.some((s) => s.key === v);
 export const draftStatusInfo = (s: string) => DRAFT_STATUSES.find((x) => x.key === s) ?? DRAFT_STATUSES[0];
@@ -29,7 +30,7 @@ export const draftStatusInfo = (s: string) => DRAFT_STATUSES.find((x) => x.key =
 /** เปลี่ยนสถานะแบบร่าง: ทีมส่งตรวจ/ถอนกลับเป็นร่างได้ · อนุมัติ/ส่งกลับแก้ ต้องสิทธิ์อนุมัติ · แบบที่อนุมัติแล้วถอยได้เฉพาะคนอนุมัติ */
 export function canSetDraftStatus(from: DraftStatus, to: DraftStatus, perms: { approve: boolean }): { ok: true } | { ok: false; error: string } {
   if (from === to) return { ok: true };
-  if ((to === "approved" || to === "changes" || from === "approved") && !perms.approve) return { ok: false, error: "ต้องมีสิทธิ์อนุมัติงาน Studio" };
+  if ((to === "approved" || to === "changes" || from === "approved") && !perms.approve) return { ok: false, error: tr("ต้องมีสิทธิ์อนุมัติงาน Studio", "Needs permission to approve Studio work") };
   return { ok: true };
 }
 
@@ -75,7 +76,7 @@ export function cleanDocs(raw: unknown, sizes: StudioSize[]): Record<string, Car
 export function cleanDraftSizes(raw: unknown): { ok: true; sizes: StudioSize[] } | { ok: false; error: string } {
   const r = cleanSizes(raw);
   if (!r.ok) return r;
-  if (r.sizes.length > 6) return { ok: false, error: "แบบร่าง 1 เวอร์ชันทำได้ไม่เกิน 6 ขนาด" };
+  if (r.sizes.length > 6) return { ok: false, error: tr("แบบร่าง 1 เวอร์ชันทำได้ไม่เกิน 6 ขนาด", "A draft version can have up to 6 sizes") };
   return r;
 }
 
@@ -92,10 +93,10 @@ export function cleanDraftName(v: unknown): string | null {
 //   ชิ้นที่ซ้อนกัน (เช่น ป้ายราคา + ตัวเลข · กรอบรูป + ป้าย) ย้ายเป็นก้อนเดียว · ชิ้นเต็มพื้น = ขยายเต็มผืนผ้าใบ (รูปตัดขอบ ไม่ยืด)
 //   ชิ้นเล็กชิดมุม (โลโก้/ป้าย) ติดมุมเดิม · ทุกอย่างอยู่ในเขตปลอดภัยของขนาดนั้น (size.safe)
 export type LayoutMode = "auto" | "scale" | "stack" | "side";
-export const LAYOUT_MODES: { key: Exclude<LayoutMode, "auto">; th: string; hint: string }[] = [
-  { key: "stack", th: "เรียงบน-ล่าง", hint: "รูปอยู่บน/ล่าง ข้อความเรียงอีกฝั่ง" },
-  { key: "side", th: "เรียงซ้าย-ขวา", hint: "รูปอยู่ข้างหนึ่ง ข้อความอีกข้าง" },
-  { key: "scale", th: "ย่อตามเดิม", hint: "ตำแหน่งเหมือนต้นฉบับ ย่อ/ขยายทั้งงาน" },
+export const LAYOUT_MODES: { key: Exclude<LayoutMode, "auto">; th: string; en: string; hint: string; hint_en: string }[] = [
+  { key: "stack", th: "เรียงบน-ล่าง", en: "Stacked", hint: "รูปอยู่บน/ล่าง ข้อความเรียงอีกฝั่ง", hint_en: "Photo on top or bottom, text on the other side" },
+  { key: "side", th: "เรียงซ้าย-ขวา", en: "Side by side", hint: "รูปอยู่ข้างหนึ่ง ข้อความอีกข้าง", hint_en: "Photo on one side, text on the other" },
+  { key: "scale", th: "ย่อตามเดิม", en: "Scale as is", hint: "ตำแหน่งเหมือนต้นฉบับ ย่อ/ขยายทั้งงาน", hint_en: "Same positions as the original, whole design scaled" },
 ];
 
 type Box = { x: number; y: number; w: number; h: number };

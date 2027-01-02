@@ -8,6 +8,7 @@
 import { isUuid } from "@/lib/creative-studio";
 import { curveAt, type CurvePt } from "@/lib/photo-fx";
 import { cleanWords, type WordSet } from "@/lib/studio-tpl-words";
+import { tr } from "@/lib/lang";
 
 export const THEMES_TABLE = "studio_themes";
 export type ThemeKind = "brand" | "festival";
@@ -61,19 +62,19 @@ export const cleanTone = (v: unknown): ThemeTone => { const r = (v ?? {}) as Rec
 /** ตรวจธีมทั้งใบก่อนบันทึก · ผิด = บอกเป็นภาษาคน */
 export function cleanTheme(raw: Record<string, unknown>): { ok: true; theme: ThemeInput } | { ok: false; error: string } {
   const kind: ThemeKind = raw.kind === "festival" ? "festival" : "brand", name = s(raw.name, 60);
-  if (!name) return { ok: false, error: "ใส่ชื่อธีมก่อน" };
+  if (!name) return { ok: false, error: tr("ใส่ชื่อธีมก่อน", "Name the theme first") };
   const c = (raw.colors ?? {}) as Record<string, unknown>, main = hex(c.main), second = hex(c.second), mid = hex(c.mid);
-  if (!main || !second || !mid) return { ok: false, error: "เลือกสีให้ครบ 3 สี" };
+  if (!main || !second || !mid) return { ok: false, error: tr("เลือกสีให้ครบ 3 สี", "Pick all 3 colours") };
   const head = cleanFont(raw.font_head), script = cleanFont(raw.font_script);
-  if (!head || !script) return { ok: false, error: "เลือกฟอนต์หัวเรื่องและฟอนต์ลายมือก่อน" };
+  if (!head || !script) return { ok: false, error: tr("เลือกฟอนต์หัวเรื่องและฟอนต์ลายมือก่อน", "Pick the headline and handwriting fonts first") };
   const w = cleanWords(Array.isArray(raw.words) ? raw.words : []);
   if (!w.ok) return { ok: false, error: w.error };
-  if (w.words.length > MAX_THEME_WORDS) return { ok: false, error: `คำประจำธีมใส่ได้ไม่เกิน ${MAX_THEME_WORDS} สำนวน` };
+  if (w.words.length > MAX_THEME_WORDS) return { ok: false, error: tr(`คำประจำธีมใส่ได้ไม่เกิน ${MAX_THEME_WORDS} สำนวน`, `A theme can have up to ${MAX_THEME_WORDS} phrases`) };
   const from = kind === "festival" && raw.date_from ? raw.date_from : null, to = kind === "festival" && raw.date_to ? raw.date_to : null, yearly = raw.yearly !== false;
-  if ((from && !isDate(from)) || (to && !isDate(to))) return { ok: false, error: "วันที่ไม่ถูกต้อง" };
-  if (!!from !== !!to) return { ok: false, error: "ใส่ทั้งวันเริ่มและวันจบ หรือเว้นว่างทั้งคู่" };
-  if (from && to && (from as string) > (to as string)) return { ok: false, error: "วันจบต้องไม่มาก่อนวันเริ่ม" };
-  if (from && to && yearly && Date.parse(to as string) - Date.parse(from as string) > 364 * 864e5) return { ok: false, error: "ธีมที่วนทุกปีต้องยาวไม่เกิน 1 ปี" };
+  if ((from && !isDate(from)) || (to && !isDate(to))) return { ok: false, error: tr("วันที่ไม่ถูกต้อง", "The date is not valid") };
+  if (!!from !== !!to) return { ok: false, error: tr("ใส่ทั้งวันเริ่มและวันจบ หรือเว้นว่างทั้งคู่", "Enter both start and end dates, or leave both empty") };
+  if (from && to && (from as string) > (to as string)) return { ok: false, error: tr("วันจบต้องไม่มาก่อนวันเริ่ม", "The end date cannot be before the start date") };
+  if (from && to && yearly && Date.parse(to as string) - Date.parse(from as string) > 364 * 864e5) return { ok: false, error: tr("ธีมที่วนทุกปีต้องยาวไม่เกิน 1 ปี", "A theme that repeats every year must be 1 year or shorter") };
   return { ok: true, theme: {
     kind, brand_id: kind === "brand" && isUuid(raw.brand_id) ? raw.brand_id : null, name, name_en: s(raw.name_en, 60) || null, colors: { main, second, mid }, font_head: head, font_script: script,
     spacing: num(raw.spacing ?? 0, SPACING.min, SPACING.max), tone: cleanTone(raw.tone), words: w.words, date_from: from as string | null, date_to: to as string | null, yearly, font_from_brand: raw.font_from_brand !== false,

@@ -11,6 +11,7 @@ import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { isUuid } from "@/lib/creative-studio";
 import { BRAND_FONTS_TABLE, cleanFontUses, cleanPsName, isFontLicense } from "@/lib/creative-studio-type";
 import { guardFontAccess, loadBrandFonts } from "@/lib/brand-fonts-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,31 +26,32 @@ async function current(ctx: Ctx) {
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   const f = await current(ctx);
-  if (!f) return bad("ไม่พบฟอนต์นี้", 404);
+  if (!f) return bad(t("ไม่พบฟอนต์นี้", "Font not found"), 404);
   let body: Record<string, unknown>;
-  try { body = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  try { body = await request.json(); } catch { return bad(t("ข้อมูลไม่ถูกต้อง", "The data is not valid")); }
   const now = new Date().toISOString();
   const patch: Record<string, unknown> = { updated_at: now };
   if (body.restore === true) {
-    if (!f.deleted_at) return bad("ฟอนต์นี้ไม่ได้อยู่ในถังขยะ");
+    if (!f.deleted_at) return bad(t("ฟอนต์นี้ไม่ได้อยู่ในถังขยะ", "This font is not in the trash"));
     patch.deleted_at = null;
   } else {
-    if (f.deleted_at) return bad("ฟอนต์นี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+    if (f.deleted_at) return bad(t("ฟอนต์นี้อยู่ในถังขยะ — กู้คืนก่อน", "This font is in the trash — restore it first"), 409);
     if ("name" in body) {
       const name = String(body.name ?? "").trim().slice(0, 60);
-      if (!name) return bad("กรุณาใส่ชื่อฟอนต์");
+      if (!name) return bad(t("กรุณาใส่ชื่อฟอนต์", "Please enter a font name"));
       patch.name = name;
     }
-    if ("license" in body) { if (!isFontLicense(body.license)) return bad("สิทธิ์การใช้ไม่ถูกต้อง"); patch.license = body.license; }
+    if ("license" in body) { if (!isFontLicense(body.license)) return bad(t("สิทธิ์การใช้ไม่ถูกต้อง", "The usage rights are not valid")); patch.license = body.license; }
     if ("license_note" in body) patch.license_note = String(body.license_note ?? "").trim().slice(0, 500) || null;
     if ("ps_name" in body) patch.ps_name = cleanPsName(body.ps_name);
     if ("uses" in body) patch.uses = cleanFontUses(body.uses);
   }
   const admin = supabaseAdmin();
   const { error } = await admin.from(BRAND_FONTS_TABLE).update(patch).eq("id", f.id);
-  if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
+  if (error) return bad(t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"), 500);
   const [after] = await loadBrandFonts(admin, { ids: [f.id] });
   await writeAuditFor(request, admin, {
     action: body.restore === true ? "restore" : "update", entityType: BRAND_FONTS_TABLE, entityId: f.id,
@@ -59,14 +61,15 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
 }
 
 export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   const f = await current(ctx);
-  if (!f) return bad("ไม่พบฟอนต์นี้", 404);
-  if (f.deleted_at) return bad("ฟอนต์นี้อยู่ในถังขยะแล้ว");
+  if (!f) return bad(t("ไม่พบฟอนต์นี้", "Font not found"), 404);
+  if (f.deleted_at) return bad(t("ฟอนต์นี้อยู่ในถังขยะแล้ว", "This font is already in the trash"));
   const admin = supabaseAdmin();
   const now = new Date().toISOString();
   const { error } = await admin.from(BRAND_FONTS_TABLE).update({ deleted_at: now, updated_at: now }).eq("id", f.id);
-  if (error) return bad("ลบไม่สำเร็จ กรุณาลองใหม่", 500);
+  if (error) return bad(t("ลบไม่สำเร็จ กรุณาลองใหม่", "Could not delete. Please try again"), 500);
   await writeAuditFor(request, admin, { action: "delete", entityType: BRAND_FONTS_TABLE, entityId: f.id, metadata: { name: f.name, soft: true, changes: auditDiff({ deleted_at: null }, { deleted_at: now }) } });
   return NextResponse.json({ data: { ...f, deleted_at: now }, error: null });
 }

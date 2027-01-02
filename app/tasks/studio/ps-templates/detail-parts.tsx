@@ -43,7 +43,7 @@ export function DetailHead({ tpl, can, editing, onNew, onLesson, onEdit, onAppro
     <>
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold text-slate-800">{t(tpl.name, tpl.name_en || tpl.name)}{tpl.status === "draft" && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-800">{t("ร่าง รออนุมัติ", "Draft, waiting for approval")}</span>}</h2>
+          <h2 className="text-base font-semibold text-slate-800">{t(tpl.name, tpl.name_en || tpl.name)}{tpl.status === "draft" && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-800">{t("ร่าง รออนุมัติ", "In review")}</span>}</h2>
           {tpl.note && <p className="text-[13px] text-slate-500">{t(tpl.note, tpl.note_en || tpl.note)}</p>}
         </div>
         {tpl.lesson.length > 0 && <button type="button" className={BTN} onClick={onLesson}><Icon name="sparkles" /> {t("สอนทำ", "How it's made")}</button>}

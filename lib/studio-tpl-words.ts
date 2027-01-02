@@ -6,6 +6,7 @@
 //   ชุดที่แก้แล้วเก็บ ui_config key studio_tpl_words (ไม่มี = ชุดตั้งต้นในไฟล์นี้) · คำบนภาพเป็นอังกฤษเพราะฟอนต์ของแบบไม่มีตัวไทย
 // ============================================================
 import type { TplText } from "@/lib/studio-psd-templates";
+import { tr } from "@/lib/lang";
 
 export const TPL_WORDS_KEY = "studio_tpl_words";
 export type WordGroup = "payday" | "midmonth" | "double" | "flash" | "clearance" | "new" | "cny" | "other";
@@ -112,8 +113,8 @@ const s = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[\u0000
 const cleanSub = (v: unknown): Partial<SubWords> | null => { const r = (v ?? {}) as Record<string, unknown>, o = Object.fromEntries((Object.keys(SUB_MAX) as (keyof SubWords)[]).flatMap((k) => { const x = s(r[k], SUB_MAX[k]); return x ? [[k, x]] : []; })); return Object.keys(o).length ? o : null; };
 const isGroup = (v: unknown): v is WordGroup => WORD_GROUPS.some((g) => g.key === v);
 export function cleanWords(raw: unknown): { ok: true; words: WordSet[] } | { ok: false; error: string } {
-  if (!Array.isArray(raw)) return { ok: false, error: "รูปแบบคลังคำไม่ถูกต้อง" };
-  if (raw.length > 200) return { ok: false, error: "คลังคำเก็บได้ไม่เกิน 200 สำนวน" };
+  if (!Array.isArray(raw)) return { ok: false, error: tr("รูปแบบคลังคำไม่ถูกต้อง", "The word bank format is not valid") };
+  if (raw.length > 200) return { ok: false, error: tr("คลังคำเก็บได้ไม่เกิน 200 สำนวน", "The word bank holds up to 200 phrases") };
   const out: WordSet[] = [], seen = new Set<string>();
   for (const it of raw) {
     const r = (it ?? {}) as Record<string, unknown>, big = Array.isArray(r.big) ? r.big : [];
@@ -121,7 +122,7 @@ export function cleanWords(raw: unknown): { ok: true; words: WordSet[] } | { ok:
     if (WORD_LANGS.some((l) => l.key === r.lang)) w.lang = r.lang as WordLang;
     if (s(r.zh, 8)) w.zh = s(r.zh, 8);
     const sub = cleanSub(r.sub); if (sub) w.sub = sub;
-    if (!w.top && !w.bottom) return { ok: false, error: "ทุกสำนวนต้องมีหัวเรื่องอย่างน้อย 1 บรรทัด" };
+    if (!w.top && !w.bottom) return { ok: false, error: tr("ทุกสำนวนต้องมีหัวเรื่องอย่างน้อย 1 บรรทัด", "Every phrase needs at least 1 headline line") };
     if (!w.id || seen.has(w.id)) w.id = `w${out.length + 1}-${seen.size}`;
     seen.add(w.id); out.push(w);
   }

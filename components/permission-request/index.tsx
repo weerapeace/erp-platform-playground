@@ -19,6 +19,7 @@ import { useToast } from "@/components/toast";
 import { useAuthOptional } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { PERMISSION_NEEDED_EVENT, type PermissionAskResult, type PermissionNeededDetail } from "@/lib/permission-request";
+import { tr } from "@/lib/lang";
 
 const currentPage = (): string => (typeof location !== "undefined" ? location.pathname + location.search : "");
 
@@ -31,9 +32,9 @@ export async function askPermission(opts: { permissionKey?: string | null; reaso
     });
     const j = await r.json().catch(() => null) as { state?: unknown; error?: unknown } | null;
     if (j && typeof j.state === "string") return j as PermissionAskResult;
-    return { ok: false, state: "unknown", error: typeof j?.error === "string" && j.error ? j.error : "ส่งคำขอไม่สำเร็จ ลองใหม่อีกครั้ง" };
+    return { ok: false, state: "unknown", error: typeof j?.error === "string" && j.error ? j.error : tr("ส่งคำขอไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not send the request. Please try again") };
   } catch {
-    return { ok: false, state: "unknown", error: "ส่งคำขอไม่สำเร็จ ลองใหม่อีกครั้ง" };
+    return { ok: false, state: "unknown", error: tr("ส่งคำขอไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not send the request. Please try again") };
   }
 }
 

@@ -9,6 +9,8 @@
  * - readZip(bytes, filter?)       → แตก .zip (STORE + DEFLATE) — คลังฟอนต์อัปทั้งตระกูล
  */
 
+import { tr } from "@/lib/lang";
+
 let CRC_TABLE: Uint32Array | null = null;
 function crcTable(): Uint32Array {
   if (CRC_TABLE) return CRC_TABLE;
@@ -172,7 +174,7 @@ export async function readZip(bytes: Uint8Array, filter: (name: string) => boole
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
     if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) throw new Error("ไฟล์ .zip เสียหรือไม่ใช่ไฟล์ zip");
+  if (eocd < 0) throw new Error(tr("ไฟล์ .zip เสียหรือไม่ใช่ไฟล์ zip", "The .zip file is damaged or is not a zip file"));
   const count = dv.getUint16(eocd + 10, true);
   let p = dv.getUint32(eocd + 16, true);
   const dec = new TextDecoder();

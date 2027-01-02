@@ -10,6 +10,7 @@ import type { StudioSize } from "@/lib/creative-studio";
 import { PLACEHOLDER_LABELS, studioScale } from "@/lib/creative-studio-drafts";
 import type { Tone } from "@/lib/tone";
 import { swatchNames, toneStops, type PsPalette } from "@/lib/creative-studio-palette";
+import { tr } from "@/lib/lang";
 
 export const STUDIO_PS_TABLE = "studio_ps_jobs";
 /** ชื่อแผงในหน้าเชื่อมบัญชีโปรแกรม (lib/desktop-link DESKTOP_APPS) */
@@ -24,12 +25,12 @@ export const PS_STALE_MIN = 20;
 export const PS_FINAL_TAG = "Studio final";
 
 export type PsJobStatus = "queued" | "building" | "done" | "failed" | "cancelled";
-export const PS_JOB_STATUSES: { key: PsJobStatus; th: string; tone: Tone }[] = [
-  { key: "queued", th: "รอเปิดในคอม", tone: "neutral" },
-  { key: "building", th: "กำลังทำใน Photoshop", tone: "info" },
-  { key: "done", th: "สร้าง PSD แล้ว", tone: "success" },
-  { key: "failed", th: "ไม่สำเร็จ", tone: "danger" },
-  { key: "cancelled", th: "ยกเลิกแล้ว", tone: "neutral" },
+export const PS_JOB_STATUSES: { key: PsJobStatus; th: string; en: string; tone: Tone }[] = [
+  { key: "queued", th: "รอเปิดในคอม", en: "Waiting for Photoshop", tone: "neutral" },
+  { key: "building", th: "กำลังทำใน Photoshop", en: "In progress", tone: "info" },
+  { key: "done", th: "สร้าง PSD แล้ว", en: "PSD ready", tone: "success" },
+  { key: "failed", th: "ไม่สำเร็จ", en: "Failed", tone: "danger" },
+  { key: "cancelled", th: "ยกเลิกแล้ว", en: "Cancelled", tone: "neutral" },
 ];
 export const isPsJobStatus = (v: unknown): v is PsJobStatus => PS_JOB_STATUSES.some((s) => s.key === v);
 export const psJobStatusInfo = (s: string) => PS_JOB_STATUSES.find((x) => x.key === s) ?? PS_JOB_STATUSES[0];
@@ -57,22 +58,22 @@ export function canPsAction(status: PsJobStatus, action: PsAction, opts: { stale
   switch (action) {
     case "claim":
       if (status === "queued" || (status === "building" && opts.staleBuilding)) return { ok: true, to: "building" };
-      return { ok: false, error: status === "building" ? "มีเครื่องอื่นกำลังทำงานนี้อยู่" : "งานนี้ไม่ได้รออยู่ในคิวแล้ว" };
+      return { ok: false, error: status === "building" ? tr("มีเครื่องอื่นกำลังทำงานนี้อยู่", "Another computer is working on this job") : tr("งานนี้ไม่ได้รออยู่ในคิวแล้ว", "This job is no longer waiting in the queue") };
     case "done":
       if (status === "building" || status === "done") return { ok: true, to: "done" };
-      return { ok: false, error: "งานนี้ยังไม่ได้เปิดใน Photoshop" };
+      return { ok: false, error: tr("งานนี้ยังไม่ได้เปิดใน Photoshop", "This job has not been opened in Photoshop yet") };
     case "fail":
       if (status === "building" || status === "queued") return { ok: true, to: "failed" };
-      return { ok: false, error: "งานนี้จบไปแล้ว" };
+      return { ok: false, error: tr("งานนี้จบไปแล้ว", "This job is already finished") };
     case "cancel":
       if (status === "queued" || status === "building" || status === "failed") return { ok: true, to: "cancelled" };
-      return { ok: false, error: status === "done" ? "สร้าง PSD แล้ว — ลบเข้าถังขยะแทน" : "ยกเลิกไปแล้ว" };
+      return { ok: false, error: status === "done" ? tr("สร้าง PSD แล้ว — ลบเข้าถังขยะแทน", "The PSD is ready — move it to the trash instead") : tr("ยกเลิกไปแล้ว", "Already cancelled") };
     case "requeue":
       if (status === "failed" || status === "cancelled") return { ok: true, to: "queued" };
-      return { ok: false, error: "ส่งเข้าคิวใหม่ได้เฉพาะงานที่ไม่สำเร็จหรือยกเลิก" };
+      return { ok: false, error: tr("ส่งเข้าคิวใหม่ได้เฉพาะงานที่ไม่สำเร็จหรือยกเลิก", "Only failed or cancelled jobs can be queued again") };
     case "png":
       if (status === "done") return { ok: true, to: "done" };
-      return { ok: false, error: "บันทึก PSD กลับ ERP ก่อน แล้วค่อยส่ง PNG ให้ตรวจ" };
+      return { ok: false, error: tr("บันทึก PSD กลับ ERP ก่อน แล้วค่อยส่ง PNG ให้ตรวจ", "Save the PSD back to the ERP first, then send the PNG for review") };
     case "restore":
       return { ok: true, to: status };
   }

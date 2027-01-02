@@ -47,7 +47,7 @@ import { Icon } from "@/components/icon";
 import { AlbumSelect } from "@/components/album-picker";
 import { useGalleryColumns, GalleryColumnsControl, galleryTemplate } from "@/components/gallery-columns";   // ขนาดรูป − N + / Ctrl+ลูกกลิ้ง (มุมมองการ์ดกลาง)
 import {
-  PARENT_ATT_PREFIX, PARENT_IMAGE_GROUP_LABEL, isPendingParentImage, type ParentImageGroup, type ParentImageHit,
+  PARENT_ATT_PREFIX, PARENT_IMAGE_GROUP_LABEL, PARENT_IMAGE_GROUP_LABEL_EN, isPendingParentImage, type ParentImageGroup, type ParentImageHit,
 } from "@/lib/parent-sku-images";
 import type { SamplePhoto } from "@/lib/sample-images";
 import { RECENT_KEYS, loadRecent, pushRecent } from "@/lib/recent-picks";
@@ -61,7 +61,7 @@ const RECENT_ASSET_LIMIT = 30;
 // 📸 แท็บ SAMPLE Images — โหลดโค้ดเฉพาะตอนกดแท็บ (19 ช่องรูปที่ใช้ตัวเลือกนี้ไม่ต้องแบกโค้ดส่วนนี้)
 const SamplePickerPanel = dynamic(() => import("@/components/sample-images/picker"), {
   ssr: false,
-  loading: () => <div className="py-12 text-center text-slate-400 text-sm">กำลังโหลด…</div>,
+  loading: () => <div className="py-12 text-center text-slate-400 text-sm">{tr("กำลังโหลด…", "Loading…")}</div>,
 });
 
 // 🎀 แท็บสติกเกอร์ (คลังสติกเกอร์กลาง) — โหลดโค้ดเฉพาะตอนกดแท็บ (มีตัวเล่นไฟล์ขยับ)
@@ -85,9 +85,9 @@ function sampleAsRow(p: SamplePhoto): AssetRow {
 }
 
 const TYPE_ICON: Record<AssetType, string> = { image: "🖼️", design: "🎨", document: "📄", video: "🎬", other: "📦" };
-const TYPE_FILTERS: { key: string; label: string }[] = [
-  { key: "", label: "ทั้งหมด" }, { key: "image", label: "🖼️ รูป" }, { key: "design", label: "🎨 ออกแบบ" },
-  { key: "document", label: "📄 เอกสาร" }, { key: "video", label: "🎬 วิดีโอ" },
+const typeFilters = (): { key: string; label: string }[] => [
+  { key: "", label: tr("ทั้งหมด", "All") }, { key: "image", label: tr("🖼️ รูป", "🖼️ Images") }, { key: "design", label: tr("🎨 ออกแบบ", "🎨 Design") },
+  { key: "document", label: tr("📄 เอกสาร", "📄 Documents") }, { key: "video", label: tr("🎬 วิดีโอ", "🎬 Videos") },
 ];
 
 export type AssetPickerProps = {
@@ -124,6 +124,7 @@ export type AssetPickerProps = {
 const parseFavs = (r: unknown): string[] | null => (Array.isArray(r) ? r.filter((x): x is string => typeof x === "string" && !!x).slice(0, 12) : null);
 
 const KIND_LABEL: Partial<Record<AssetType, string>> = { image: "🖼 รูป", video: "🎬 วิดีโอ", document: "📄 เอกสาร", design: "🎨 ออกแบบ" };
+const KIND_LABEL_EN: Partial<Record<AssetType, string>> = { image: "🖼 Images", video: "🎬 Videos", document: "📄 Documents", design: "🎨 Design" };
 
 export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, splitSources, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout, markedKeys, rememberAlbum, zIndex }: AssetPickerProps) {
   const markedSet = useMemo(() => new Set(markedKeys ?? []), [markedKeys]);
@@ -205,13 +206,13 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     const before = favs;
     if (isFav) {
       setFavs(favs.filter((x) => x !== collectionId));
-      toast.undo(`เอา "${albumName(collectionId)}" ออกจากอัลบั้มโปรดแล้ว`, () => setFavs(before));
+      toast.undo(tr(`เอา "${albumName(collectionId)}" ออกจากอัลบั้มโปรดแล้ว`, `Removed "${albumName(collectionId)}" from favourite albums`), () => setFavs(before));
     } else {
       setFavs([...favs, collectionId]);
-      toast.success(favs.length ? `ปัก "${albumName(collectionId)}" เป็นอัลบั้มโปรดแล้ว` : `ตั้ง "${albumName(collectionId)}" เป็นอัลบั้มโปรด — เปิดครั้งหน้าเจอเลย`);
+      toast.success(favs.length ? tr(`ปัก "${albumName(collectionId)}" เป็นอัลบั้มโปรดแล้ว`, `Pinned "${albumName(collectionId)}" as a favourite album`) : tr(`ตั้ง "${albumName(collectionId)}" เป็นอัลบั้มโปรด — เปิดครั้งหน้าเจอเลย`, `"${albumName(collectionId)}" is now your favourite album — it opens first next time`));
     }
   };
-  const makeFirstFav = (id: string) => { const before = favs; setFavs([id, ...favs.filter((x) => x !== id)]); toast.undo(`เปิดมาจะเจอ "${albumName(id)}" แล้ว`, () => setFavs(before)); };
+  const makeFirstFav = (id: string) => { const before = favs; setFavs([id, ...favs.filter((x) => x !== id)]); toast.undo(tr(`เปิดมาจะเจอ "${albumName(id)}" แล้ว`, `"${albumName(id)}" will open first`), () => setFavs(before)); };
 
   // อัลบั้มย่อยทั้งต้นของอัลบั้มที่เลือก (string = ค่าคงที่ ไม่โหลดซ้ำทุก render)
   const subIds = collectionId ? albumDescendantIds(collections, collectionId) : [];
@@ -298,7 +299,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
 
   const confirm = async () => {
     const list = Array.from(selected.values());
-    if (list.length === 0) { toast.error("ยังไม่ได้เลือกไฟล์"); return; }
+    if (list.length === 0) { toast.error(tr("ยังไม่ได้เลือกไฟล์", "No file selected yet")); return; }
     // รูปจากแกลเลอรีสินค้าที่ยังไม่อยู่ในคลัง → ลงคลังก่อน (ได้ id จริง) แล้วค่อยส่งให้โมดูลเจ้าของ
     const pending = list.filter((a) => isPendingParentImage(a.id));
     let final = list;
@@ -310,11 +311,11 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
           body: JSON.stringify({ attachment_ids: pending.map((a) => a.id.slice(PARENT_ATT_PREFIX.length)) }),
         });
         const j = await res.json().catch(() => ({}));
-        if (!res.ok || j.error) throw new Error(res.status === 403 ? "คุณยังไม่มีสิทธิ์เพิ่มรูปเข้าคลัง — ให้ผู้ดูแลเปิดสิทธิ์อัปโหลดคลังไฟล์ หรือเลือกรูปที่อยู่ในคลังแล้ว" : j.error || "ใช้รูปนี้ไม่สำเร็จ");
+        if (!res.ok || j.error) throw new Error(res.status === 403 ? tr("คุณยังไม่มีสิทธิ์เพิ่มรูปเข้าคลัง — ให้ผู้ดูแลเปิดสิทธิ์อัปโหลดคลังไฟล์ หรือเลือกรูปที่อยู่ในคลังแล้ว", "You do not have permission to add images to the library — ask an admin for file library upload permission, or pick an image already in the library") : j.error || tr("ใช้รูปนี้ไม่สำเร็จ", "Could not use this image"));
         const map = (j.data ?? {}) as Record<string, AssetRow>;
         final = list.map((a) => (isPendingParentImage(a.id) ? map[a.id.slice(PARENT_ATT_PREFIX.length)] : a)).filter((a): a is AssetRow => !!a);
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "ใช้รูปนี้ไม่สำเร็จ");
+        toast.error(e instanceof Error ? e.message : tr("ใช้รูปนี้ไม่สำเร็จ", "Could not use this image"));
         return;
       } finally { setConfirming(false); }
     }
@@ -328,15 +329,15 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
           const p = new URLSearchParams({ ids: sampleIds.slice(i, i + 100).join(","), source: "all", status: "active", limit: "200" });
           const res = await apiFetch(`/api/assets?${p.toString()}`);
           const j = await res.json().catch(() => ({}));
-          if (!res.ok || j.error) throw new Error(j.error || "ดึงรูปจาก SAMPLE Images ไม่สำเร็จ");
+          if (!res.ok || j.error) throw new Error(j.error || tr("ดึงรูปจาก SAMPLE Images ไม่สำเร็จ", "Could not get images from SAMPLE Images"));
           for (const r of (j.data ?? []) as AssetRow[]) real.set(r.id, r);
         }
         const missing = sampleIds.filter((id) => !real.has(id)).length;
         final = final.map((a) => (fromSample.current.has(a.id) ? real.get(a.id) : a)).filter((a): a is AssetRow => !!a);
-        if (missing) toast.warning(`${missing} รูปถูกย้ายไปถังขยะแล้ว — ข้ามไป`);
+        if (missing) toast.warning(tr(`${missing} รูปถูกย้ายไปถังขยะแล้ว — ข้ามไป`, `${missing} image(s) were moved to the trash — skipped`));
         if (!final.length) return;
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "ดึงรูปจาก SAMPLE Images ไม่สำเร็จ");
+        toast.error(e instanceof Error ? e.message : tr("ดึงรูปจาก SAMPLE Images ไม่สำเร็จ", "Could not get images from SAMPLE Images"));
         return;
       } finally { setConfirming(false); }
     }
@@ -365,7 +366,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     });
     if (type && type !== "image") setType(kindTabs?.includes("image") ? "image" : ""); else void load();
     setTab("library");
-    toast.success(multiple ? `ติ๊กชิ้นที่แยกไว้ให้แล้ว ${saved.length} รูป` : `เลือก ${saved[0].title} ให้แล้ว (ช่องนี้ใช้ได้รูปเดียว)`);
+    toast.success(multiple ? tr(`ติ๊กชิ้นที่แยกไว้ให้แล้ว ${saved.length} รูป`, `Ticked the ${saved.length} separated image(s) for you`) : tr(`เลือก ${saved[0].title} ให้แล้ว (ช่องนี้ใช้ได้รูปเดียว)`, `Selected ${saved[0].title} for you (only one image fits here)`));
   };
   // ใช้ล่าสุด — กรองให้ตรงชนิดที่ช่องนี้รับ
   const recentShown = recentAssets.filter((a) => (typeFilter ? a.asset_type === typeFilter : kindTabs ? kindTabs.includes(a.asset_type as AssetType) : true));
@@ -378,21 +379,21 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   if (!open) return null;
 
   return (
-    <ERPModal open onClose={onClose} title={title ?? (typeFilter === "video" ? "เลือกวิดีโอจากคลัง" : kindTabs ? "เลือกจากคลัง" : "เลือกรูปจากคลัง")} description={contextLabel} size="lg" zIndex={zIndex}
+    <ERPModal open onClose={onClose} title={title ?? (typeFilter === "video" ? tr("เลือกวิดีโอจากคลัง", "Pick a video from the library") : kindTabs ? tr("เลือกจากคลัง", "Pick from library") : tr("เลือกรูปจากคลัง", "Pick images from the library"))} description={contextLabel} size="lg" zIndex={zIndex}
       footer={
         <div className="flex items-center justify-between w-full">
-          <span className="text-sm text-indigo-600 font-medium">{selected.size > 0 ? `เลือกแล้ว ${selected.size} ${unitType === "video" ? "คลิป" : unitType === "image" ? "รูป" : "ไฟล์"}` : "ยังไม่ได้เลือก"}</span>
+          <span className="text-sm text-indigo-600 font-medium">{selected.size > 0 ? tr(`เลือกแล้ว ${selected.size} ${unitType === "video" ? "คลิป" : unitType === "image" ? "รูป" : "ไฟล์"}`, `${selected.size} ${unitType === "video" ? "clip(s)" : unitType === "image" ? "image(s)" : "file(s)"} selected`) : tr("ยังไม่ได้เลือก", "Nothing selected yet")}</span>
           <div className="flex gap-2">
-            <button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">ยกเลิก</button>
+            <button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{tr("ยกเลิก", "Cancel")}</button>
             <button onClick={() => void confirm()} disabled={selected.size === 0 || confirming}
-              className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">{confirming ? "กำลังเตรียมรูป…" : unitType === "video" ? "ใช้วิดีโอที่เลือก" : unitType === "image" ? "ใช้รูปที่เลือก" : "ใช้ไฟล์ที่เลือก"}</button>
+              className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">{confirming ? tr("กำลังเตรียมรูป…", "Preparing the image…") : unitType === "video" ? tr("ใช้วิดีโอที่เลือก", "Use selected video") : unitType === "image" ? tr("ใช้รูปที่เลือก", "Use selected images") : tr("ใช้ไฟล์ที่เลือก", "Use selected files")}</button>
           </div>
         </div>
       }>
       {/* tabs */}
       <div className="flex gap-4 border-b border-slate-200 mb-3 overflow-x-auto whitespace-nowrap">
         <button onClick={() => setTab("library")}
-          className={`pb-2 text-sm ${tab === "library" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>📁 เลือกจากคลัง</button>
+          className={`pb-2 text-sm ${tab === "library" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>{tr("📁 เลือกจากคลัง", "📁 From library")}</button>
         {sampleOk && (
           <button onClick={() => setTab("sample")}
             className={`pb-2 text-sm inline-flex items-center gap-1 ${tab === "sample" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon value="i:camera" /> SAMPLE Images</button>
@@ -403,19 +404,19 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
         )}
         {designSheets && (
           <button onClick={() => setTab("sheet")}
-            className={`pb-2 text-sm inline-flex items-center gap-1 ${tab === "sheet" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon value="i:palette" /> ใบงานออกแบบ</button>
+            className={`pb-2 text-sm inline-flex items-center gap-1 ${tab === "sheet" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon value="i:palette" /> {tr("ใบงานออกแบบ", "Design sheet")}</button>
         )}
         {recentShown.length > 0 && !lockCollectionName && !splitSources && (
           <button onClick={() => setTab("recent")}
-            className={`pb-2 text-sm ${tab === "recent" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>⏱ ใช้ล่าสุด</button>
+            className={`pb-2 text-sm ${tab === "recent" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>{tr("⏱ ใช้ล่าสุด", "⏱ Recent")}</button>
         )}
         {splitOk && (
           <button onClick={() => setTab("split")}
-            className={`pb-2 text-sm inline-flex items-center gap-1 whitespace-nowrap ${tab === "split" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon name="scissors" /> แยกชิ้นจากไฟล์ออกแบบ</button>
+            className={`pb-2 text-sm inline-flex items-center gap-1 whitespace-nowrap ${tab === "split" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon name="scissors" /> {tr("แยกชิ้นจากไฟล์ออกแบบ", "Split a design file")}</button>
         )}
         {!lockCollectionName && !splitSources && (
           <button onClick={() => setTab("upload")}
-            className={`pb-2 text-sm ${tab === "upload" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>⬆ อัปโหลดใหม่</button>
+            className={`pb-2 text-sm ${tab === "upload" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>{tr("⬆ อัปโหลดใหม่", "⬆ Upload new")}</button>
         )}
         {(tab === "library" || tab === "recent") && (
           <GalleryColumnsControl as="stepper" cols={gallery.cols} onChange={gallery.setCols} options={gallery.options} className="ml-auto mb-1.5 self-end" />
@@ -426,20 +427,20 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
       {tab === "library" ? (
         <>
           {kindTabs && (
-            <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="tablist" aria-label="ชนิดไฟล์">
+            <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="tablist" aria-label={tr("ชนิดไฟล์", "File type")}>
               {kindTabs.map((k) => (
                 <button key={k} role="tab" aria-selected={type === k} onClick={() => { setType(k); setSelected(new Map()); }}
                   className={`h-8 px-4 text-sm rounded-md ${type === k ? "bg-white shadow-sm text-indigo-700 font-medium" : "text-slate-500 hover:text-slate-700"}`}>
-                  {KIND_LABEL[k] ?? k}
+                  {tr(KIND_LABEL[k] ?? k, KIND_LABEL_EN[k] ?? k)}
                 </button>
               ))}
             </div>
           )}
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { if (search !== query) setQuery(search); else void load(); } }}
-              placeholder="ค้นหา ชื่อไฟล์ / รหัส Parent SKU…"
+              placeholder={tr("ค้นหา ชื่อไฟล์ / รหัส Parent SKU…", "Search file name / Parent SKU code…")}
               className="flex-1 min-w-[140px] h-8 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            {!typeFilter && !kindTabs && TYPE_FILTERS.map((f) => (
+            {!typeFilter && !kindTabs && typeFilters().map((f) => (
               <button key={f.key} onClick={() => setType(f.key)}
                 className={`h-8 px-2.5 text-[12px] rounded-lg border ${type === f.key ? "bg-indigo-50 border-indigo-300 text-indigo-700" : "bg-white border-slate-200 text-slate-600"}`}>{f.label}</button>
             ))}
@@ -447,7 +448,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
           {/* ตัวกรอง: ที่มา (หมวด) · อัลบั้ม · แท็ก — ซ่อนเมื่อล็อกอัลบั้ม (โชว์ป้ายอัลบั้มแทน) */}
           {lockCollectionName ? (
             <div className="mb-3">
-              <span className="inline-flex items-center gap-1.5 h-8 px-2.5 text-[12px] rounded-lg border border-teal-200 bg-teal-50 text-teal-700">📚 อัลบั้ม: {lockCollectionName}</span>
+              <span className="inline-flex items-center gap-1.5 h-8 px-2.5 text-[12px] rounded-lg border border-teal-200 bg-teal-50 text-teal-700">{tr("📚 อัลบั้ม:", "📚 Album:")} {lockCollectionName}</span>
             </div>
           ) : (
           <div className="flex items-center gap-2 mb-3 flex-wrap">
@@ -459,41 +460,41 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
               <option value="odoo_product">{tr("รูปสินค้า", "Product images")}</option>
               <option value="parent">{tr("รูปจาก Parent SKU", "From Parent SKU")}</option>
             </select>
-            <AlbumSelect albums={collections} value={collectionId} onChange={setCollectionId} compact showCount noneLabel="ทุกอัลบั้ม" className="w-48 max-w-full"
+            <AlbumSelect albums={collections} value={collectionId} onChange={setCollectionId} compact showCount noneLabel={tr("ทุกอัลบั้ม", "All albums")} className="w-48 max-w-full"
               onCreated={(a) => setCollections((cs) => [...cs, { id: a.id, name: a.name, count: 0, parent_id: a.parent_id ?? null }])} />
             {collectionId && (
-              <button type="button" onClick={toggleFav} title={isFav ? "เอาออกจากอัลบั้มโปรด" : "ตั้งเป็นอัลบั้มโปรด — เปิดหน้านี้ครั้งหน้าเจออัลบั้มนี้เลย"} aria-pressed={isFav}
+              <button type="button" onClick={toggleFav} title={isFav ? tr("เอาออกจากอัลบั้มโปรด", "Remove from favourite albums") : tr("ตั้งเป็นอัลบั้มโปรด — เปิดหน้านี้ครั้งหน้าเจออัลบั้มนี้เลย", "Set as favourite album — it opens first next time")} aria-pressed={isFav}
                 className={`inline-flex items-center gap-1 h-8 px-2.5 text-[12px] rounded-lg border ${isFav ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                <Icon value={isFav ? "i:star#f59e0b" : "i:star"} /> {isFav ? "อัลบั้มโปรด" : "ตั้งเป็นอัลบั้มโปรด"}
+                <Icon value={isFav ? "i:star#f59e0b" : "i:star"} /> {isFav ? tr("อัลบั้มโปรด", "Favourite album") : tr("ตั้งเป็นอัลบั้มโปรด", "Set as favourite album")}
               </button>
             )}
             {subIds.length > 0 && (
-              <label className="inline-flex items-center gap-1 h-8 px-2 text-[12px] rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer" title="โชว์รูปในอัลบั้มย่อยของอัลบั้มนี้ด้วย">
-                <input type="checkbox" checked={withSub} onChange={(e) => setWithSub(e.target.checked)} /> รวมอัลบั้มย่อย ({subIds.length})
+              <label className="inline-flex items-center gap-1 h-8 px-2 text-[12px] rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer" title={tr("โชว์รูปในอัลบั้มย่อยของอัลบั้มนี้ด้วย", "Also show images in the sub-albums of this album")}>
+                <input type="checkbox" checked={withSub} onChange={(e) => setWithSub(e.target.checked)} /> {tr("รวมอัลบั้มย่อย (", "Include sub-albums (")}{subIds.length})
               </label>
             )}
-            <select value={tagId} onChange={(e) => setTagId(e.target.value)} title="แท็ก"
+            <select value={tagId} onChange={(e) => setTagId(e.target.value)} title={tr("แท็ก", "Tag")}
               className="h-8 px-2 text-[12px] border border-slate-200 rounded-lg bg-white text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="">🏷 ทุกแท็ก</option>
+              <option value="">{tr("🏷 ทุกแท็ก", "🏷 All tags")}</option>
               {tags.map((tg) => <option key={tg.id} value={tg.id}>{tg.name} ({tg.count})</option>)}
             </select>
             {(source || collectionId || tagId) && (
               <button onClick={() => { setSource(""); setCollectionId(""); setTagId(""); }}
-                className="h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">ล้างตัวกรอง</button>
+                className="h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">{tr("ล้างตัวกรอง", "Clear filters")}</button>
             )}
           </div>
           )}
           {!lockCollectionName && favs.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 mb-2 text-[12px] text-slate-500">
-              <span className="inline-flex items-center gap-1"><Icon value="i:star#f59e0b" /> อัลบั้มโปรด:</span>
+              <span className="inline-flex items-center gap-1"><Icon value="i:star#f59e0b" /> {tr("อัลบั้มโปรด:", "Favourite albums:")}</span>
               {favs.map((id, i) => (
                 <button key={id} type="button" onClick={() => setCollectionId(id)}
                   className={`h-7 px-2.5 rounded-full border ${collectionId === id ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                  {albumName(id)}{i === 0 && <span className="text-slate-400"> · เปิดมาเจอ</span>}
+                  {albumName(id)}{i === 0 && <span className="text-slate-400"> {tr("· เปิดมาเจอ", "· opens first")}</span>}
                 </button>
               ))}
               {isFav && favs[0] !== collectionId && (
-                <button type="button" onClick={() => makeFirstFav(collectionId)} className="text-indigo-600 hover:underline">ให้เปิดมาเจออันนี้</button>
+                <button type="button" onClick={() => makeFirstFav(collectionId)} className="text-indigo-600 hover:underline">{tr("ให้เปิดมาเจออันนี้", "Open this one first")}</button>
               )}
             </div>
           )}
@@ -502,21 +503,21 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
               group={parentGroup} onGroup={setParentGroup} selected={selected} onPick={pick} grid={tileGrid} />
           )}
           {source === "parent" ? null : loading ? (
-            <div className="py-12 text-center text-slate-400 text-sm">กำลังโหลด…</div>
+            <div className="py-12 text-center text-slate-400 text-sm">{tr("กำลังโหลด…", "Loading…")}</div>
           ) : rows.length === 0 && parentEnabled && parentHits.length > 0 ? (
-            <div className="py-4 text-center text-slate-400 text-[12px]">ไม่มีไฟล์ในคลังที่ชื่อตรงคำค้น — เลือกจากรูปของ Parent SKU ด้านบนได้เลย</div>
+            <div className="py-4 text-center text-slate-400 text-[12px]">{tr("ไม่มีไฟล์ในคลังที่ชื่อตรงคำค้น — เลือกจากรูปของ Parent SKU ด้านบนได้เลย", "No library file name matches — pick from the Parent SKU images above")}</div>
           ) : rows.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 text-sm">{type === "video" ? "ยังไม่มีวิดีโอในคลัง — กดแท็บ ⬆ อัปโหลดใหม่ (MP4 / WebM ถึง 200 MB)" : "ไม่พบไฟล์ — ลองเปลี่ยนคำค้น หรืออัปโหลดใหม่"}</div>
+            <div className="py-12 text-center text-slate-400 text-sm">{type === "video" ? tr("ยังไม่มีวิดีโอในคลัง — กดแท็บ ⬆ อัปโหลดใหม่ (MP4 / WebM ถึง 200 MB)", "No videos in the library yet — open the ⬆ Upload new tab (MP4 / WebM up to 200 MB)") : tr("ไม่พบไฟล์ — ลองเปลี่ยนคำค้น หรืออัปโหลดใหม่", "No files found — try other words or upload a new one")}</div>
           ) : (
             <>
-            {parentEnabled && parentHits.length > 0 && <p className="mb-1.5 text-[12px] text-slate-500">รูปในคลัง (ชื่อไฟล์ / แท็ก ตรงคำค้น) · {total}</p>}
+            {parentEnabled && parentHits.length > 0 && <p className="mb-1.5 text-[12px] text-slate-500">{tr("รูปในคลัง (ชื่อไฟล์ / แท็ก ตรงคำค้น) ·", "Library images (file name / tag matches) ·")} {total}</p>}
             <div className="grid gap-2 max-h-[360px] overflow-auto pr-1" style={{ gridTemplateColumns: tileGrid }}>
               {rows.map((a) => <AssetTile key={a.id} a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} marked={markedSet.has(a.r2_key)} />)}
               {rows.length < total && (
                 <div style={{ gridColumn: "1 / -1" }} className="flex justify-center py-2">
                   <button onClick={() => void loadMore()} disabled={loadingMore}
                     className="h-9 px-4 text-sm font-medium text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-50 disabled:opacity-50">
-                    {loadingMore ? "กำลังโหลด…" : `▾ โหลดเพิ่ม (${rows.length}/${total})`}
+                    {loadingMore ? tr("กำลังโหลด…", "Loading…") : tr(`▾ โหลดเพิ่ม (${rows.length}/${total})`, `▾ Load more (${rows.length}/${total})`)}
                   </button>
                 </div>
               )}
@@ -551,7 +552,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
             if (kindTabs && kind && kindTabs.includes(kind) && kind !== type) setType(kind);
             else void load();
             setTab("library");
-            toast.success(`อัปแล้ว ${assets.length} ไฟล์ — เลือกให้อัตโนมัติ`);
+            toast.success(tr(`อัปแล้ว ${assets.length} ไฟล์ — เลือกให้อัตโนมัติ`, `${assets.length} file(s) uploaded — selected for you`));
           }} />
       )}
       </div>
@@ -576,8 +577,8 @@ function SplitTab({ onFile }: { onFile: (f: File) => void }) {
       onClick={() => inputRef.current?.click()}
       className={`cursor-pointer rounded-xl border-2 border-dashed p-10 text-center ${over ? "border-indigo-400 bg-indigo-50" : "border-slate-300 bg-slate-50"}`}>
       <div className="mb-2 flex justify-center text-3xl text-slate-500"><Icon name="scissors" /></div>
-      <p className="text-sm font-medium text-slate-700">ลากไฟล์ .ai · .eps · .pdf · .svg · .psd มาวาง หรือ คลิกเลือก</p>
-      <p className="text-[12px] text-slate-400 mt-1">.psd = เลือกเลเยอร์ · ไฟล์อื่น ระบบหาชิ้นให้อัตโนมัติ · ติ๊ก/ลากกรอบ/รวม/แยก · แปลงเป็น PNG พื้นใสเข้าคลัง → ชิ้นที่แปลงถูกเลือกให้เลย</p>
+      <p className="text-sm font-medium text-slate-700">{tr("ลากไฟล์ .ai · .eps · .pdf · .svg · .psd มาวาง หรือ คลิกเลือก", "Drop .ai · .eps · .pdf · .svg · .psd here or click to choose")}</p>
+      <p className="text-[12px] text-slate-400 mt-1">{tr(".psd = เลือกเลเยอร์ · ไฟล์อื่น ระบบหาชิ้นให้อัตโนมัติ · ติ๊ก/ลากกรอบ/รวม/แยก · แปลงเป็น PNG พื้นใสเข้าคลัง → ชิ้นที่แปลงถูกเลือกให้เลย", ".psd = pick layers · other files: pieces are found for you · tick / drag a frame / merge / split · saved to the library as transparent PNG and selected for you")}</p>
       <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }} />
     </div>
@@ -589,8 +590,8 @@ function AssetTile({ a, on, onPick, badge, order = 0, marked = false }: { a: Ass
   return (
     <button onClick={() => onPick(a)}
       className={`relative rounded-lg border overflow-hidden text-left ${on ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-slate-300"}`}>
-      {marked && <span className="absolute top-1 left-1 z-10 rounded bg-emerald-600/90 px-1 text-[10px] font-medium text-white" title="รูปนี้อยู่ในช่องแล้ว">แนบแล้ว</span>}
-      {on && <span className="absolute top-1 right-1 z-10 min-w-4 h-4 px-0.5 rounded-full bg-indigo-600 text-white text-[10px] flex items-center justify-center tabular-nums" title={order > 0 ? `ลำดับที่ ${order}` : undefined}>{order > 0 ? order : "✓"}</span>}
+      {marked && <span className="absolute top-1 left-1 z-10 rounded bg-emerald-600/90 px-1 text-[10px] font-medium text-white" title={tr("รูปนี้อยู่ในช่องแล้ว", "This image is already in this slot")}>{tr("แนบแล้ว", "Added")}</span>}
+      {on && <span className="absolute top-1 right-1 z-10 min-w-4 h-4 px-0.5 rounded-full bg-indigo-600 text-white text-[10px] flex items-center justify-center tabular-nums" title={order > 0 ? tr(`ลำดับที่ ${order}`, `No. ${order}`) : undefined}>{order > 0 ? order : "✓"}</span>}
       {/* ชี้เมาส์ที่รูป = เด้งรูปใหญ่ลอยข้าง ๆ (ของกลาง HoverPreview) — คลิกยังเป็นการ "เลือกรูป" เหมือนเดิม
           📱 ทัช (มือถือ/แท็บเล็ต) ไม่เด้ง เพราะของกลางกันไว้ด้วย useCanHover */}
       {a.asset_type === "image" ? (
@@ -630,10 +631,10 @@ function ParentImagesSection({ hits, loading, query, only, group, onGroup, selec
   selected: Map<string, AssetRow>; onPick: (a: AssetRow) => void;
 }) {
   const note = (text: string) => <div className={`text-center text-slate-400 text-sm ${only ? "py-12" : "pb-3 text-[12px]"}`}>{text}</div>;
-  if (!query) return only ? note("พิมพ์รหัสหรือชื่อ Parent SKU (เช่น PIX22) เพื่อดูรูปทั้งชุด — รูป Parent + SKU ลูก + Description") : null;
+  if (!query) return only ? note(tr("พิมพ์รหัสหรือชื่อ Parent SKU (เช่น PIX22) เพื่อดูรูปทั้งชุด — รูป Parent + SKU ลูก + Description", "Type a Parent SKU code or name (e.g. PIX22) to see the whole set — Parent + child SKU + Description images")) : null;
   if (hits.length === 0) {
-    if (loading) return note("กำลังหารูปจาก Parent SKU…");
-    return only ? note("ไม่พบ Parent SKU ที่ตรงคำค้น หรือ Parent นั้นยังไม่มีรูป") : null;
+    if (loading) return note(tr("กำลังหารูปจาก Parent SKU…", "Finding Parent SKU images…"));
+    return only ? note(tr("ไม่พบ Parent SKU ที่ตรงคำค้น หรือ Parent นั้นยังไม่มีรูป", "No matching Parent SKU, or it has no images yet")) : null;
   }
   const counts = new Map<ParentImageGroup, number>();
   for (const h of hits) for (const it of h.items) counts.set(it.group, (counts.get(it.group) ?? 0) + 1);
@@ -645,10 +646,10 @@ function ParentImagesSection({ hits, loading, query, only, group, onGroup, selec
   return (
     <div className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50/40 p-2.5">
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-700 mr-1"><Icon name="package" /> รูปจาก Parent SKU ที่ตรงคำค้น</span>
-        {counts.size > 1 && chip("", `ทั้งหมด ${total}`)}
-        {counts.size > 1 && PARENT_GROUPS.filter((g) => counts.get(g)).map((g) => chip(g, `${PARENT_IMAGE_GROUP_LABEL[g]} ${counts.get(g)}`))}
-        {loading && <span className="text-[11px] text-slate-400">กำลังโหลด…</span>}
+        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-700 mr-1"><Icon name="package" /> {tr("รูปจาก Parent SKU ที่ตรงคำค้น", "Images of matching Parent SKUs")}</span>
+        {counts.size > 1 && chip("", tr(`ทั้งหมด ${total}`, `All ${total}`))}
+        {counts.size > 1 && PARENT_GROUPS.filter((g) => counts.get(g)).map((g) => chip(g, `${tr(PARENT_IMAGE_GROUP_LABEL[g], PARENT_IMAGE_GROUP_LABEL_EN[g])} ${counts.get(g)}`))}
+        {loading && <span className="text-[11px] text-slate-400">{tr("กำลังโหลด…", "Loading…")}</span>}
       </div>
       <div className={`space-y-2.5 overflow-auto pr-1 ${only ? "max-h-[420px]" : "max-h-[250px]"}`}>
         {hits.map((h) => {
@@ -659,8 +660,8 @@ function ParentImagesSection({ hits, loading, query, only, group, onGroup, selec
               <p className="mb-1 flex items-baseline gap-1.5 text-[11px] text-slate-500">
                 <span className="font-mono font-medium text-slate-700">{h.code}</span>
                 <span className="truncate min-w-0">{h.name}</span>
-                <span className="shrink-0">· {h.items.length} รูป</span>
-                {!h.is_active && <span className="shrink-0 rounded bg-slate-200 px-1 text-[10px] text-slate-600">ปิดใช้งาน</span>}
+                <span className="shrink-0">· {h.items.length} {tr("รูป", "Photo")}</span>
+                {!h.is_active && <span className="shrink-0 rounded bg-slate-200 px-1 text-[10px] text-slate-600">{tr("ปิดใช้งาน", "Inactive")}</span>}
               </p>
               <div className="grid gap-2" style={{ gridTemplateColumns: grid }}>
                 {items.map((it) => (
@@ -719,7 +720,7 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
       const vec = files.filter((f) => /\.(ai|eps|psd)$/i.test(f.name));
       if (vec.length) {
         files = files.filter((f) => !vec.includes(f));
-        if (vec.length > 1) toast.info(`เปิดตัวแยกชิ้นกับ ${vec[0].name} ก่อน — ไฟล์ออกแบบอื่นโยนต่อได้ทีหลัง`);
+        if (vec.length > 1) toast.info(tr(`เปิดตัวแยกชิ้นกับ ${vec[0].name} ก่อน — ไฟล์ออกแบบอื่นโยนต่อได้ทีหลัง`, `Opening the splitter with ${vec[0].name} first — drop the other design files after this`));
         onVectorFile(vec[0]);
         if (!files.length) return;
       }
@@ -731,7 +732,7 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
       const file = await normalizeMediaFile(picked);
       const isVideo = file.type.startsWith("video/");
       if (allowed && !allowed.some((k) => (k === "image" ? file.type.startsWith("image/") : k === "video" ? isVideo : true))) {
-        toast.error(`${file.name} — ช่องนี้รับเฉพาะ${allowed.map((k) => KIND_LABEL[k] ?? k).join(" / ")} · ข้าม`);
+        toast.error(tr(`${file.name} — ช่องนี้รับเฉพาะ${allowed.map((k) => KIND_LABEL[k] ?? k).join(" / ")} · ข้าม`, `${file.name} — this slot only takes ${allowed.map((k) => KIND_LABEL_EN[k] ?? k).join(" / ")} · skipped`));
         continue;
       }
       // 🎬 วิดีโอ / ไฟล์ใหญ่กว่า 4 MB → ตัวอัปโหลดกลาง (ส่งตรงเข้าที่เก็บไฟล์ · ลงคลังเอง · กันไฟล์ซ้ำ)
@@ -744,9 +745,9 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
             onNotice: (m) => toast.info(m),
           });
           if (r.asset) done.push(r.asset);
-          else toast.warning(`${file.name} อัปแล้ว แต่ยังไม่ขึ้นในคลัง — ลองกดรีเฟรชคลัง`);
+          else toast.warning(tr(`${file.name} อัปแล้ว แต่ยังไม่ขึ้นในคลัง — ลองกดรีเฟรชคลัง`, `${file.name} was uploaded but is not in the library yet — try refreshing the library`));
         } catch (e) {
-          toast.error(e instanceof MediaUploadError || e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ");
+          toast.error(e instanceof MediaUploadError || e instanceof Error ? e.message : tr("อัปโหลดไม่สำเร็จ", "Could not upload"));
         } finally {
           setPct(null);
         }
@@ -761,9 +762,9 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
         if (d) { fd.append("width", String(d.w)); fd.append("height", String(d.h)); }
         const res = await apiFetch("/api/assets", { method: "POST", body: fd });
         const j = await res.json();
-        if (!res.ok || j.error) throw new Error(j.error || "อัปโหลดไม่สำเร็จ");
+        if (!res.ok || j.error) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ", "Could not upload"));
         if (j.data) done.push(j.data as AssetRow);
-      } catch (e) { toast.error(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ"); }
+      } catch (e) { toast.error(e instanceof Error ? e.message : tr("อัปโหลดไม่สำเร็จ", "Could not upload")); }
     }
     setBusy(false);
     if (done.length && albumId && albumName) setRecentAlbums(pushRecent(RECENT_KEYS.uploadAlbums, { id: albumId, name: albumName }).slice(0, 3));
@@ -774,11 +775,11 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
     <div className="space-y-2">
     {/* อัปเข้าอัลบั้ม (ตัวเลือกอัลบั้มกลาง · สร้างใหม่ได้ตามสิทธิ์) + อัลบั้มที่ใช้ล่าสุด */}
     <div className="flex flex-wrap items-center gap-2 text-[13px]">
-      <span className="font-medium text-slate-700">อัปเข้าอัลบั้ม</span>
-      <AlbumSelect albums={albums} value={albumId} onChange={chooseAlbum} noneLabel="ไม่ใส่อัลบั้ม (คลังกลางเฉย ๆ)" compact showCount className="w-72 max-w-full" onCreated={onAlbumCreated} />
+      <span className="font-medium text-slate-700">{tr("อัปเข้าอัลบั้ม", "Upload to album")}</span>
+      <AlbumSelect albums={albums} value={albumId} onChange={chooseAlbum} noneLabel={tr("ไม่ใส่อัลบั้ม (คลังกลางเฉย ๆ)", "No album (main library only)")} compact showCount className="w-72 max-w-full" onCreated={onAlbumCreated} />
       {recentAlbums.filter((r) => r.id !== albumId).length > 0 && (
         <span className="flex flex-wrap items-center gap-1 text-[12px]">
-          <span className="text-slate-400">ใช้ล่าสุด:</span>
+          <span className="text-slate-400">{tr("ใช้ล่าสุด:", "Recent:")}</span>
           {recentAlbums.filter((r) => r.id !== albumId).map((r) => (
             <button key={r.id} type="button" onClick={() => chooseAlbum(r.id)} className="h-6 max-w-[12rem] truncate rounded-full border border-slate-200 bg-white px-2 text-slate-600 hover:border-indigo-300">{r.name}</button>
           ))}
@@ -793,13 +794,13 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
       className={`cursor-pointer rounded-xl border-2 border-dashed p-10 text-center ${dragOver ? "border-indigo-400 bg-indigo-50" : "border-slate-300 bg-slate-50"}`}
     >
       <div className="text-4xl mb-2">{busy ? "⏳" : "⬆️"}</div>
-      <p className="text-sm font-medium text-slate-700">{busy ? (pct ? (pct.pct === 100 ? `ส่ง ${pct.name} ครบแล้ว · กำลังบันทึกเข้าคลัง…` : `กำลังอัปโหลด ${pct.name}${pct.pct != null ? ` · ${pct.pct}%` : "…"}`) : "กำลังอัปโหลด…") : "ลากไฟล์มาวาง หรือ คลิกเลือก"}</p>
+      <p className="text-sm font-medium text-slate-700">{busy ? (pct ? (pct.pct === 100 ? tr(`ส่ง ${pct.name} ครบแล้ว · กำลังบันทึกเข้าคลัง…`, `${pct.name} sent · saving to the library…`) : tr(`กำลังอัปโหลด ${pct.name}${pct.pct != null ? ` · ${pct.pct}%` : "…"}`, `Uploading ${pct.name}${pct.pct != null ? ` · ${pct.pct}%` : "…"}`)) : tr("กำลังอัปโหลด…", "Uploading…")) : tr("ลากไฟล์มาวาง หรือ คลิกเลือก", "Drop files here or click to choose")}</p>
       {pct?.pct != null && (
         <div className="mx-auto mt-2 h-1.5 w-56 overflow-hidden rounded-full bg-indigo-100">
           <div className="h-full bg-indigo-500 transition-all" style={{ width: `${pct.pct}%` }} />
         </div>
       )}
-      <p className="text-[12px] text-slate-400 mt-1">{albumName ? `อัปแล้วจะเข้าอัลบั้ม "${albumName}" + ถูกเลือกให้อัตโนมัติ (ไฟล์เกิน 4 MB / วิดีโอ เข้าคลังกลางเท่านั้น)` : "อัปแล้วจะเข้าคลังกลาง + ถูกเลือกให้อัตโนมัติ"}{!allowed || allowed.includes("video") ? " · วิดีโอ MP4 / WebM ถึง 200 MB" : ""}</p>
+      <p className="text-[12px] text-slate-400 mt-1">{albumName ? tr(`อัปแล้วจะเข้าอัลบั้ม "${albumName}" + ถูกเลือกให้อัตโนมัติ (ไฟล์เกิน 4 MB / วิดีโอ เข้าคลังกลางเท่านั้น)`, `Uploads go to the album "${albumName}" and are selected for you (files over 4 MB / videos go to the main library only)`) : tr("อัปแล้วจะเข้าคลังกลาง + ถูกเลือกให้อัตโนมัติ", "Uploads go to the main library and are selected for you")}{!allowed || allowed.includes("video") ? tr(" · วิดีโอ MP4 / WebM ถึง 200 MB", " · MP4 / WebM video up to 200 MB") : ""}</p>
       <input ref={inputRef} type="file" multiple={true} accept={accept}
         className="hidden" onChange={(e) => e.target.files && handle(e.target.files)} />
     </div>

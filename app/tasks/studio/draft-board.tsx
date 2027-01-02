@@ -24,7 +24,7 @@ import type { CardDesignerAddApi } from "@/components/card-designer";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { newImageEl, newTextEl, type CardDoc, type CardEl } from "@/lib/gift-card-design";
 import type { DraftInsert } from "@/lib/creative-studio-type";
-import { studioLessonHref, type StudioListRow, type StudioSize } from "@/lib/creative-studio";
+import { studioSizeLabel, studioLessonHref, type StudioListRow, type StudioSize } from "@/lib/creative-studio";
 import {
   adaptDoc, draftStatusInfo, studioScale, type DraftStatus, type StudioDraft,
 } from "@/lib/creative-studio-drafts";
@@ -56,12 +56,12 @@ const CardDesigner = dynamic(() => import("@/components/card-designer").then((m)
 const WordModal = dynamic(() => import("./letter-ui").then((m) => m.WordModal), { ssr: false });
 
 /** ชื่อสถานะ/การเรียงภาษาอังกฤษ (ข้อมูลกลางมีแต่ภาษาไทย) */
-const STATUS_EN: Record<string, string> = { draft: "Draft", review: "In review", approved: "Approved", changes: "Changes requested" };
+const STATUS_EN: Record<string, string> = { draft: "Draft", review: "In review", approved: "Approved", changes: "Needs edits" };
 const SORT_EN: Record<string, string> = { uses: "Most used", recent: "Recent", name: "Name" };
 
 const img = (key: string | null, w = 400) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}` : "");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const sizeLabel = (s: StudioSize) => `${s.label} ${s.w}×${s.h}`;
+const sizeLabel = (s: StudioSize) => `${studioSizeLabel(s)} ${s.w}×${s.h}`;
 const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const ratioOf = (url: string) => new Promise<number>((res) => { const im = new Image(); im.onload = () => res(im.naturalWidth / Math.max(1, im.naturalHeight)); im.onerror = () => res(1); im.src = url; });
 
@@ -145,7 +145,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
     setDoc({ ...doc, els: [...doc.els, el] });
     toast.undo(t(
       `ใส่${insert.kind === "text" ? "ข้อความ" : "ตัวหนังสือศิลป์"}ลง ${draftRef.current?.name ?? "แบบร่าง"}${size ? ` (${size.label})` : ""} แล้ว — ยังไม่บันทึก`,
-      `Added ${insert.kind === "text" ? "text" : "lettering"} to ${draftRef.current?.name ?? "draft"}${size ? ` (${size.label})` : ""} — not saved yet`,
+      `Added ${insert.kind === "text" ? "text" : "lettering"} to ${draftRef.current?.name ?? "draft"}${size ? ` (${studioSizeLabel(size)})` : ""} — not saved yet`,
     ), () => setDoc(before), { ms: 8000 });
     onInserted?.();
   }, [insert, api.loading, drafts.length, doc, can.edit, setDoc, size, toast, onInserted, t]);
@@ -201,7 +201,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       });
     } catch (e) {
       const msg = (e as Error).message;
-      if (msg.includes("โหลดใหม่")) toast.action(msg, t("โหลดใหม่", "Reload"), () => { setWork((w) => { const n = { ...w }; delete n[d.id]; return n; }); void api.reload(); });
+      if (/โหลดใหม่|reload first/i.test(msg)) toast.action(msg, t("โหลดใหม่", "Reload"), () => { setWork((w) => { const n = { ...w }; delete n[d.id]; return n; }); void api.reload(); });
       else toast.error(msg);
     }
   };
@@ -264,7 +264,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         const name = `${project.name} ${d.name} ${s.label} ${s.w}x${s.h}.jpg`.replace(/[\\/:*?"<>|]/g, "-");
         const fd = new FormData(); fd.append("file", new File([jpg], name, { type: "image/jpeg" })); fd.append("folder", "studio-review"); fd.append("no_library", "1");
         const up = await (await apiFetch("/api/admin/upload", { method: "POST", body: fd })).json().catch(() => ({}));
-        if (!up.r2_key) throw new Error(up.error || t(`อัปรูป ${s.label} ไม่สำเร็จ`, `Failed to upload ${s.label} image`));
+        if (!up.r2_key) throw new Error(up.error || t(`อัปรูป ${s.label} ไม่สำเร็จ`, `Failed to upload ${studioSizeLabel(s)} image`));
         images.push({ r2_key: up.r2_key, file_name: name, label: s.label });
       }
       const j = await studioWrite<{ data: StudioDraft }>(`/api/studio/drafts/${d.id}/review`, "POST", { images });
@@ -319,7 +319,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
     setResizeOpen(false);
     toast.undo(t(
       `จัด ${Object.keys(fresh).length} ขนาดตาม "${size.label}" แล้ว — เปิดดูแต่ละขนาดแล้วเกลี่ยต่อ (ยังไม่บันทึก)`,
-      `Laid out ${Object.keys(fresh).length} sizes from "${size.label}" — open each size to fine-tune (not saved yet)`,
+      `Laid out ${Object.keys(fresh).length} sizes from "${studioSizeLabel(size)}" — open each size to fine-tune (not saved yet)`,
     ), () => {
       setWork((w) => ({ ...w, [d.id]: { docs: cur, base: w[d.id]?.base ?? d.updated_at } }));
     }, { ms: 10000 });
@@ -425,7 +425,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const linkedSub = checksApi.data?.subtask ?? null;
   const SUB_TH: Record<string, string> = {
     todo: t("ยังไม่ส่ง", "Not submitted"), in_progress: t("กำลังทำ", "In progress"), submitted: t("รออนุมัติ", "Awaiting approval"),
-    approved: t("อนุมัติแล้ว", "Approved"), revision_requested: t("ส่งกลับแก้", "Changes requested"), canceled: t("ยกเลิก", "Canceled"),
+    approved: t("อนุมัติแล้ว", "Approved"), revision_requested: t("ส่งกลับแก้", "Needs edits"), canceled: t("ยกเลิก", "Canceled"),
   };
   const checkBar = draft && (
     <div className="space-y-1">
@@ -562,7 +562,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           })}
         </div>
         {can.edit && <button type="button" className={`${btn} w-full justify-center`} onClick={() => setNewOpen(true)}><Icon name="plus" /> {t("แบบร่างใหม่", "New draft")}</button>}
-        {drafts.length > 1 && <button type="button" className={`${btn} w-full justify-center`} onClick={() => setCompareOpen(true)}><Icon name="columns" /> {t("เทียบเวอร์ชัน", "Compare versions")}</button>}
+        {drafts.length > 1 && <button type="button" className={`${btn} w-full justify-center`} onClick={() => setCompareOpen(true)}><Icon name="columns" /> {t("เทียบเวอร์ชัน", "Compare")}</button>}
       </aside>
 
       <section className="min-w-0 space-y-2">
@@ -896,7 +896,7 @@ function SizesModal({ open, onClose, draft, options, dirty, onSave }: { open: bo
         <p className="text-[12px] text-slate-500">{t("ขนาดที่เพิ่มใหม่ ระบบจัดจากขนาดแรกให้ก่อน · ไม่เกิน 6 ขนาด", "New sizes are laid out from the first size · up to 6 sizes")}</p>
         {removed.length > 0 && <p className="rounded bg-amber-50 p-2 text-[12px] text-amber-800">{t(
           `เอาออก: ${removed.map((s) => s.label).join(", ")} — งานของขนาดนี้จะหาย (กดย้อนกลับได้ทันทีหลังบันทึก)`,
-          `Removing: ${removed.map((s) => s.label).join(", ")} — work in these sizes will be lost (you can undo right after saving)`,
+          `Removing: ${removed.map((s) => studioSizeLabel(s)).join(", ")} — work in these sizes will be lost (you can undo right after saving)`,
         )}</p>}
         {dirty && <p className="text-[12px] text-slate-500">{t("งานที่ยังไม่บันทึกจะถูกบันทึกไปพร้อมกัน", "Unsaved work will be saved at the same time")}</p>}
       </div>
@@ -915,7 +915,7 @@ function CompareModal({ open, onClose, drafts, docsOf, initialB }: { open: boole
   const docFor = (d: StudioDraft | undefined) => (d && s ? docsOf(d)[d.sizes.find((x) => x.w === s.w && x.h === s.h)?.key ?? ""] : null);
   const opts = drafts.map((d) => ({ value: d.id, label: `${d.name} · ${t(draftStatusInfo(d.status).th, STATUS_EN[draftStatusInfo(d.status).key] ?? draftStatusInfo(d.status).th)}` }));
   return (
-    <ERPModal open={open} onClose={onClose} title={t("เทียบเวอร์ชัน", "Compare versions")} size="xl">
+    <ERPModal open={open} onClose={onClose} title={t("เทียบเวอร์ชัน", "Compare")} size="xl">
       <div className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
           <div className="w-48"><ERPFormField label={t("ซ้าย", "Left")}><ERPSelect value={aId} onChange={(e) => setA(e.target.value)} options={opts} /></ERPFormField></div>

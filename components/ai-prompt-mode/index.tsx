@@ -27,6 +27,7 @@ import { ERPModal } from "@/components/modal";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { AI_APPS, PROMPT_RETRY_HINT, effectiveMode, modePrefKey, parseModePref, promptButton, type PromptMode, type PromptResultKind, type SavedPrompt } from "@/lib/ai-prompt-mode";
+import { tr } from "@/lib/lang";
 
 export type AiPromptState = {
   status: { available: boolean; reason: string | null };
@@ -38,7 +39,7 @@ const EMPTY: AiPromptState = { status: { available: false, reason: null }, templ
 async function call<T>(path: string, method: "POST" | "PATCH" | "DELETE" | "PUT", body?: unknown): Promise<T> {
   const res = await apiFetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ กรุณาลองใหม่");
+  if (!res.ok || j.error) throw new Error(j.error || tr("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"));
   return j.data as T;
 }
 
@@ -53,7 +54,7 @@ export function useAiPrompt(serviceKey: string) {
       if (!res.ok || j.error) throw new Error(j.error);
       const d = j.data;
       setState({ status: d.status, template: d.template, isCustom: !!d.is_custom, defaultPrompt: d.default_prompt, saved: d.saved ?? [], isAdmin: !!d.can?.admin });
-    } catch { setState((s) => ({ ...s, status: { available: false, reason: "เช็กสถานะ AI ไม่ได้ — ใช้โหมด prompt ไปก่อน" } })); }
+    } catch { setState((s) => ({ ...s, status: { available: false, reason: tr("เช็กสถานะ AI ไม่ได้ — ใช้โหมด prompt ไปก่อน", "Could not check the AI status — use prompt mode for now") } })); }
     finally { setLoading(false); }
   }, [serviceKey]);
   useEffect(() => { void reload(); }, [reload]);
@@ -67,18 +68,18 @@ export function useAiPrompt(serviceKey: string) {
 export type AiPromptApi = ReturnType<typeof useAiPrompt>;
 
 /** สวิตช์ "ให้ AI ทำ / โหมด prompt" — โชว์เมื่อ AI ใช้ได้ (ใช้ไม่ได้ = บอกเหตุผล + โหมด prompt อย่างเดียว) */
-export function AiModeSwitch({ ai, mode: modeProp, onChange: onChangeProp, apiLabel = "ให้ AI ทำ (เสียเงิน)" }: { ai: AiPromptApi; mode?: PromptMode; onChange?: (m: PromptMode) => void; apiLabel?: string }) {
+export function AiModeSwitch({ ai, mode: modeProp, onChange: onChangeProp, apiLabel = tr("ให้ AI ทำ (เสียเงิน)", "Let AI do it (paid)") }: { ai: AiPromptApi; mode?: PromptMode; onChange?: (m: PromptMode) => void; apiLabel?: string }) {
   const mode = modeProp ?? ai.mode;
   const onChange = onChangeProp ?? ai.setPick;
   if (ai.loading) return null;
   if (!ai.status.available) {
-    return <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[12px] text-slate-600"><Icon name="info-circle" />โหมด prompt · ฟรี{ai.status.reason ? ` — ${ai.status.reason}` : ""}</span>;
+    return <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[12px] text-slate-600"><Icon name="info-circle" />{tr("โหมด prompt · ฟรี", "Prompt mode · free")}{ai.status.reason ? ` — ${ai.status.reason}` : ""}</span>;
   }
   const b = (m: PromptMode, label: string) => (
     <button type="button" onClick={() => onChange(m)} aria-pressed={mode === m}
       className={`h-7 px-2.5 text-[12px] ${mode === m ? "bg-violet-50 font-medium text-violet-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>
   );
-  return <div className="inline-flex overflow-hidden rounded-md border border-slate-300">{b("api", apiLabel)}{b("prompt", "โหมด prompt (ฟรี)")}</div>;
+  return <div className="inline-flex overflow-hidden rounded-md border border-slate-300">{b("api", apiLabel)}{b("prompt", tr("โหมด prompt (ฟรี)", "Prompt mode (free)"))}</div>;
 }
 
 export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText, phone = false, busy = false }: {
@@ -277,7 +278,7 @@ export function AiPromptDialog({ ai, open, title, description, load, onText, onC
     let alive = true;
     setData(null); setErr(null);
     loadRef.current().then((d) => { if (alive) setData({ prompt: d.prompt, images: d.images ?? [] }); })
-      .catch((e) => { if (alive) setErr((e as Error).message || "เตรียม prompt ไม่สำเร็จ กรุณาลองใหม่"); });
+      .catch((e) => { if (alive) setErr((e as Error).message || tr("เตรียม prompt ไม่สำเร็จ กรุณาลองใหม่", "Could not prepare the prompt. Please try again")); });
     return () => { alive = false; };
   }, [open]);
   const handle = async (text: string, used: string) => {
@@ -290,11 +291,11 @@ export function AiPromptDialog({ ai, open, title, description, load, onText, onC
   };
   return (
     <ERPModal open={open} onClose={busy ? () => {} : onClose} size="md" title={title}
-      description={description ?? "โหมด prompt (ฟรี) — คัดลอกไปวางใน ChatGPT / Gemini ของเราเอง แล้ววางคำตอบกลับ"}>
+      description={description ?? tr("โหมด prompt (ฟรี) — คัดลอกไปวางใน ChatGPT / Gemini ของเราเอง แล้ววางคำตอบกลับ", "Prompt mode (free) — copy it into your own ChatGPT / Gemini, then paste the answer back")}>
       <div className="space-y-2">
         {!ai.loading && !ai.status.available && <AiModeSwitch ai={ai} />}
         {err && <p role="alert" className="rounded-md bg-rose-50 px-2.5 py-1.5 text-[12px] text-rose-700">{err}</p>}
-        {!data && !err && <p className="py-6 text-center text-sm text-slate-400">กำลังเตรียม prompt…</p>}
+        {!data && !err && <p className="py-6 text-center text-sm text-slate-400">{tr("กำลังเตรียม prompt…", "Preparing the prompt…")}</p>}
         {data && <AiPromptPanel ai={ai} prompt={data.prompt} images={data.images} result="text" onText={handle} phone={phone} busy={busy} />}
       </div>
     </ERPModal>

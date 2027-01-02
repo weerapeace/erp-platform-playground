@@ -20,6 +20,7 @@ import { useAuth, type Permission } from "@/components/auth";
 import { FloatingDropdown, PICKER_PANEL, PICKER_NAME_CLASS } from "@/components/floating-dropdown";
 import { loadRecent, pushRecent, loadFav, toggleFav, keepOnlyPicks } from "@/lib/recent-picks";   // "เคยใช้ล่าสุด" + ปักหมุด (ของกลาง)
 import { useT } from "@/components/i18n";   // 2 ภาษา: *_en ใน config (ไม่ใส่ = ใช้ไทย)
+import { tr } from "@/lib/lang";
 
 // ---- Shared types ----
 
@@ -452,5 +453,5 @@ export const SoOrderPicker = createMasterPicker<SoOrderPickerValue>({
   createPermission: "so.create",
   allowCreate: false,
   verifyRecent: true,
-  secondaryRender: (v) => v.due_date ? <span>ส่ง {new Date(v.due_date).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</span> : null,
+  secondaryRender: (v) => v.due_date ? <span>{tr("ส่ง", "Due")} {new Date(v.due_date).toLocaleDateString(tr("th-TH", "en-GB"), { day: "numeric", month: "short" })}</span> : null,
 });

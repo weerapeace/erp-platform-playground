@@ -24,6 +24,7 @@ import { loadTypeItems, typeAiUsed } from "@/lib/creative-studio-server";
 import { loadTemplate, promptStatus } from "@/lib/ai-prompt-mode-server";
 
 import { registerStudioStickers, type StudioSticker } from "@/lib/sticker-server";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -45,9 +46,10 @@ async function uid(request: Request): Promise<string | null> {
 }
 
 export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const p = await project(ctx);
-  if (!p) return bad("ไม่พบโปรเจกต์นี้", 404);
+  if (!p) return bad(t("ไม่พบโปรเจกต์นี้", "Project not found"), 404);
   const sp = new URL(request.url).searchParams;
   const trash = sp.get("trash") === "1";
   const kind = sp.get("kind") === "element" ? "element" : "type";
@@ -65,15 +67,16 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
     });
   } catch (e) {
     console.error("[studio/type]", e);
-    return bad("โหลดตัวหนังสือไม่สำเร็จ กรุณาลองใหม่", 500);
+    return bad(t("โหลดตัวหนังสือไม่สำเร็จ กรุณาลองใหม่", "Could not load the lettering. Please try again"), 500);
   }
 }
 
 export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const p = await project(ctx);
-  if (!p) return bad("ไม่พบโปรเจกต์นี้", 404);
-  if (!p.is_active) return bad("โปรเจกต์นี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
+  if (!p) return bad(t("ไม่พบโปรเจกต์นี้", "Project not found"), 404);
+  if (!p.is_active) return bad(t("โปรเจกต์นี้อยู่ในถังขยะ — กู้คืนก่อน", "This project is in the trash — restore it first"), 409);
   const admin = supabaseAdmin();
   const me = await uid(request);
   const isForm = (request.headers.get("content-type") ?? "").includes("multipart/form-data");
@@ -81,9 +84,9 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   // ── วางผลจากโหมด prompt (รูปที่ได้จาก ChatGPT / Gemini) ──
   if (isForm) {
     let form: FormData;
-    try { form = await request.formData(); } catch { return bad("ไฟล์ไม่ถูกต้อง"); }
+    try { form = await request.formData(); } catch { return bad(t("ไฟล์ไม่ถูกต้อง", "The file is not valid")); }
     const files = form.getAll("file").filter((f): f is File => f instanceof File).slice(0, 4);
-    if (!files.length) return bad("ยังไม่ได้เลือกรูป");
+    if (!files.length) return bad(t("ยังไม่ได้เลือกรูป", "No image selected yet"));
     const kind = form.get("kind") === "element" ? "element" : "type";
     const source = form.get("source") === "freepik" ? "freepik" : "manual";
     const words = kind === "element" ? cleanWhat(form.get("words")) : cleanWords(form.get("words"));
@@ -94,19 +97,19 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const stickers: StudioSticker[] = [];
     for (const f of files) {
       const ext = IMG_TYPES[f.type];
-      if (!ext) return bad("ใช้รูป PNG / WEBP / JPG เท่านั้น");
-      if (f.size > IMG_MAX) return bad("รูปใหญ่เกิน 4 MB — บันทึกรูปจากแอปใหม่ หรือย่อก่อน");
+      if (!ext) return bad(t("ใช้รูป PNG / WEBP / JPG เท่านั้น", "PNG / WEBP / JPG images only"));
+      if (f.size > IMG_MAX) return bad(t("รูปใหญ่เกิน 4 MB — บันทึกรูปจากแอปใหม่ หรือย่อก่อน", "The image is larger than 4 MB — save it again from the app or make it smaller"));
       const id = crypto.randomUUID();
       const key = `studio-type/${p.id}/${id}.${ext}`;
       const bytes = new Uint8Array(await f.arrayBuffer());
-      try { await r2PutObject(key, bytes, f.type); } catch { return bad("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 502); }
+      try { await r2PutObject(key, bytes, f.type); } catch { return bad(t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not upload the image. Please try again"), 502); }
       const w = Number(form.get("width")), h = Number(form.get("height"));
       rows.push({ id, project_id: p.id, kind, words, style_key: styleKey, category, prompt, source, r2_key: key,
         width: files.length === 1 && w > 0 ? Math.round(w) : null, height: files.length === 1 && h > 0 ? Math.round(h) : null, requested_by: me });
       stickers.push({ item_id: id, r2_key: key, words: words || f.name.replace(/\.[^.]+$/, ""), category, source, content_type: f.type, width: files.length === 1 && w > 0 ? Math.round(w) : null, height: files.length === 1 && h > 0 ? Math.round(h) : null, bytes });
     }
     const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);
-    if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
+    if (error) return bad(t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"), 500);
     const ids = rows.map((r) => r.id as string);
     await writeAuditFor(request, admin, { action: "create", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, kind, source, count: ids.length, ids } });
     if (kind === "element") await registerStudioStickers(admin, stickers, { brandId: p.brand_id, userId: me });   // เข้าคลังสติกเกอร์กลางเอง
@@ -115,16 +118,16 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
 
   // ── AI สร้างรูป ──
   let b: Record<string, unknown>;
-  try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  try { b = await request.json(); } catch { return bad(t("ข้อมูลไม่ถูกต้อง", "The data is not valid")); }
   const kind = b.kind === "element" ? "element" : "type";
   const words = kind === "element" ? cleanWhat(b.words) : cleanWords(b.words);
-  if (!words) return bad(kind === "element" ? "บอกก่อนว่าอยากได้ป้าย/สติกเกอร์แบบไหน" : "พิมพ์คำที่จะทำก่อน");
+  if (!words) return bad(kind === "element" ? t("บอกก่อนว่าอยากได้ป้าย/สติกเกอร์แบบไหน", "Describe the badge or sticker you want first") : t("พิมพ์คำที่จะทำก่อน", "Type the words to make first"));
   const style = kind === "element" ? elementStyle(String(b.style_key ?? "")) : typeStyle(String(b.style_key ?? ""));
   const shape = kind === "element" ? typeShape("square") : typeShape(b.shape);
   const used = await typeAiUsed(admin, p.id);
   const cap = p.type_cap ?? TYPE_CAP_DEFAULT;
   const n = runCount(used, cap, Number(b.n) || undefined);
-  if (n <= 0) return bad(`ครบเพดานของโปรเจกต์นี้แล้ว (${cap} รูป) — ใช้โหมด prompt ได้ฟรี หรือให้หัวหน้าเพิ่มเพดาน`, 409);
+  if (n <= 0) return bad(t(`ครบเพดานของโปรเจกต์นี้แล้ว (${cap} รูป) — ใช้โหมด prompt ได้ฟรี หรือให้หัวหน้าเพิ่มเพดาน`, `This project has reached its limit (${cap} images) — prompt mode is free, or ask a manager to raise the limit`), 409);
   const tpl = await loadTemplate(admin, kind === "element" ? STUDIO_ELEMENT_KEY : STUDIO_TYPE_KEY);
   const colors = Array.isArray(b.colors) ? b.colors.map(String) : [];
   const prompt = kind === "element"
@@ -138,7 +141,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) return NextResponse.json({ data: null, error: e.message, prompt_mode: true }, { status: 409 });
     console.error("[studio/type ai]", e);
-    return bad((e as Error).message?.startsWith("AI") ? (e as Error).message : "AI สร้างรูปไม่สำเร็จ กรุณาลองใหม่ หรือใช้โหมด prompt", 502);
+    return bad((e as Error).message?.startsWith("AI") ? (e as Error).message : t("AI สร้างรูปไม่สำเร็จ กรุณาลองใหม่ หรือใช้โหมด prompt", "The AI could not create the image. Try again or use prompt mode"), 502);
   }
   const perImage = gen.images.length ? Math.round((gen.costThb / gen.images.length) * 10000) / 10000 : 0;
   const rows: Record<string, unknown>[] = [];
@@ -151,9 +154,9 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     stickers.push({ item_id: id, r2_key: key, words, category: isElementCategory(b.category) ? b.category : null, source: "ai", content_type: "image/png", width: shape.w, height: shape.h, bytes });
     rows.push({ id, project_id: p.id, kind, words, style_key: style?.key ?? null, category: kind === "element" && isElementCategory(b.category) ? b.category : null, prompt, source: "ai", r2_key: key, width: shape.w, height: shape.h, model: gen.model, cost_thb: perImage, requested_by: me });
   }
-  if (!rows.length) return bad("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", 502);
+  if (!rows.length) return bad(t("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", "Could not save the image. Please try again"), 502);
   const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);
-  if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
+  if (error) return bad(t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"), 500);
   const ids = rows.map((r) => r.id as string);
   await writeAuditFor(request, admin, { action: "ai_generate", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, kind, count: ids.length, ids, model: gen.model, est_thb: gen.costThb, words, style: style?.key ?? null } });
   if (kind === "element") await registerStudioStickers(admin, stickers, { brandId: p.brand_id, userId: me });   // เข้าคลังสติกเกอร์กลางเอง
@@ -161,16 +164,17 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_APPROVE); if (denied) return denied;
   const p = await project(ctx);
-  if (!p) return bad("ไม่พบโปรเจกต์นี้", 404);
+  if (!p) return bad(t("ไม่พบโปรเจกต์นี้", "Project not found"), 404);
   let b: Record<string, unknown>;
-  try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
+  try { b = await request.json(); } catch { return bad(t("ข้อมูลไม่ถูกต้อง", "The data is not valid")); }
   const cap = cleanCap(b.type_cap);
-  if (cap === null) return bad("เพดานต้องเป็นจำนวนเต็ม 0–500");
+  if (cap === null) return bad(t("เพดานต้องเป็นจำนวนเต็ม 0–500", "The limit must be a whole number from 0 to 500"));
   const admin = supabaseAdmin();
   const { error } = await admin.from(STUDIO_TABLE).update({ type_cap: cap }).eq("id", p.id);
-  if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
+  if (error) return bad(t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Could not save. Please try again"), 500);
   await writeAuditFor(request, admin, { action: "update", entityType: STUDIO_TABLE, entityId: p.id, metadata: { name: p.name, changes: auditDiff({ type_cap: p.type_cap }, { type_cap: cap }) } });
   return NextResponse.json({ data: { type_cap: cap }, error: null });
 }

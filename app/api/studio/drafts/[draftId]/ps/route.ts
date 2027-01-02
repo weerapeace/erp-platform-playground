@@ -15,6 +15,7 @@ import { STUDIO_EDIT, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { PS_SEND_MAX, STUDIO_PS_TABLE } from "@/lib/creative-studio-ps";
 import { cleanPsPalette } from "@/lib/creative-studio-palette";
 import { loadPsJobs, loadStudioDrafts } from "@/lib/creative-studio-server";
+import { reqT, reqLang } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,27 +24,29 @@ type Ctx = { params: Promise<{ draftId: string }> };
 const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
 
 export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const { draftId } = await ctx.params;
-  if (!isUuid(draftId)) return bad("ไม่พบแบบร่างนี้", 404);
+  if (!isUuid(draftId)) return bad(t("ไม่พบแบบร่างนี้", "Draft not found"), 404);
   try {
     const data = await loadPsJobs(supabaseAdmin(), { draftId, trash: new URL(request.url).searchParams.get("trash") === "1" });
     return NextResponse.json({ data, error: null });
-  } catch (e) { return bad(friendlyDbError((e as Error).message), 500); }
+  } catch (e) { return bad(friendlyDbError((e as Error).message, reqLang(request)), 500); }
 }
 
 export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const t = reqT(request);
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const { draftId } = await ctx.params;
-  if (!isUuid(draftId)) return bad("ไม่พบแบบร่างนี้", 404);
+  if (!isUuid(draftId)) return bad(t("ไม่พบแบบร่างนี้", "Draft not found"), 404);
   let body: Record<string, unknown>;
-  try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  try { body = await request.json(); } catch { return bad(t("ข้อมูลที่ส่งมาไม่ถูกต้อง", "The data sent is not valid")); }
   const admin = supabaseAdmin();
   const [draft] = await loadStudioDrafts(admin, { ids: [draftId] });
-  if (!draft || draft.deleted_at || draft.kind !== "draft") return bad("ไม่พบแบบร่างนี้", 404);
+  if (!draft || draft.deleted_at || draft.kind !== "draft") return bad(t("ไม่พบแบบร่างนี้", "Draft not found"), 404);
   const keys = Array.isArray(body.size_keys) ? [...new Set(body.size_keys.map(String))] : [];
   const sizes = draft.sizes.filter((s) => keys.includes(s.key)).slice(0, PS_SEND_MAX);
-  if (!sizes.length) return bad("เลือกขนาดที่จะส่งอย่างน้อย 1 ขนาด");
+  if (!sizes.length) return bad(t("เลือกขนาดที่จะส่งอย่างน้อย 1 ขนาด", "Pick at least 1 size to send"));
   const palette = cleanPsPalette(body.palette);
   let uid: string | null = null;
   try { uid = (await supabaseFromRequest(request).auth.getUser()).data.user?.id ?? null; } catch { /* */ }
@@ -52,7 +55,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     size_key: s.key, size: s, doc_snapshot: draft.docs[s.key], status: "queued", requested_by: uid, palette,
   }));
   const { data: ins, error } = await admin.from(STUDIO_PS_TABLE).insert(rows).select("id");
-  if (error || !ins) return bad(friendlyDbError(error?.message ?? ""));
+  if (error || !ins) return bad(friendlyDbError(error?.message ?? "", reqLang(request)));
   const ids = (ins as { id: string }[]).map((r) => r.id);
   for (const [i, id] of ids.entries()) {
     await writeAuditFor(request, admin, {
