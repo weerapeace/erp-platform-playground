@@ -35,6 +35,7 @@ import { pickListingDescription } from "@/lib/listing-description";
 import { pickListingTitle } from "@/lib/listing-title";
 import { listingColorName, listingDefaultImages } from "@/lib/listing-defaults";
 import { noteToHtml, isHtmlNote } from "@/lib/rich-note";
+import { sellBaseCode } from "@/lib/product-listing-checks";
 import { lazAttrEditable, lazAttrRekey, lazAttrValueProblem, lazNormAttr, linesToHighlights, type LazadaAttrDef } from "@/lib/lazada-listing-edit";
 import { skuImageKeys, type SkuImageSource } from "@/lib/sku-gallery-images";
 import { applyAttrDefaults, defaultAttrRules, type AttrDefaultRule } from "@/lib/listing-attr-defaults";
@@ -185,7 +186,7 @@ const COLOR_NAME = /color/i;
 export function splitSkus<T extends Pick<LazCreateSku, "code" | "is_active" | "sale_ok">>(rows: T[]) {
   const act = rows.filter((s) => s.is_active);
   const byCode = new Map(act.map((s) => [s.code, s]));
-  const baseOf = (code: string): string | null => { const m = code.match(/^(.*\d)[A-Za-z]+$/); return m ? m[1] : null; };
+  const baseOf = sellBaseCode;
   const masters = new Set<string>();
   for (const s of act) { const b = baseOf(s.code); if (b && byCode.has(b)) masters.add(b); }
   const masterOf = (code: string) => { const b = baseOf(code); return b ? byCode.get(b) ?? null : null; };

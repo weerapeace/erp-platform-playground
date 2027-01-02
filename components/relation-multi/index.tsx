@@ -17,6 +17,8 @@ import { HoverPreview } from "@/components/hover-image";
 import { ColorTranslateModal } from "./color-translate";
 import { ChildBulkAddModal } from "./bulk-add";
 import { ChildReorderModal } from "./reorder";
+// ＋ เพิ่มแบบ/ไซส์ ให้สีที่มีอยู่ — โหลดเมื่อกดปุ่ม
+const O2MVariantAdder = nextDynamic(() => import("./variant-adder").then((m) => m.O2MVariantAdder), { ssr: false });
 import { Icon } from "@/components/icon";
 import { CopyButton } from "@/components/copy-button";
 import { TagOrganizerModal } from "@/components/tag-organizer";
@@ -32,6 +34,7 @@ import { colorCodeOf } from "@/lib/product-listing-checks";
 import { useTextRules } from "@/components/platform-text-check";
 const ShortenNamesModal = nextDynamic(() => import("@/components/platform-text-check").then((m) => m.ShortenNamesModal), { ssr: false });
 import { checkShopText, splitAtLimit, tightestOver } from "@/lib/platform-text-rules";
+import { stripOptionSuffix } from "@/lib/listing-defaults";
 import type { SkuUsage } from "@/lib/sku-usage";
 import { ChildImageBoard, uploadImagesToRecord } from "./image-board";
 import { useViewPref } from "@/lib/use-view-pref";
@@ -644,219 +647,6 @@ function ColorDictModal({ rows, onReload, onClose }: {
     </div>
   );
   return typeof document !== "undefined" ? createPortal(node, document.body) : node;
-}
-
-// ---- เพิ่ม "แบบ/ไซส์" ให้สีที่มีอยู่ (สร้างหลาย SKU ลูกทีเดียว) — ใช้กับตารางที่จัดกลุ่ม (SKU ลูก) ----
-//      ส่ง bases มาได้หลายตัว = สร้างแบบตาราง "ทุกสีที่ติ๊ก × ทุกไซส์ที่กรอก" ในครั้งเดียว
-function O2MVariantAdder({ moduleKey, fkField, parentValue, titleField, groupField, bases, existingCodes, onDone, onClose }: {
-  moduleKey: string; fkField: string; parentValue: string | number;
-  titleField: string; groupField: string;
-  bases: Record<string, unknown>[]; existingCodes: Set<string>;
-  onDone: (created: number, skipped: number) => void; onClose: () => void;
-}) {
-  const t = useT();
-  const nameOf = (b: Record<string, unknown>) => String(b.color_th ?? b[groupField] ?? b.color ?? String(b[titleField] ?? ""));
-  const multi = bases.length > 1;
-  // สีที่ติ๊กไว้ (โหมดหลายสี) — ค่าเริ่มต้นติ๊กทุกสี
-  const [picked, setPicked] = useState<Set<string>>(new Set(bases.map((b) => String(b.id))));
-  const chosen = multi ? bases.filter((b) => picked.has(String(b.id))) : bases;
-  const base = bases[0] ?? {};
-  const baseCode = String(base[titleField] ?? "");
-  // ชื่อสีสำหรับตั้งชื่อ = color_th ของตัวฐาน (ไทย) · จัดกลุ่มด้วยฟิลด์อื่น (เช่น color) ได้
-  const colorLabel = nameOf(base);
-  const [optName, setOptName] = useState("แบบพิมพ์");
-  const [opts, setOpts] = useState<{ code: string; value: string }[]>([{ code: "", value: "" }]);
-  const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-
-  // ชุดสำเร็จ — เก็บใน DB (erp_variant_presets) ให้เจ้าของเพิ่ม/แก้/ลบเองได้ (เดิม hardcode)
-  type Preset = { id: string; label: string; option_name: string; items: { code: string; value: string }[] };
-  const [presets, setPresets] = useState<Preset[] | null>(null);
-  const [presetEdit, setPresetEdit] = useState<{ id?: string; label: string; option_name: string } | null>(null);
-  const [presetBusy, setPresetBusy] = useState(false);
-  const loadPresets = useCallback(async () => {
-    try {
-      const j = await apiFetch("/api/variant-presets").then((r) => r.json());
-      setPresets((j.data ?? []) as Preset[]);
-    } catch { setPresets([]); }
-  }, []);
-  useEffect(() => { void loadPresets(); }, [loadPresets]);
-
-  /** บันทึกชุดสำเร็จ — ใช้ค่าที่กรอกอยู่ในฟอร์มตอนนี้เป็นรายการของชุด */
-  const savePreset = async () => {
-    if (!presetEdit) return;
-    const items = opts.map((o) => ({ code: o.code.trim(), value: o.value.trim() })).filter((o) => o.code && o.value);
-    if (!presetEdit.label.trim()) { setMsg(tr("ตั้งชื่อชุดก่อน", "Name the preset first")); return; }
-    if (items.length === 0) { setMsg(tr("กรอกตัวย่อ + ชื่อ อย่างน้อย 1 บรรทัด ก่อนบันทึกเป็นชุด", "Enter a code + name on at least 1 line before saving as a preset")); return; }
-    setPresetBusy(true); setMsg(null);
-    try {
-      const j = await apiFetch("/api/variant-presets", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: presetEdit.id, label: presetEdit.label.trim(), option_name: presetEdit.option_name.trim() || optName, items }),
-      }).then((r) => r.json());
-      if (j.error) throw new Error(j.error);
-      setPresetEdit(null); void loadPresets(); setMsg(tr("บันทึกชุดสำเร็จแล้ว", "Preset saved"));
-    } catch (e) { setMsg(e instanceof Error ? e.message : tr("บันทึกไม่สำเร็จ", "Save failed")); }
-    finally { setPresetBusy(false); }
-  };
-  const deletePreset = async (p: Preset) => {
-    if (!window.confirm(tr(`ลบชุด "${p.label}" ?`, `Delete preset "${p.label}"?`))) return;
-    setPresetBusy(true);
-    try {
-      const j = await apiFetch(`/api/variant-presets?id=${encodeURIComponent(p.id)}`, { method: "DELETE" }).then((r) => r.json());
-      if (j.error) throw new Error(j.error);
-      void loadPresets();
-    } catch (e) { setMsg(e instanceof Error ? e.message : tr("ลบไม่สำเร็จ", "Delete failed")); }
-    finally { setPresetBusy(false); }
-  };
-  const setOpt = (i: number, k: "code" | "value", v: string) => setOpts((p) => p.map((o, j) => (j === i ? { ...o, [k]: v } : o)));
-
-  const create = async () => {
-    const rows = opts.map((o) => ({ code: o.code.trim(), value: o.value.trim() })).filter((o) => o.code && o.value);
-    if (!rows.length) { setMsg(tr("กรอกตัวย่อ (รหัส) + ชื่ออย่างน้อย 1 แบบ", "Enter a code + name for at least 1 option")); return; }
-    if (chosen.length === 0) { setMsg(tr("ติ๊กเลือกสีอย่างน้อย 1 สี", "Tick at least 1 color")); return; }
-    setSaving(true); setMsg(null);
-    let ok = 0, skip = 0;
-    // ทุกสีที่เลือก × ทุกแบบ/ไซส์ที่กรอก
-    for (const b of chosen) {
-      const bCode = String(b[titleField] ?? "");
-      const bLabel = nameOf(b);
-      for (const o of rows) {
-        const code = bCode + o.code;
-        if (existingCodes.has(code)) { skip++; continue; }
-        const body: Record<string, unknown> = {
-          [fkField]: parentValue,
-          [titleField]: code,
-          name_th: `${bLabel} / ${o.value}`,
-          color: b.color ?? bLabel,                        // สีฐาน (ใช้จัดกลุ่ม)
-          color_th: `${bLabel} / ${o.value}`,              // ชื่อเต็ม (= name_th) — platform ดึงจากนี่
-          list_price: b.list_price ?? null,
-          fake_price: b.fake_price ?? null,
-          attribute_values: { variant_option: { code: o.code, name: optName, value: o.value } },
-          is_active: true,
-        };
-        try {
-          const res = await apiFetch(`/api/master-v2/${moduleKey}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-          const j = await res.json().catch(() => ({}));
-          if (!res.ok || j.error) throw new Error(j.error || tr("ผิดพลาด", "Error"));
-          ok++;
-        } catch { skip++; }
-      }
-    }
-    setSaving(false);
-    onDone(ok, skip);
-  };
-
-  return (
-    <div className="fixed inset-0 z-[125] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="w-full max-w-md bg-white rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[85vh]" onClick={(e) => e.stopPropagation()}>
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-800">
-            {multi ? t(`＋ เพิ่มแบบ/ไซส์ ให้หลายสี (${bases.length} สี)`, `＋ Add options/sizes to several colors (${bases.length} colors)`) : t(`＋ เพิ่มแบบ/ไซส์ ให้สี “${colorLabel}”`, `＋ Add options/sizes to color “${colorLabel}”`)}
-          </h3>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600 text-lg leading-none">✕</button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          <div className="text-[11px] text-slate-400">
-            {multi
-              ? <>{t("รหัสใหม่ =", "New code =")} <b className="text-slate-600">{t("รหัสของแต่ละสี", "each color's code")}</b><span className="text-emerald-600">{t("+ตัวย่อ", "+suffix")}</span> {t("· ชื่อ = สี / ชื่อแบบ · ราคาก๊อปจากสีนั้น ๆ", "· name = color / option name · price copied from that color")}</>
-              : <>{t("รหัสฐาน", "Base code")} <b className="text-slate-600">{baseCode}</b> {t("· รหัสใหม่ =", "· new code =")} {baseCode}<span className="text-emerald-600">{t("+ตัวย่อ", "+suffix")}</span> {t("· ชื่อ = สี / ชื่อแบบ · ราคาก๊อปจากตัวฐาน", "· name = color / option name · price copied from the base")}</>}
-          </div>
-
-          {/* โหมดหลายสี: ติ๊กว่าจะใส่แบบ/ไซส์ให้สีไหน (เริ่มต้นติ๊กทุกสี) */}
-          {multi && (
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs text-slate-500">{t("ใส่ให้สี", "Apply to colors")}</span>
-                <button type="button" onClick={() => setPicked(new Set(bases.map((b) => String(b.id))))} className="text-[11px] text-blue-600 hover:underline">{t("เลือกทั้งหมด", "Select all")}</button>
-                <button type="button" onClick={() => setPicked(new Set())} className="text-[11px] text-slate-400 hover:underline">{t("ล้าง", "Clear")}</button>
-                <span className="text-[11px] text-slate-400 ml-auto">{t(`เลือกแล้ว ${picked.size}/${bases.length}`, `Selected ${picked.size}/${bases.length}`)}</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto border border-slate-100 rounded-lg p-2">
-                {bases.map((b) => {
-                  const id = String(b.id); const on = picked.has(id);
-                  return (
-                    <button key={id} type="button"
-                      onClick={() => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; })}
-                      className={`h-7 px-2 text-[11px] rounded-full border ${on ? "bg-emerald-50 border-emerald-300 text-emerald-700" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                      {nameOf(b)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          <div className="flex items-center gap-2">
-            <label className="text-xs text-slate-500 w-20 flex-shrink-0">{t("ชุดตัวเลือก", "Option set")}</label>
-            <input value={optName} onChange={(e) => setOptName(e.target.value)} placeholder={t("เช่น แบบพิมพ์ / ไซส์", "e.g. Print style / Size")}
-              className="flex-1 h-8 px-2 text-sm border border-slate-200 rounded-md" />
-          </div>
-          <div className="flex flex-wrap gap-1.5 items-center">
-            <span className="text-[11px] text-slate-400">{t("ชุดสำเร็จ:", "Presets:")}</span>
-            {(presets ?? []).map((p) => (
-              <span key={p.id} className="group inline-flex items-center rounded-md border border-slate-200 overflow-hidden">
-                <button type="button" title={p.items.map((i) => `${i.code}=${i.value}`).join(" · ")}
-                  onClick={() => { if (p.option_name) setOptName(p.option_name); setOpts(p.items.length ? p.items : [{ code: "", value: "" }]); }}
-                  className="h-7 px-2 text-[11px] hover:bg-slate-50">{p.label}</button>
-                <button type="button" title={t("แก้ชุดนี้ (ใช้ค่าที่กรอกอยู่ตอนนี้เป็นรายการใหม่)", "Edit this preset (uses the values entered now as its new items)")}
-                  onClick={() => setPresetEdit({ id: p.id, label: p.label, option_name: p.option_name })}
-                  className="h-7 px-1 text-[10px] text-slate-400 border-l border-slate-200 hover:text-blue-600 hover:bg-slate-50">✎</button>
-                <button type="button" title={t("ลบชุดนี้", "Delete this preset")} onClick={() => void deletePreset(p)} disabled={presetBusy}
-                  className="h-7 px-1 text-[10px] text-slate-400 border-l border-slate-200 hover:text-rose-600 hover:bg-slate-50 disabled:opacity-40">🗑</button>
-              </span>
-            ))}
-            {presets === null && <span className="text-[11px] text-slate-300">{t("กำลังโหลด…", "Loading…")}</span>}
-            <button type="button" title={t("บันทึกรายการที่กรอกอยู่ตอนนี้เป็นชุดสำเร็จใหม่", "Save the items entered now as a new preset")}
-              onClick={() => setPresetEdit({ label: "", option_name: optName })}
-              className="h-7 px-2 text-[11px] rounded-md border border-dashed border-slate-300 text-slate-500 hover:bg-slate-50">{t("＋ บันทึกเป็นชุด", "＋ Save as preset")}</button>
-          </div>
-
-          {presetEdit && (
-            <div className="p-2.5 rounded-lg border border-blue-200 bg-blue-50/60 space-y-2">
-              <p className="text-[11px] text-blue-800">
-                {presetEdit.id ? t("แก้ชุดสำเร็จ", "Edit preset") : t("บันทึกเป็นชุดสำเร็จใหม่", "Save as new preset")} {t("— รายการของชุดจะใช้ “ตัวย่อ/ชื่อ” ที่กรอกอยู่ด้านล่างนี้", "— the preset items will use the “code/name” lines entered below")}
-              </p>
-              <div className="flex items-center gap-2 flex-wrap">
-                <input value={presetEdit.label} onChange={(e) => setPresetEdit({ ...presetEdit, label: e.target.value })}
-                  placeholder={t("ชื่อปุ่ม เช่น ไซส์ S–XXL", "Button name, e.g. Size S–XXL")} autoFocus
-                  className="w-[170px] h-8 px-2 text-[13px] border border-slate-200 rounded-md" />
-                <input value={presetEdit.option_name} onChange={(e) => setPresetEdit({ ...presetEdit, option_name: e.target.value })}
-                  placeholder={t("ชุดตัวเลือก เช่น ไซส์", "Option set, e.g. Size")}
-                  className="w-[130px] h-8 px-2 text-[13px] border border-slate-200 rounded-md" />
-                <button type="button" onClick={() => void savePreset()} disabled={presetBusy}
-                  className="h-8 px-3 text-[12px] font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
-                  {presetBusy ? t("กำลังบันทึก…", "Saving…") : t("บันทึกชุด", "Save preset")}
-                </button>
-                <button type="button" onClick={() => { setPresetEdit(null); setMsg(null); }} className="h-8 px-2 text-[12px] text-slate-500 hover:bg-white rounded-md">{t("ยกเลิก", "Cancel")}</button>
-              </div>
-            </div>
-          )}
-          <div className="space-y-1.5">
-            <div className="flex gap-2 text-[11px] text-slate-400"><span className="w-16">{t("ตัวย่อ", "Code")}</span><span className="flex-1">{t("ชื่อที่โชว์", "Display name")}</span></div>
-            {opts.map((o, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <input value={o.code} onChange={(e) => setOpt(i, "code", e.target.value)} placeholder="S"
-                  className="w-16 h-8 px-2 text-sm border border-slate-200 rounded-md font-mono" />
-                <input value={o.value} onChange={(e) => setOpt(i, "value", e.target.value)} placeholder={t("เช่น พิมพ์จม / S", "e.g. Debossed / S")}
-                  className="flex-1 h-8 px-2 text-sm border border-slate-200 rounded-md" />
-                <button type="button" onClick={() => setOpts((p) => p.filter((_, j) => j !== i))} disabled={opts.length === 1}
-                  className="w-7 h-7 rounded text-slate-400 hover:text-red-500 disabled:opacity-30">✕</button>
-              </div>
-            ))}
-            <button type="button" onClick={() => setOpts((p) => [...p, { code: "", value: "" }])}
-              className="text-xs text-blue-600 hover:underline">{t("＋ เพิ่มบรรทัด", "＋ Add line")}</button>
-          </div>
-          {msg && <div className="text-xs text-red-600">{msg}</div>}
-        </div>
-        <div className="px-4 py-3 border-t border-slate-200 flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={saving} className="h-8 px-3 text-sm text-slate-600 hover:bg-slate-100 rounded-md">{t("ยกเลิก", "Cancel")}</button>
-          <button type="button" onClick={create} disabled={saving} className="h-8 px-4 text-sm font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 disabled:opacity-50">
-            {saving ? t("กำลังสร้าง…", "Creating…") : (() => { const n = chosen.length * opts.filter((o) => o.code.trim() && o.value.trim()).length; return n > 0 ? t(`สร้าง ${n} รายการ`, `Create ${n} items`) : t("สร้าง", "Create"); })()}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 // ---- เลือกรายการที่ "มีอยู่แล้ว" มาผูกเป็นลูก (ตั้งค่า FK) — ของกลาง ใช้ได้ทุก one2many ----
@@ -1677,9 +1467,18 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     const overBy = new Map<string, Record<string, unknown>[]>();
     const overField = new Map<string, "color_platform_th" | "color_platform_en">();
     const symBy = new Map<string, Record<string, unknown>[]>();
+    //    นับชื่อสีแบบที่ส่งร้านจริง (ไม่รวมไซซ์/แบบท้ายรหัส) · ชื่อแบบ/ไซซ์ = ตัวเลือกชั้นที่ 2 ตรวจแยก (เจ้าของเลือก 2027-01-02)
+    const opt2By = new Map<string, { value: string; rows: Record<string, unknown>[] }[]>();
     for (const r of rows) {
+      const opt2 = String((r.attribute_values as { variant_option?: { value?: unknown } } | null)?.variant_option?.value ?? "").trim();
+      if (opt2) for (const i of checkShopText(opt2, textRules, "option", "th")) {
+        if (!i.over) continue;
+        const k = `${i.label} (${i.limit})`; const list = opt2By.get(k) ?? [];
+        const hit = list.find((x) => x.value === opt2); if (hit) hit.rows.push(r); else list.push({ value: opt2, rows: [r] });
+        opt2By.set(k, list);
+      }
       for (const [f, lang] of [["color_platform_th", "th"], ["color_platform_en", "en"]] as const) {
-        const v = String(r[f] ?? "").trim(); if (!v) continue;
+        const v = stripOptionSuffix(String(r[f] ?? "").trim(), r.attribute_values); if (!v) continue;
         for (const i of checkShopText(v, textRules, "option", lang)) {
           if (i.over > 0) { const k = `${i.label} (${i.limit})${lang === "en" ? " EN" : ""}`; const a = overBy.get(k) ?? []; if (!a.includes(r)) a.push(r); overBy.set(k, a); overField.set(k, f); }
           if (i.bad.length) { const k = `${i.label}: ${i.bad.join(" ")}`; const a = symBy.get(k) ?? []; if (!a.includes(r)) a.push(r); symBy.set(k, a); }
@@ -1690,11 +1489,13 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       // ชื่อลงร้าน = ช่องต้นทาง + ส่วนท้ายที่ระบบต่อเอง (คอลัมน์คำนวณในฐานข้อมูล) → ย่อที่ช่องต้นทาง
       const pf = overField.get(k) ?? "color_platform_th";
       const src = pf === "color_platform_en" ? "color" : "color_th";
-      const sh = rs.map((r) => { const name = String(r[src] ?? "").trim(); const full = String(r[pf] ?? "").trim(); return { id: String(r.id), label: shortCode(r), name, suffix: full.startsWith(name) ? full.slice(name.length) : "" }; }).filter((x) => x.name);
+      const sh = rs.map((r) => { const name = String(r[src] ?? "").trim(); const full = stripOptionSuffix(String(r[pf] ?? "").trim(), r.attribute_values); return { id: String(r.id), label: shortCode(r), name, suffix: full.startsWith(name) ? full.slice(name.length) : "" }; }).filter((x) => x.name);
       out.push({ sig: sigOf("len", rs, k), tone: "red", icon: "warning",
         title: tr(`ชื่อสียาวเกิน ${k} ${rs.length} แถว`, `Colour name too long for ${k}: ${rs.length} row${rs.length > 1 ? "s" : ""}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }],
         ...(sh.length ? { shorten: { field: src, lang: pf === "color_platform_en" ? "en" : "th", rows: sh } } : {}) });
     });
+    opt2By.forEach((list, k) => out.push({ sig: `opt2:${k}:${list.map((x) => x.value).sort().join(",")}`, tone: "red", icon: "warning",
+      title: tr(`ชื่อแบบ/ไซซ์ (ตัวเลือกชั้นที่ 2) ยาวเกิน ${k}`, `Option name (second level) too long for ${k}`), chips: list.map((x) => ({ label: x.value, rows: x.rows })) }));
     symBy.forEach((rs, k) => out.push({ sig: sigOf("sym", rs, k), tone: "amber", icon: "warning",
       title: tr(`สัญลักษณ์ที่ร้านไม่รับ — ${k}`, `Symbols a shop doesn't accept — ${k}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }] }));
     return out;
@@ -1706,14 +1507,14 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   // ตัวนับใต้ชื่อสีลงร้าน: ตามร้านที่เพดานต่ำสุดที่ล้น (ไม่ล้น = ร้านเพดานต่ำสุด) · ส่วนที่ล้นระบายแดง
   const platformColorCell = (r: Record<string, unknown>, f: string, shown: ReactNode): ReactNode => {
     if (f !== "color_platform_th" && f !== "color_platform_en") return shown;
-    const v = String(r[f] ?? "").trim(); if (!v) return shown;
+    const v = stripOptionSuffix(String(r[f] ?? "").trim(), r.attribute_values); if (!v) return shown;   // = ชื่อที่ส่งร้าน
     const iss = checkShopText(v, textRules, "option", f === "color_platform_en" ? "en" : "th").filter((i) => i.limit > 0);
     if (!iss.length) return shown;
     const tight = tightestOver(iss) ?? [...iss].sort((a, b) => a.limit - b.limit)[0];
     const [fit, rest] = splitAtLimit(tight.code, v, tight.over > 0 ? tight.limit : 0);
     return (
       <span className="inline-flex flex-col items-end leading-tight" title={iss.map((i) => `${i.label} ${i.len}/${i.limit}`).join(" · ")}>
-        <span>{fit}{rest && <span className="bg-rose-100 text-rose-700 rounded">{rest}</span>}</span>
+        <span>{rest ? <>{fit}<span className="bg-rose-100 text-rose-700 rounded">{rest}</span></> : shown}</span>
         {/* ตัวนับแยกต่อร้าน (เจ้าของเลือก 2026-12-14 ข้อ 1) — แต่ละร้านนับแบบของตัวเอง (Shopee ไม่นับสระบน/ล่าง·วรรณยุกต์ · Lazada นับทุกตัว) */}
         {/* ปกติซ่อน (ชี้ที่ชื่อดูตัวเลขทุกร้าน) · โชว์เฉพาะร้านที่เกินเพดาน สีแดง (เจ้าของเลือก 2026-12-14 รอบ 2) */}
         {iss.some((i) => i.over > 0) && (
@@ -2335,7 +2136,23 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
           titleField={titleField} groupField={config.list_group_field ?? "color_th"} bases={variantBases}
           existingCodes={new Set(rows.map((r) => String(r[titleField] ?? "")))}
           onClose={() => setVariantBases(null)}
-          onDone={(ok, skip) => { setVariantBases(null); if (ok) { toast.success(tr(`สร้าง ${ok} รายการ${skip ? ` · ข้าม ${skip} (ซ้ำ/พลาด)` : ""}`, `Created ${ok} items${skip ? ` · skipped ${skip} (duplicate/failed)` : ""}`)); load(); } else toast.error(tr("ไม่ได้สร้าง (ซ้ำ/พลาด/ว่าง)", "Nothing created (duplicate/failed/empty)")); }} />
+          onDone={(ids, failed) => {
+            setVariantBases(null); load();
+            if (!ids.length) { toast.error(tr("ไม่ได้สร้างรายการใหม่", "Nothing was created")); return; }
+            const more = failed.length ? tr(` · ไม่สำเร็จ ${failed.length}: ${failed.slice(0, 3).join(" · ")}`, ` · ${failed.length} failed: ${failed.slice(0, 3).join(" · ")}`) : "";
+            toast.undo(tr(`สร้าง ${ids.length} รายการแล้ว`, `Created ${ids.length} items`) + more, async () => {
+              let ok = 0;
+              // ตัวที่เพิ่งสร้าง = ลบออกเลย (สร้างใหม่ด้วยรหัสเดิมได้) · ไม่มีสิทธิ์ลบถาวร = ปิดใช้แทน
+              for (const id of ids) {
+                const url = `/api/master-v2/${moduleKey}/${encodeURIComponent(id)}`;
+                let r = await apiFetch(`${url}?hard=1`, { method: "DELETE" }).catch(() => null);
+                if (!r?.ok) r = await apiFetch(url, { method: "DELETE" }).catch(() => null);
+                if (r?.ok) ok++;
+              }
+              if (ok < ids.length) toast.error(tr(`ย้อนกลับได้ ${ok} จาก ${ids.length} รายการ`, `Undid ${ok} of ${ids.length}`)); else toast.success(tr("ย้อนกลับแล้ว", "Undone"));
+              load();
+            }, { ms: 10000 });
+          }} />
       )}
       {createModal}{deleteDialog}
       {attachModal}{fakeModal}{reorderModal}{bulkAddModal}{moveDialog}{fillDialog}

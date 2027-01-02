@@ -13,7 +13,7 @@
  *   LINE ปัดตก "Variant size not possible" (MGN406 · 2027-01-01) · ไซซ์ส่งเป็นชั้นตัวเลือกที่ 2 อยู่แล้ว
  * ตัดเฉพาะเมื่อ SKU มี attribute_values.variant_option และท้ายรหัสตรงกับมันจริง — นอกนั้นคืนค่าเดิม
  */
-function stripOptionSuffix(name: string, attributeValues: unknown): string {
+export function stripOptionSuffix(name: string, attributeValues: unknown): string {
   const vo = attributeValues && typeof attributeValues === "object" ? (attributeValues as Record<string, unknown>).variant_option : null;
   if (!vo || typeof vo !== "object" || !String((vo as Record<string, unknown>).value ?? "").trim()) return name;
   const m = name.match(/^(.*\()([^()]+)\)$/);

@@ -25,6 +25,7 @@ import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import { noteToHtml, type NoteHtmlOptions } from "@/lib/rich-note";
 import { pickListingDescription } from "@/lib/listing-description";
 import { pickListingTitle } from "@/lib/listing-title";
+import { sellBaseCode } from "@/lib/product-listing-checks";
 import { listingColorName, listingDefaultImages } from "@/lib/listing-defaults";
 import { loadListingContexts } from "@/lib/product-listing-context";
 import { loadFieldHistoryValues } from "@/lib/field-history";
@@ -169,7 +170,7 @@ export async function buildLineCreate(admin: Admin, parentSkuId: string): Promis
 
   // ---------- โครง 3 ชั้น: ตัวสี (master) / ตัวขาย (sellable) ----------
   const skuRows = (skus ?? []) as SkuRow[];
-  const baseOf = (code: string): string | null => { const m = code.match(/^(.*\d)[A-Za-z]+$/); return m ? m[1] : null; };
+  const baseOf = sellBaseCode;
   const byCode = new Map(skuRows.map((s) => [s.code, s]));
   const masterCodes = new Set<string>();
   for (const s of skuRows) { const b = baseOf(s.code); if (b && byCode.has(b)) masterCodes.add(b); }

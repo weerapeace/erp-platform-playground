@@ -167,6 +167,8 @@ const COMMON_EN: Record<string, string> = {
   ตัวเลือก: "Option", "ตัวเลือกที่ 2": "Option 2", วัสดุ: "Material", ไซซ์: "Size", ไซส์: "Size", ความยาว: "Length",
   // 📐 ตัวเลือกชุดที่ 2 ที่ใช้อยู่จริง (ชื่อชุด + ค่า) — lib/website-size-options
   แบบพิมพ์: "Print", ขนาดรู: "Hole size", จำนวนรู: "Holes", พิมพ์จม: "Debossed", ฟอยล์เงิน: "Silver foil", ฟอยล์ทอง: "Gold foil",
+  "พิมพ์จม/มุมขวา": "Debossed, right corner", "ฟอยล์เงิน/มุมขวา": "Silver foil, right corner", "ฟอยล์ทอง/มุมขวา": "Gold foil, right corner",
+  "พิมพ์จม/ตรงกลาง": "Debossed, centre", "ฟอยล์เงิน/ตรงกลาง": "Silver foil, centre", "ฟอยล์ทอง/ตรงกลาง": "Gold foil, centre",
 };
 export const commonLabelEn = (th: string): string => COMMON_EN[th.trim()] ?? "";
 

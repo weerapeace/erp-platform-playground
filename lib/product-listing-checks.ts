@@ -94,8 +94,14 @@ export function sizeBaseCode(code: string | null | undefined): string | null {
   const c = normSkuCode(code);
   return c.match(/^(.*\d)-?(?:XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/)?.[1] ?? c.match(/^(.*-\d+)\/\d{2}$/)?.[1] ?? null;
 }
+/**
+ * รหัสตัวหลักของ "ตัวขาย" ตอนลงร้าน: WK42-01D → WK42-01 · งานพิมพ์/สลักที่มีตำแหน่ง TTM133-01D/1 → TTM133-01 (เจ้าของเลือก 2027-01-02)
+ * รับเฉพาะ D/G/N (พิมพ์จม/ทอง/เงิน) หน้า "/เลข" — MPU05-29M/3 = ไซซ์ M หัวทรง 3 ไม่ใช่งานพิมพ์ จึงไม่ตัด
+ * ใช้แยกตัวหลัก/ตัวขายในรุ่นเดียวกันเท่านั้น · จับคู่รหัสร้าน ↔ สต๊อก ใช้ engraveBase (lib/online-stock-match)
+ */
+export const sellBaseCode = (code: string): string | null => baseOfCode(code) ?? code.match(/^(.*\d)[DGN]\/\d+$/i)?.[1] ?? null;
 /** รหัสสี (ตัดไซซ์/แบบท้ายรหัส) — 01, 01L, 01M, 01S = สีเดียวกัน */
-export const colorCodeOf = (code: string | null | undefined): string => { const c = normSkuCode(code); return sizeBaseCode(c) ?? baseOfCode(c) ?? c; };
+export const colorCodeOf = (code: string | null | undefined): string => { const c = normSkuCode(code); return sizeBaseCode(c) ?? sellBaseCode(c) ?? c; };
 const normSkuCode = (s: string | null | undefined) => String(s ?? "").toUpperCase().replace(/\s+/g, "");
 const colorKey = (s: string | null) => plainColor(s).replace(/\s*\/.*$/, "").trim().toLowerCase();
 

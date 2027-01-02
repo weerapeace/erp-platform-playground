@@ -8,6 +8,7 @@
  * ห้าม: เขียน/ลบรูป — แก้รูปใช้แกลเลอรีกลาง (ImageManager) เท่านั้น
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { sellBaseCode } from "@/lib/product-listing-checks";
 
 const CHUNK = 100;   // ≤ 9 รูป/SKU → ≤ 900 แถวต่อรอบ (ต่ำกว่าเพดาน 1,000 แถวของ PostgREST)
 
@@ -42,7 +43,7 @@ export async function loadSkuImagesByCode(admin: SupabaseClient, parentId: strin
   const out: Record<string, string[]> = {};
   for (const r of rows) {
     if (!r.code) continue;
-    const base = r.code.match(/^(.*\d)[A-Za-z]+$/)?.[1];   // ตัวขาย WK42-01D → ตัวสี WK42-01 (กติกาเดียวกับ splitSkus / baseOfCode)
+    const base = sellBaseCode(r.code);   // ตัวขาย WK42-01D → ตัวสี WK42-01 (กติกาเดียวกับ splitSkus)
     const master = base ? byCode.get(base) ?? null : null;
     out[r.code] = skuImageKeys(src(r), master ? src(master) : null);
   }

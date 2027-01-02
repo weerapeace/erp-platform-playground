@@ -11,7 +11,7 @@
  *     ร้านที่กด "ไม่ต้องอัปเดต" (erp_task_readiness_skips key = shop:<ร้าน> · เฉพาะงานนี้) = ผ่าน (เจ้าของเลือก 2027-01-02 แบบ A1)
  */
 import type { ReadinessMode } from "@/lib/task-readiness";
-import { baseOfCode, sizeBaseCode } from "@/lib/product-listing-checks";
+import { sellBaseCode, sizeBaseCode } from "@/lib/product-listing-checks";
 
 /** ร้านที่เช็กได้ (โค้ดร้านในงาน → โค้ดร้านในระบบลงสินค้า) · LINE OA ในงานเก่า = LINE SHOPPING */
 export const LISTING_SHOPS = ["shopee", "lazada", "tiktok", "line_shopping"] as const;
@@ -93,7 +93,7 @@ const norm = (c: string | null | undefined) => String(c ?? "").toUpperCase().rep
 export function sellableTargets(targets: string[], all: string[]): string[] {
   const codes = [...new Set(all.map(norm).filter(Boolean))];
   return [...new Set(targets.map(norm).flatMap((t) => {
-    const kids = codes.filter((c) => c !== t && (sizeBaseCode(c) === t || baseOfCode(c) === t));
+    const kids = codes.filter((c) => c !== t && (sizeBaseCode(c) === t || sellBaseCode(c) === t));
     return kids.length ? kids : [t];
   }))];
 }

@@ -11,12 +11,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { writeAudit } from "@/lib/audit";
+import { auditDiff, writeAudit } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-type Item = { code?: string; value?: string };
+type Item = { code?: string; value?: string; value_en?: string };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const label = (b.label ?? "").trim();
   if (!label) return NextResponse.json({ error: "ตั้งชื่อชุดก่อน (เช่น ไซส์ S–XXL)" }, { status: 400 });
   const items = (Array.isArray(b.items) ? b.items : [])
-    .map((x) => ({ code: String(x?.code ?? "").trim(), value: String(x?.value ?? "").trim() }))
+    .map((x) => { const en = String(x?.value_en ?? "").trim().slice(0, 80); return { code: String(x?.code ?? "").trim(), value: String(x?.value ?? "").trim(), ...(en ? { value_en: en } : {}) }; })
     .filter((x) => x.code && x.value).slice(0, 50);
   if (items.length === 0) return NextResponse.json({ error: "ต้องมีอย่างน้อย 1 รายการ (ตัวย่อ + ชื่อที่โชว์)" }, { status: 400 });
 
@@ -47,13 +47,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     sort_order: Number.isFinite(b.sort_order) ? Number(b.sort_order) : 0,
     updated_at: new Date().toISOString(), updated_by: user?.id ?? null,
   };
+  const { data: before } = b.id ? await admin.from("erp_variant_presets").select("label, option_name, items, sort_order").eq("id", b.id).maybeSingle() : { data: null };
   const res = b.id
     ? await admin.from("erp_variant_presets").update(row).eq("id", b.id).select("id").maybeSingle()
     : await admin.from("erp_variant_presets").insert(row).select("id").maybeSingle();
   if (res.error) return NextResponse.json({ error: res.error.message }, { status: 400 });
   await writeAudit(admin, {
     action: b.id ? "update" : "create", entityType: "variant_preset", entityId: res.data?.id ?? null,
-    actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { label, items: items.length },
+    actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { label, items: items.length, changes: auditDiff(before, { label, option_name: row.option_name, items, sort_order: row.sort_order }) },
   });
   return NextResponse.json({ data: res.data, error: null });
 }
@@ -64,9 +65,10 @@ export async function DELETE(request: NextRequest): Promise<NextResponse> {
   const id = (new URL(request.url).searchParams.get("id") ?? "").trim();
   if (!id) return NextResponse.json({ error: "ต้องระบุ id" }, { status: 400 });
   const admin = supabaseAdmin();
+  const { data: before } = await admin.from("erp_variant_presets").select("label, option_name, items, sort_order").eq("id", id).maybeSingle();
   const { error } = await admin.from("erp_variant_presets").delete().eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  await writeAudit(admin, { action: "delete", entityType: "variant_preset", entityId: id, actorId: user?.id ?? null, actorName: user?.email ?? null });
+  await writeAudit(admin, { action: "delete", entityType: "variant_preset", entityId: id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { label: before?.label ?? null, deleted: before ?? null } });
   return NextResponse.json({ success: true, error: null });
 }

@@ -10,7 +10,7 @@
  * loadListingContext = สินค้าเดียวครบทุกอย่าง · loadListingContexts = หลายสินค้า (ไม่รวมรูปรายละเอียด/สินค้าบนร้านที่จับคู่)
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
-import { baseOfCode } from "@/lib/product-listing-checks";
+import { baseOfCode, sellBaseCode } from "@/lib/product-listing-checks";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { isGoneStatus, listingShopDetail, summarizeListing, type ListingShopSummary, type ListingShopVariant } from "@/lib/platform-listing-health";
 import { LISTING_HIDDEN_KEY, hiddenCodesOf, normalizeHiddenMap } from "@/lib/listing-hidden-platforms";
@@ -71,13 +71,13 @@ export { baseOfCode };
 export function buildVariants(skuRows: Row[]): { variants: ListingVariant[]; masterCodes: Set<string> } {
   const byCode = new Map(skuRows.map((s) => [String(s.code ?? ""), s]));
   const masterCodes = new Set<string>();
-  for (const s of skuRows) { const b = baseOfCode(String(s.code ?? "")); if (b && byCode.has(b)) masterCodes.add(b); }
+  for (const s of skuRows) { const b = sellBaseCode(String(s.code ?? "")); if (b && byCode.has(b)) masterCodes.add(b); }
 
   const variants = skuRows
     .filter((s) => !masterCodes.has(String(s.code ?? "")))   // โชว์เฉพาะตัวขาย/เดี่ยว (ซ่อนตัวสี)
     .map((s): ListingVariant => {
       const code = String(s.code ?? "");
-      const base = baseOfCode(code);
+      const base = sellBaseCode(code);
       const master = base ? byCode.get(base) : null;   // ตัวสีของตัวขายนี้
       // ราคา: fake_price (เต็ม) + list_price (ขาย) · ไม่มีของตัวเอง → ดึงจากตัวสี · ส่วนลด = เต็ม − ขาย
       const ownFake = s.fake_price == null ? null : Number(s.fake_price);
