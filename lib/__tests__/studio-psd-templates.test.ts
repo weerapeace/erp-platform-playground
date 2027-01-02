@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { canEditJob, cleanJobInput, cleanTplEdit, cleanTplSizes, coverRect, isTplKey, psdDownloadHref, type TplSize } from "../studio-psd-templates";
-import { DEFAULT_WORDS, WORD_GROUPS, WORD_LANGS, applyWords, cleanWords, nextDouble, reshapeWords, shapeLike, wordTitle, wordsFromConfig, wordsValue } from "../studio-tpl-words";
+import { DEFAULT_WORDS, WORD_GROUPS, WORD_LANGS, applyWords, caseLike, cleanWords, nextDouble, reshapeWords, shapeLike, wordTitle, wordsFromConfig, wordsValue } from "../studio-tpl-words";
 import { applyLut } from "@/app/tasks/studio/ps-templates/preview-render";
 
 const size = {
@@ -60,6 +60,13 @@ describe("คลังคำ", () => {
     expect([shapeLike("羊年\n大吉", "三羊开泰"), shapeLike("三羊开泰", "羊\n年\n大\n吉")]).toEqual(["三羊\n开泰", "羊年大吉"]);
     expect(reshapeWords([tx("z", "อักษรจีน", "三羊开泰")], { z: "羊\n年\n大\n吉", o: "a" })).toEqual({ z: "羊年大吉", o: "a" });
     expect(reshapeWords([tx("z", "อักษรจีน", "三羊开泰")], { z: "三\n羊\n开\n泰" })).toEqual({});
+  });
+  it("หัวเรื่องลายมือไม่ใช้ตัวพิมพ์ใหญ่ล้วน · แบบตัวใหญ่ ตัวเลข ไทย คำกลาง ไม่เปลี่ยน", () => {
+    const tx = (id: string, label: string, text: string) => ({ id, label, label_en: "", text }), w = DEFAULT_WORDS.find((x) => x.id === "payday-2")!;
+    expect(applyWords([tx("t", "หัวเรื่องบน", "Sneak"), tx("b", "หัวเรื่องล่าง", "peek"), tx("l", "บรรทัดเล็ก", "The online store")], w, 1)).toEqual({ t: "Payday", b: "Sale", l: "PAYDAY SALE IS ON" });
+    expect(applyWords([tx("t", "หัวเรื่องบน", "CARRY"), tx("b", "หัวเรื่องล่าง", "STORY")], w, 1)).toEqual({ t: "PAYDAY", b: "SALE" });
+    expect(["2.2", "โชคดี", "IT'S NEW", "Mixed"].map((v) => caseLike("หัวเรื่องบน", "Sneak", v))).toEqual(["2.2", "โชคดี", "It's New", "Mixed"]);
+    expect(caseLike("คำกลาง", "Your", "BIG")).toBe("BIG");
   });
   it("หมวดใหม่เติมให้ทีมที่แก้คลังคำไว้แล้ว · ลบทั้งหมวดแล้วไม่โผล่กลับ", () => {
     const mine = DEFAULT_WORDS.filter((w) => w.group === "payday"), old = wordsFromConfig({ words: mine });

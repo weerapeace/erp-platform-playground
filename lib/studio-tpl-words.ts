@@ -115,8 +115,13 @@ export function reshapeWords(texts: TplText[], words: Record<string, string>): R
   for (const t of texts) if (t.label === "อักษรจีน" && out[t.id]) { out[t.id] = shapeLike(t.text, out[t.id]); if (out[t.id] === t.text) delete out[t.id]; }
   return out;
 }
+/** หัวเรื่องลายมือ (คำตั้งต้นของแบบมีตัวเล็ก เช่น "Sneak") ใช้ตัวพิมพ์ใหญ่ล้วนแล้วตัวอักษรพันกันอ่านไม่ออก → PAYDAY เป็น Payday · แบบที่ตั้งต้นเป็นตัวใหญ่ไม่เปลี่ยน */
+export function caseLike(label: string, sample: string, v: string): string {
+  if (!/หัวเรื่อง/.test(label) || !/[a-z]{2}/.test(sample) || /[a-z]/.test(v)) return v;
+  return v.replace(/[A-Z]+(?:['’][A-Z]+)*/g, (x) => x[0] + x.slice(1).toLowerCase());
+}
 export function applyWords(texts: TplText[], w: WordSet, d: number): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const t of texts) { const v = partOf(t.label, w, t.text); if (v) out[t.id] = fillDay(v, d); }
+  for (const t of texts) { const v = partOf(t.label, w, t.text); if (v) out[t.id] = fillDay(caseLike(t.label, t.text, v), d); }
   return out;
 }
