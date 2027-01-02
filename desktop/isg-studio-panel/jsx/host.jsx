@@ -457,7 +457,7 @@ var TP=(function(){
  function motion(so,a){var l=photoOf(so);if(!l)return;l.opacity=100;a=Math.max(0,Math.min(100,a))/100;if(a<0.02)return;var m=l.duplicate();m.name=MOT;m.move(l,ElementPlacement.PLACEAFTER);so.activeLayer=m;m.applyMotionBlur(0,Math.max(1,Math.min(999,Math.round(a*BLURW*px(so.width)))));l.opacity=Math.round(100-75*a)}
  // ตรวจรูปเสียเป็นแผ่น (Photoshop 2027): เทียบสัดส่วนสีของช่องรูปข้างใน กับภาพที่ไฟล์หลักเก็บไว้ · 0 = เหมือน · เกิน BADPIC = เสีย
  var BADPIC=0.05;
- function bins(d){var o=[],i,j,n=0;for(i=0;i<3;i++){var g=d.channels[i].histogram,q=[],m=0;for(j=0;j<16;j++)q.push(0);for(j=0;j<256;j++){q[j>>4]+=g[j];m+=g[j]}for(j=0;j<16;j++)q[j]/=Math.max(1,m);o.push(q)}return o}
+ function bins(d){var o=[],i,j,n=0;for(i=0;i<3;i++){var g=d.channels[i].histogram,q=[],m=0;for(j=0;j<16;j++)q.push(0);for(j=0;j<256;j++){q[j>>4]+=g[j];m+=g[j]}var v=[];for(j=0;j<16;j++)v.push((q[Math.max(0,j-1)]+2*q[j]+q[Math.min(15,j+1)])/4/Math.max(1,m));/* เกลี่ยช่องข้างเคียง: ลายหนังละเอียดที่ถูกย่อ/หมุนไม่นับเป็นรูปเสีย */o.push(v)}return o}
  function small(d){var k=480/px(d.width);d.resizeImage(new UnitValue(480,"px"),new UnitValue(Math.max(1,Math.round(px(d.height)*k)),"px"),72,ResampleMethod.NEARESTNEIGHBOR)}
  function selAlpha(d){var e=new ActionDescriptor(),r=new ActionReference(),q=new ActionReference();r.putProperty(c("Chnl"),c("fsel"));e.putReference(c("null"),r);q.putEnumerated(c("Chnl"),c("Chnl"),c("Trsp"));e.putReference(c("T   "),q);d.activeLayer=d.layers[0];executeAction(c("setd"),e,DialogModes.NO)}
  function binsOfSlot(so){var d=so.duplicate("slot-chk",true);try{small(d);if(!d.activeLayer.isBackgroundLayer)selAlpha(d);return bins(d)}finally{d.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=so}}
