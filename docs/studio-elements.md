@@ -18,3 +18,7 @@
 4. ส่งด้วย `node desktop/isg-studio-panel/tools/submit-elements.js <sets.json>` (`--check` ตรวจก่อน · รันซ้ำได้) และถามเจ้าของก่อนส่ง
 
 ไฟล์: `lib/studio-elements.ts` (กติกา + เทสต์) · `app/tasks/studio/elements/`
+
+## ความเร็ว (เจ้าของสั่ง 2027-01-02: Creative Studio ต้องเร็วแบบ Canva)
+- ชุดโหลดเมื่อเลื่อนใกล้ถึงจอ · ของที่เคยโหลดโชว์ทันทีแล้วโหลดใหม่ข้างหลัง (`lib/swr-lite`) · แก้ข้อมูลแล้วเรียก `forgetPieces()`
+- `StudioNav` เตรียมหน้าของแท็บอื่นไว้ล่วงหน้า
