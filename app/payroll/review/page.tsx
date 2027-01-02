@@ -296,6 +296,11 @@ export default function PayrollReviewPage() {
           className={`h-10 px-4 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1.5 ${periodId ? "" : "pointer-events-none opacity-40"}`}>
           <Icon value="i:printer" /> {t("พิมพ์ OT รายวัน", "Print daily OT")}
         </a>
+        {/* ใบ A4 คนละแผ่น: ปฏิทินเวลาเข้า-ออก สาย ขาด ลา OT ให้พนักงานเช็กของตัวเอง */}
+        <a href={`/print/payroll-timecard?period_id=${encodeURIComponent(periodId)}`} target="_blank" rel="noopener"
+          className={`h-10 px-4 border border-slate-300 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1.5 ${periodId ? "" : "pointer-events-none opacity-40"}`}>
+          <Icon value="i:calendar" /> {t("ใบเช็กเวลารายคน", "Time check sheets")}
+        </a>
         {curPeriod && <span className="h-10 flex items-center">{badge(periodStatus || curPeriod.status)}</span>}
       </div>
 

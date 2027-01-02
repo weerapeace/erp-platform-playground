@@ -62,3 +62,9 @@
 ## ใบพิมพ์ OT รายวัน (payroll-ot)
 
 `/print/payroll-ot?period_id=` · ตัวสร้าง `lib/payroll-ot-print` · เปิดจากหน้าตรวจสอบเงินเดือน · วันทั้งเดือนเป็นคอลัมน์เดียว (`days`) ในแผงตั้งค่า แล้วแตกเป็นช่องละวันหลัง `fitListColumns` · ห้ามใส่จำนวนเงิน (พนักงานเห็นของกันและกัน)
+
+## ใบเช็กเวลาทำงานและ OT รายคน (payroll-timecard)
+
+`/print/payroll-timecard?period_id=` · ปฏิทิน A4 คนละแผ่น · ข้อมูล `lib/payroll-timecard` (API `/api/payroll/time-card`) · ตัวสร้าง `lib/payroll-timecard-print` · ไม่ใช่ตาราง จึงไม่ใช้ ListPrintPanel
+- เวลาเข้า/บ่าย/ออก = ไฟล์สแกนที่นำเข้า · สาย/ขาด/ลา/OT = รายการที่ใช้คิดเงินเดือน · `late_minutes` รวมมาสายกับออกก่อน จึงแยกด้วย `manual_payloads` (แยกไม่ได้ = โชว์ "สาย/ออกก่อน")
+- ห้ามใส่จำนวนเงิน (แจกพนักงาน)
