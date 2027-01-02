@@ -2289,6 +2289,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "brand-select.md",
   },
   {
+    key: "brand-logo-picker", label: "เลือกแบรนด์ด้วยโลโก้", code: "BrandLogoPicker", category: "pick",
+    source: { path: "components/brand-logo-picker" },
+    what: "แถวโลโก้แบรนด์ให้กดเลือก 1 แบรนด์ ชื่อที่เลือกโชว์ข้างป้าย กดซ้ำ = ไม่ระบุ",
+    when: "ฟอร์มที่มีที่กว้างพอและแบรนด์ไม่เยอะ (ป๊อปเพิ่มแผน · สร้างคอนเทนต์)",
+    notWhen: "ตัวกรองหรือช่องแคบ ใช้ BrandSelect",
+    doc: "brand-select.md",
+  },
+  {
     key: "field-chips-picker", label: "เลือกหลายฟิลด์แบบชิป", code: "FieldChipsPicker", category: "pick",
     source: { path: "components/field-chips-picker" },
     what: "เลือกหลายฟิลด์ โชว์ที่เลือกเป็นชิป + ป๊อปค้นหา/จัดกลุ่ม · groupNav = รายชื่อหมวดด้านซ้าย (ฟิลด์เยอะหลายหมวด)",

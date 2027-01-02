@@ -60,7 +60,7 @@ export function SocialEmbedFrame({ link, width, height }: { link: SocialLink; wi
   const openLink = { label: t(`เปิดใน ${name}`, `Open in ${name}`), onClick: () => window.open(link.url, "_blank", "noopener,noreferrer") };
 
   if (info && info !== "loading" && !info.available)
-    return <EmptyState className="h-full flex flex-col items-center justify-center" icon="🚫" title={t(`${name} นี้ถูกลบหรือเป็นส่วนตัว`, `This ${name} post was removed or is private`)} hint={t("โชว์บนกระดานไม่ได้", "Can't be shown on the board")} action={openLink} />;
+    return <EmptyState className="h-full flex flex-col items-center justify-center" icon="🚫" title={t(`${name} นี้ถูกลบหรือเป็นส่วนตัว`, `This ${name} post was removed or is private`)} hint={t("โชว์ตัวอย่างไม่ได้", "Can't be previewed")} action={openLink} />;
   if (!id)
     return info === "loading"
       ? <LoadingState className="h-full bg-white" label={t(`กำลังเปิดลิงก์ ${name}...`, `Opening ${name} link...`)} />

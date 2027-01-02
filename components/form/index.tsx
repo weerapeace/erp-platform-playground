@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useCallback, useRef, useEffect } from "react";
+import { tr } from "@/lib/lang";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { useTabFill, TabFillHint } from "./tab-fill";
 export { useTabFill, TabFillHint, insertUndoable, useCoarsePointer } from "./tab-fill";
@@ -170,9 +171,9 @@ export function ERPTime24({ value, onChange, className = "", disabled }: {
       <input type="text" inputMode="numeric" value={text} disabled={disabled} placeholder="HH:MM"
         onChange={(e) => setText(e.target.value)} onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
-        title="เวลา 24 ชั่วโมง เช่น 08:00 (พิมพ์ 800 ก็ได้)"
+        title={tr("เวลา 24 ชั่วโมง เช่น 08:00 (พิมพ์ 800 ก็ได้)", "24-hour time, e.g. 08:00 (you can type 800)")}
         className="w-[76px] h-9 px-2 text-sm text-center tabular-nums border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-slate-50 disabled:text-slate-400" />
-      <span className="text-xs text-slate-400 shrink-0">น.</span>
+      <span className="text-xs text-slate-400 shrink-0">{tr("น.", "")}</span>
     </div>
   );
 }
@@ -203,7 +204,7 @@ export function ERPDateTime24({ value, onChange, defaultTime = "10:00", classNam
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
         title="เวลา 24 ชั่วโมง เช่น 18:00"
         className="w-[76px] h-9 px-2 text-sm text-center tabular-nums border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-slate-50 disabled:text-slate-400" />
-      <span className="text-xs text-slate-400 shrink-0">น.</span>
+      <span className="text-xs text-slate-400 shrink-0">{tr("น.", "")}</span>
     </div>
   );
 }

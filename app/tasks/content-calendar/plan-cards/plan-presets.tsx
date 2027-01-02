@@ -6,7 +6,7 @@
 //   ManagePresetsModal = จัดการชุด: แก้ · ลากเรียง (ของกลาง sortable-list) · ลบแบบเก็บไว้ก่อน + ย้อนกลับ/กู้คืน
 // ข้อมูล = lib/content-plan-presets (ui_config ใช้ร่วมทั้งทีม · audit ฝั่งเซิร์ฟเวอร์)
 // ============================================================
-import { useEffect, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
@@ -26,8 +26,9 @@ import type { PlatformOpt } from "../../use-options";
 
 export function usePlanPresets() {
   const swr = useSWRLite(PLAN_PRESETS_SWR_KEY, listPlanPresets, { revalidateOnFocus: false });
-  const all = swr.data ?? [];
-  return { all, active: activePresets(all), loading: swr.loading && !swr.data, set: (v: PlanPreset[]) => mutateSWR(PLAN_PRESETS_SWR_KEY, v) };
+  const all = useMemo(() => swr.data ?? [], [swr.data]);   // อ้างอิงเดิมจนกว่าข้อมูลเปลี่ยน — ไม่งั้น effect ที่ผูกไว้วนไม่หยุด
+  const active = useMemo(() => activePresets(all), [all]);
+  return { all, active, loading: swr.loading && !swr.data, set: (v: PlanPreset[]) => mutateSWR(PLAN_PRESETS_SWR_KEY, v) };
 }
 
 export const presetName = (p: Pick<PlanPreset, "name" | "name_en">) => tr(p.name, p.name_en || p.name);

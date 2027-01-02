@@ -93,4 +93,10 @@ export function autoPlanTitle(head: string, products: TitleProduct[], lang: "th"
   return [h, p + more].filter(Boolean).join(" · ");
 }
 
+/** ชื่อสำรองเมื่อไม่ได้เลือกทั้งประเภทงานและสินค้า = ประเภทโพสต์ + วันที่ เช่น "Reel 05/01" (วันที่ "YYYY-MM-DD" · ว่าง = ไม่ใส่) */
+export function fallbackPlanTitle(kind: string, date: string, lang: "th" | "en" = "th"): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(date);
+  return [kind.trim() || (lang === "en" ? "Content" : "คอนเทนต์"), m ? `${m[2]}/${m[1]}` : ""].filter(Boolean).join(" ");
+}
+
 export const newPresetId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;

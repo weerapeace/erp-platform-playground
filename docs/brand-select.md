@@ -24,3 +24,6 @@ import { BrandSelect } from "@/components/brand-select";
 ## กติกา
 - ค่าที่เลือกไว้แต่ยังไม่อยู่ในรายการ (แบรนด์ยังโหลดไม่เสร็จ) จะโชว์ "(กำลังโหลด…)" — ไม่โชว์ตัวเลือกแรกผิด ๆ
 - ตัวเลือกแบรนด์แบบปุ่ม/ชิป (เช่น ฟอร์มสร้างงาน) ยังเป็นของหน้า — ใช้ BrandSelect เฉพาะแบบ dropdown
+
+## แบบกดโลโก้ — `components/brand-logo-picker` (2027-01-02)
+`<BrandLogoPicker label="แบรนด์" brands={brands} value={id} onChange={setId} />` — โลโก้มาจาก `BrandMark` (ไม่มีโลโก้ = ตัวย่อ) · กดซ้ำ = ไม่ระบุ · ใช้ในป๊อปเพิ่มแผนและสร้างคอนเทนต์ · ช่องแคบ/ตัวกรองใช้ `BrandSelect`

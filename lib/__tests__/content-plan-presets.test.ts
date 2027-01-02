@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PLAN_PRESETS, autoPlanTitle, matchPreset, normalizePlanPresets, cleanPreset } from "../content-plan-presets";
+import { DEFAULT_PLAN_PRESETS, autoPlanTitle, fallbackPlanTitle, matchPreset, normalizePlanPresets, cleanPreset } from "../content-plan-presets";
 
 describe("content-plan-presets", () => {
   it("ยังไม่เคยบันทึก = ชุดเริ่มต้น 4 ชุด", () => {
@@ -21,5 +21,13 @@ describe("content-plan-presets", () => {
   it("ทำความสะอาด", () => {
     expect(cleanPreset({ id: "a", name: "" })).toBeNull();
     expect(cleanPreset({ id: "a", name: "n", time: "25:00", platforms: ["ok", "bad code!"] })).toMatchObject({ time: null, platforms: ["ok"] });
+  });
+});
+
+describe("fallbackPlanTitle", () => {
+  it("ประเภทโพสต์ + วันที่ · ไม่มีอะไรเลยก็ยังได้ชื่อ", () => {
+    expect(fallbackPlanTitle("Reel", "2027-01-05")).toBe("Reel 05/01");
+    expect(fallbackPlanTitle("", "")).toBe("คอนเทนต์");
+    expect(fallbackPlanTitle("", "2027-01-05", "en")).toBe("Content 05/01");
   });
 });

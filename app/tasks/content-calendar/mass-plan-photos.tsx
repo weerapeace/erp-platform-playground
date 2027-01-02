@@ -37,7 +37,7 @@ import { usePlanPresets, presetName } from "./plan-cards/plan-presets";
 
 import type { PlatformOpt } from "../use-options";
 
-/** รูปอ้างอิงของแผน (ช่อง "รูปอ้างอิง" ในป๊อปข้อมูลแผน) ได้สูงสุด 12 — ตรงกับ MAX_PLAN_REF_IMAGES (brief-box) + เซิร์ฟเวอร์ · ไม่ import เพื่อไม่ลากตัวแก้ข้อความมาด้วย */
+/** รูปอ้างอิงของแผน (ช่อง "รูปอ้างอิง" ในป๊อปข้อมูลแผน) ได้สูงสุด 12 — ตรงกับ MAX_PLAN_REF_IMAGES (lib/content-plan-refs) + เซิร์ฟเวอร์ · ไม่ import เพื่อไม่ลากตัวแก้ข้อความมาด้วย */
 const MAX_PLAN_REF_IMAGES = 12;
 const LAST_PRESET_PREF = "content_plan_last_preset";   // ตัวเดียวกับป๊อปเพิ่มแผน (จำชุดล่าสุดต่อคน)
 const parsePref = (v: unknown) => (typeof v === "string" ? v : null);

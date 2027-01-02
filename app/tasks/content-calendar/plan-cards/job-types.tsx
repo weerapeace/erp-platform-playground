@@ -5,7 +5,7 @@
 //   ManageJobTypesModal = จัดการรายการ: เพิ่ม · แก้ (ชื่อ · ชื่ออังกฤษ · กลุ่ม · สี) · ลากเรียง · ลบแบบเก็บไว้ก่อน + ย้อนกลับ/กู้คืน
 // ข้อมูล = lib/content-job-types (ui_config ใช้ร่วมทั้งทีม · audit ฝั่งเซิร์ฟเวอร์)
 // ============================================================
-import { useEffect, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { Icon } from "@/components/icon";
@@ -15,13 +15,27 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { tr } from "@/lib/lang";
 import { useSWRLite, mutateSWR } from "@/lib/swr-lite";
+import { useUserPref } from "@/lib/use-user-pref";
 import { JOB_TYPE_GROUPS, activeJobTypes, jobTypeName, type JobType, type JobTypeGroup } from "@/lib/content-job-types";
 import { listJobTypes, postJobTypes, JOB_TYPES_SWR_KEY } from "../../data";
 
 export function useJobTypes() {
   const swr = useSWRLite(JOB_TYPES_SWR_KEY, listJobTypes, { revalidateOnFocus: false });
-  const all = swr.data ?? [];
-  return { all, active: activeJobTypes(all), loading: swr.loading && !swr.data, set: (v: JobType[]) => mutateSWR(JOB_TYPES_SWR_KEY, v) };
+  const all = useMemo(() => swr.data ?? [], [swr.data]);   // อ้างอิงเดิมจนกว่าข้อมูลเปลี่ยน — ไม่งั้น effect ที่ผูกไว้วนไม่หยุด
+  const active = useMemo(() => activeJobTypes(all), [all]);
+  return { all, active, loading: swr.loading && !swr.data, set: (v: JobType[]) => mutateSWR(JOB_TYPES_SWR_KEY, v) };
+}
+
+/** นับว่าผู้ใช้เลือกประเภทงานไหนบ่อย (จำต่อผู้ใช้ทุกเครื่อง) → โชว์ 6 อันดับแรกก่อน · ใช้ร่วมป๊อปเพิ่มแผน + สร้างคอนเทนต์ */
+const JOB_USAGE_PREF = "content_plan_job_type_usage";
+export const JOB_TOP = 6;
+const parseUsage = (v: unknown): Record<string, number> | null => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, n]) => typeof n === "number" && n > 0)) as Record<string, number>;
+};
+export function useJobUsage(): [Record<string, number>, (id: string) => void] {
+  const [usage, setUsage] = useUserPref<Record<string, number>>(JOB_USAGE_PREF, {}, parseUsage);
+  return [usage, (id) => setUsage({ ...usage, [id]: (usage[id] ?? 0) + 1 })];
 }
 
 /** จุดสี + ชื่อประเภทงาน (ใช้บนการ์ด/รายการ) */

@@ -20,13 +20,18 @@ import { RefTile } from "./ref-tile";
 const KINDS: [RefKind | "all", string, string][] = [["all", "ทั้งหมด", "All"], ["image", "รูป", "Images"], ["link", "วิดีโอ/ลิงก์", "Videos/links"], ["text", "ข้อความ", "Notes"]];
 const TAG_CHIPS = 15;
 
-export function RefLibraryPicker({ albumId, brandId, haveIds, onClose, onAdded }: {
-  albumId: string;
+export function RefLibraryPicker({ albumId, brandId, haveIds, isAdded, onClose, onAdded, onPick }: {
+  /** ใส่เข้ารายการ/อัลบั้มนี้ให้เลย · ไม่ส่ง = โหมดเลือกอย่างเดียว (ใช้ onPick) */
+  albumId?: string;
   brandId: string | null;
   /** library_id ที่อยู่ในรายการนี้แล้ว */
-  haveIds: Set<string>;
+  haveIds?: Set<string>;
+  /** โหมดเลือกอย่างเดียว: ชิ้นนี้ใส่ไว้แล้วหรือยัง */
+  isAdded?: (r: LibraryRef) => boolean;
   onClose: () => void;
-  onAdded: () => void;
+  onAdded?: () => void;
+  /** โหมดเลือกอย่างเดียว (ป๊อปเพิ่มแผน/สร้างคอนเทนต์): คืนรูป+ลิงก์ที่เลือก ผู้เรียกเก็บเอง */
+  onPick?: (items: LibraryRef[]) => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -40,10 +45,11 @@ export function RefLibraryPicker({ albumId, brandId, haveIds, onClose, onAdded }
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
+  const pickOnly = !!onPick;
   const load = useCallback(async () => {
     setLoading(true); setError(null);
-    try { setItems(await listRefLibrary()); } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
-  }, []);
+    try { const all = await listRefLibrary(); setItems(pickOnly ? all.filter((x) => x.kind !== "text") : all); } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
+  }, [pickOnly]);
   useEffect(() => { void load(); }, [load]);
 
   const tags = useMemo(() => libraryTags(items).slice(0, TAG_CHIPS), [items]);
@@ -53,11 +59,13 @@ export function RefLibraryPicker({ albumId, brandId, haveIds, onClose, onAdded }
 
   const confirm = async () => {
     if (!picked.length || saving) return;
+    if (onPick) { onPick(items.filter((x) => picked.includes(x.id))); return; }
+    if (!albumId) return;
     setSaving(true);
     try {
       const r = await addRefsFromLibrary(albumId, picked);
       toast.success(r.skipped ? t(`ใส่แล้ว ${r.added} ชิ้น · ข้าม ${r.skipped} ชิ้นที่มีอยู่แล้ว`, `Added ${r.added} · skipped ${r.skipped} already there`) : t(`ใส่ Reference จากคลังแล้ว ${r.added} ชิ้น`, `Added ${r.added} reference(s) from the library`));
-      onAdded();
+      onAdded?.();
     } catch (e) { toast.error((e as Error).message); setSaving(false); }
   };
 
@@ -85,7 +93,7 @@ export function RefLibraryPicker({ albumId, brandId, haveIds, onClose, onAdded }
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้น: ชื่อ / ข้อความ / แท็ก", "Search: title / text / tag")}
                 className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-violet-300" />
             </div>
-            {KINDS.map(([k, th, en]) => (
+            {KINDS.filter(([k]) => !pickOnly || k !== "text").map(([k, th, en]) => (
               <button key={k} type="button" onClick={() => setKind(k)} aria-pressed={kind === k}
                 className={`h-8 px-3 rounded-full border text-xs ${kind === k ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{t(th, en)}</button>
             ))}
@@ -113,7 +121,7 @@ export function RefLibraryPicker({ albumId, brandId, haveIds, onClose, onAdded }
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
               {shown.map((it) => {
-                const have = haveIds.has(it.id);
+                const have = isAdded ? isAdded(it) : !!haveIds?.has(it.id);
                 const on = picked.includes(it.id);
                 const prov = (it.provider ?? "web") as RefProvider;
                 return (

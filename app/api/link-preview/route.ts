@@ -22,7 +22,7 @@ function pickMeta(html: string, names: string[]): string | null {
   return null;
 }
 function decodeEntities(s: string): string {
-  return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/gi, "'").replace(/&nbsp;/g, " ");
+  return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (m, h, d) => { const n = h ? parseInt(h, 16) : Number(d); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m; }).replace(/&nbsp;/g, " ");
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {

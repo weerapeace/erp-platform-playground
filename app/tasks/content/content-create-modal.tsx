@@ -13,15 +13,21 @@ import { captionForPlatform, type AlbumCaptionDrafts } from "@/lib/content-album
 import { ERPModal } from "@/components/modal";
 import { ERPFormSection, ERPFormField, ERPInput, ERPSelect, ERPTextarea, ERPDateTime24 } from "@/components/form";
 import { SkuPicker, ParentSkuPicker, type SkuPickerValue, type ParentSkuPickerValue } from "@/components/pickers";
-import { useT } from "@/components/i18n";
+import { useT, useLang } from "@/components/i18n";
 import { useCreativeOptions } from "../use-options";
 import { BrandPlatformsModal, getBrandPlatforms, type BrandPlatformMap, type BrandFormatMap } from "./brand-platforms-modal";
 import { ExtraProductsEditor, extraToPayload, childToSkuValue, skuValueToChild, toggleChildSelection, type ExtraProduct } from "./content-products-editor";
-import { BrandSelect } from "@/components/brand-select";
+import { BrandLogoPicker } from "@/components/brand-logo-picker";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ContentDatePickModal } from "./content-date-pick";
-import { PostSlotRow } from "./post-slot-row";
+import { PostSlotField } from "./post-slot-row";
+import { RefBox } from "./ref-box";
+import { AutoTitle } from "./auto-title";
+import { refNotesFor, type RefSet } from "@/lib/content-plan-refs";
+import { autoPlanTitle, fallbackPlanTitle } from "@/lib/content-plan-presets";
+import { findJobType, jobTypeName } from "@/lib/content-job-types";
+import { JOB_TOP, JobTypePicker, ManageJobTypesModal, useJobTypes, useJobUsage } from "../content-calendar/plan-cards/job-types";
 import { recTimesForDay } from "@/lib/content-post-slot";
 import {
   createContent, getRecommendedTimes, suggestPostSlot, POST_TYPES, postTypeLabel, joinPostTypes,
@@ -32,8 +38,10 @@ import {
 type CampaignOpt = { id: string; name: string };
 // post_types = เลือกได้หลายประเภท (เก็บลง DB เป็น text คั่น "," ผ่าน joinPostTypes) · สถานะตอนสร้าง = ร่างเสมอ (ไม่โชว์ให้เลือก)
 // product = SKU สีเดียว · parent = Parent SKU (ทุกสี) — กฎเดียวกับการ์ดสินค้าใน drawer: เลือก SKU → เติม Parent ให้ · เลือก Parent → เลือกสีลูกได้ · เดาแบรนด์จากสินค้า
-type Form = { title: string; post_types: string[]; status: ContentStatus; brand_id: string; campaign_id: string; scheduled_at: string; product: SkuPickerValue | null; parent: ParentSkuPickerValue | null; platforms: string[]; note: string };
-const emptyForm = (): Form => ({ title: "", post_types: ["image"], status: "draft", brand_id: "", campaign_id: "", scheduled_at: "", product: null, parent: null, platforms: [], note: "" });
+type Form = { job_type: string | null; title: string; post_types: string[]; status: ContentStatus; brand_id: string; campaign_id: string; scheduled_at: string; product: SkuPickerValue | null; parent: ParentSkuPickerValue | null; platforms: string[]; note: string };
+const emptyForm = (): Form => ({ job_type: null, title: "", post_types: ["image"], status: "draft", brand_id: "", campaign_id: "", scheduled_at: "", product: null, parent: null, platforms: [], note: "" });
+
+const NO_REFS: RefSet = { images: [], links: [], notes: {} };
 
 export type ContentCreatePreset = {
   title?: string; platforms?: string[]; platform_formats?: Record<string, string>; post_types?: string[];
@@ -67,6 +75,12 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   pushToast: (type: "success" | "error" | "info", m: string) => void;
 }) {
   const t = useT();
+  const { lang } = useLang();
+  const { active: jobTypes, loading: jobTypesLoading } = useJobTypes();
+  const [jobUsage, countJob] = useJobUsage();
+  const [manageJobsOpen, setManageJobsOpen] = useState(false);
+  const [titleAuto, setTitleAuto] = useState(true);   // ชื่อไม่บังคับ — ว่าง = ระบบตั้งจากประเภทงาน + สินค้า
+  const [refs, setRefs] = useState<RefSet>(NO_REFS);
   const toast = useToast();
   const { platforms } = useCreativeOptions();
   const [form, setForm] = useState<Form>(emptyForm());
@@ -83,13 +97,11 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   const recRef = useRef<RecommendedTimes>({});
   useEffect(() => { getRecommendedTimes().then((r) => { setRecTimes(r); recRef.current = r; }).catch(() => {}); }, []);
   // ⏰ เลือกเวลาว่างแรกของวัน (ข้ามเวลาที่มีโพสต์แล้ว · นับทุกแบรนด์) — ตั้งให้เฉพาะถ้าผู้ใช้ยังอยู่วันเดิม · แก้ได้
-  const [schedNote, setSchedNote] = useState<string | null>(null);
   const autoSlot = async (day: string, fallback: string) => {
     const rec = Object.keys(recRef.current).length ? recRef.current : await getRecommendedTimes().catch(() => ({} as RecommendedTimes));
     const p = await suggestPostSlot(day, rec, { fallback });
     if (!p.time) return;
     setForm((f) => (f.scheduled_at.slice(0, 10) === day ? { ...f, scheduled_at: `${day}T${p.time}` } : f));
-    setSchedNote(p.clash ? null : t(`ระบบเลือก ${p.time} ให้ — เวลาแนะนำแรกที่ยังว่างของวันนั้น (นับทุกแบรนด์) · แก้ได้`, `Picked ${p.time} — the first free suggested time that day (all brands) · editable`));
   };
   useEffect(() => { getBrandPlatforms().then((r) => { setBpMap(r.map); setBpFmt(r.formats); }).catch(() => {}); }, []);
 
@@ -97,7 +109,6 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   useEffect(() => {
     if (!open) return;
     let sched = defaultDate ?? "";
-    setSchedNote(null);
     if (sched && !sched.includes("T")) {   // ส่งมาเป็นวันล้วน → เติมเวลาแนะนำแรกที่ยังว่างของวันนั้นให้ (ไม่มีก็ 10:00)
       const day = sched;
       const rec = recTimesForDay(recRef.current, day)[0]?.time;
@@ -107,7 +118,7 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
     setForm({ ...emptyForm(), brand_id: defaultBrandId ?? "", scheduled_at: sched, ...(preset?.title ? { title: preset.title } : {}), ...(preset?.platforms ? { platforms: preset.platforms } : {}), ...(preset?.post_types ? { post_types: preset.post_types } : {}), ...(preset?.parent ? { parent: preset.parent } : {}),
       ...(preset?.board?.campaign ? { campaign_id: preset.board.campaign.id } : {}), ...(preset?.board?.task?.brand_id && !defaultBrandId ? { brand_id: preset.board.task.brand_id } : {}),
       ...(preset?.board?.caption?.trim() ? { note: preset.board.caption.trim() } : {}) });
-    setCardMode("combined");
+    setCardMode("combined"); setTitleAuto(!preset?.title?.trim()); setRefs(NO_REFS);
     setDirty(false); setFormErr(null); setChildren([]); setSkuIds([]); setExtras([]); brandTouchedRef.current = !!defaultBrandId;
   }, [open, defaultBrandId, defaultDate, preset]);
 
@@ -174,17 +185,22 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   const changeSchedule = (v: string) => {
     const day = v.slice(0, 10);
     const sameDay = day === form.scheduled_at.slice(0, 10);
-    setSchedNote(null);
     upd({ scheduled_at: v });
     if (day.length === 10 && !sameDay) void autoSlot(day, v.slice(11, 16) || "10:00");
   };
-  const applyRecTime = (tm: string) => { setSchedNote(null); const d = form.scheduled_at.slice(0, 10) || new Date().toISOString().slice(0, 10); upd({ scheduled_at: `${d}T${tm}` }); };
+  const applyRecTime = (tm: string) => { const d = form.scheduled_at.slice(0, 10) || new Date().toISOString().slice(0, 10); upd({ scheduled_at: `${d}T${tm}` }); };
+  // ชื่ออัตโนมัติ = ประเภทงาน + สินค้าทุกตัวในโพสต์ · ไม่เลือกอะไรเลย = ประเภทโพสต์ + วันที่ (กติกาเดียวกับป๊อปเพิ่มแผน)
+  const job = findJobType(jobTypes, form.job_type);
+  const L = lang === "en" ? "en" : "th";
+  const named = [form.product ?? form.parent, ...extras.map((e) => e.sku ? childToSkuValue(e.sku, e.parent) : e.parent)].flatMap((p) => (p ? [{ code: p.code ?? "", name: p.name ?? "" }] : []));
+  const autoTitle = autoPlanTitle(job ? jobTypeName(job) : "", named, L) || fallbackPlanTitle(form.post_types[0] ? postTypeLabel(form.post_types[0]) : "", form.scheduled_at, L);
+  const title = titleAuto ? autoTitle : form.title;
   const save = async () => {
-    if (!form.title.trim()) { setFormErr(t("กรุณาใส่ชื่อคอนเทนต์", "Please enter a content title")); return; }
+    const finalTitle = title.trim() || autoTitle;
     setSaving(true); setFormErr(null);
     try {
       const r = await createContent({
-        title: form.title.trim(), campaign_id: form.campaign_id || null, brand_id: form.brand_id || null,
+        title: finalTitle, job_type: form.job_type, ref_image_keys: refs.images, ref_links: refs.links, ref_notes: refNotesFor(refs), campaign_id: form.campaign_id || null, brand_id: form.brand_id || null,
         sku_id: form.product?.id ?? null, parent_sku_id: form.parent?.id ?? null, product_name: form.product?.name ?? form.parent?.name ?? null, post_type: joinPostTypes(form.post_types),
         platforms: form.platforms, status: form.status, scheduled_at: form.scheduled_at || null, note: form.note.trim() || null,
         // สินค้าทุกตัวในโพสต์: ตัวหลัก (ช่อง SKU/Parent) ขึ้นก่อน แล้วตามด้วยสินค้าเพิ่มเติม
@@ -206,10 +222,11 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
         } : {}),
       });
       setDirty(false);
+      if (form.job_type) countJob(form.job_type);
       if (r.warning) pushToast("error", r.warning);
       toast.action(t(`สร้างคอนเทนต์ ${r.content_no} แล้ว`, `Content ${r.content_no} created`), t("เปิดในปฏิทิน", "Open in calendar"),
         () => { window.open(`/tasks/content-calendar?content=${r.id}`, "_blank"); });
-      onCreated({ id: r.id, content_no: r.content_no, title: form.title.trim(), platforms: form.platforms, scheduled_at: form.scheduled_at || null, cardMode });
+      onCreated({ id: r.id, content_no: r.content_no, title: finalTitle, platforms: form.platforms, scheduled_at: form.scheduled_at || null, cardMode });
     } catch (e) { setFormErr((e as Error).message); }
     finally { setSaving(false); }
   };
@@ -236,12 +253,53 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
           <span>{[board.images?.length ? t(`แนบรูปจากกระดาน ${board.images.length} รูป`, `${board.images.length} board image(s) attached`) : null, board.caption?.trim() ? t("แคปชั่นร่างจากกระดาน (บรีฟ + ทุกแพลตฟอร์ม)", "Draft caption from the board") : null].filter(Boolean).join(" · ")}</span>
         </div>
       )}
-      <ERPFormSection title={t("ข้อมูลคอนเทนต์", "Content Details")} columns={2}>
-        {/* ชื่อคอนเทนต์ — ช่องใหญ่/เด่น ให้เห็นชัดว่าต้องกรอกอะไรก่อน */}
-        <ERPFormField label={t("ชื่อคอนเทนต์", "Content Title")} required span={2}>
-          <ERPInput autoFocus value={form.title} onChange={(e) => upd({ title: e.target.value })} placeholder={t("เช่น โปรโมต Heart Bag สีชมพู 7.7", "e.g. Promote Heart Bag Pink 7.7")}
-            className="!h-12 !text-lg font-semibold !border-2 !border-violet-300 focus:!ring-violet-400 placeholder:font-normal placeholder:text-slate-300 shadow-sm" />
-        </ERPFormField>
+      <ERPFormSection columns={2}>
+        {/* หน้าตาเดียวกับป๊อปเพิ่มแผน (เจ้าของเลือก 2027-01-02): เวลาแนะนำเหนือช่องเวลา · โลโก้แบรนด์ · ประเภทงาน+สินค้าในกล่องเดียว · ชื่อไม่บังคับ */}
+        <PostSlotField label={t("วันที่ + เวลาโพสต์", "Post date + time")} value={form.scheduled_at} rec={recTimes} onPick={applyRecTime}>
+          <ERPDateTime24 value={form.scheduled_at} onChange={changeSchedule} />
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <button type="button" onClick={() => setCalOpen(true)} className="text-[11px] text-violet-700 hover:underline"><Icon name="calendar" size={12} className="mr-0.5" />{t("เลือกจากปฏิทิน", "Pick from calendar")}</button>
+            {!form.scheduled_at && <span className="text-[11px] text-slate-400">{t("เว้นว่าง = อยู่ในกล่อง “ยังไม่ตั้งวัน”", "Empty = goes to “Unscheduled”")}</span>}
+          </div>
+        </PostSlotField>
+        <BrandLogoPicker label={t("แบรนด์", "Brand")} brands={brands} value={form.brand_id} onChange={(v) => pickBrand(v, true)} />
+        <div className="sm:col-span-2">
+          <div className="mb-1 flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-600">{t("ทำเรื่องอะไร + สินค้าไหน", "What it's for + which product")}</span>
+            <button type="button" onClick={() => setManageJobsOpen(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:adjustments" size={11} className="mr-0.5" />{t("จัดการ", "Manage")}</button>
+          </div>
+          <div className="rounded-xl border border-slate-200 p-3">
+            <JobTypePicker value={form.job_type} onChange={(v) => upd({ job_type: v })} list={jobTypes} loading={jobTypesLoading} usage={jobUsage} top={JOB_TOP} />
+            <div className="mt-3 grid grid-cols-1 gap-4 border-t border-slate-100 pt-3 sm:grid-cols-2">
+              <ERPFormField label={t("สินค้า SKU (สีเดียว)", "SKU (single color)")} hint={t("เลือก SKU แล้วระบบเติม Parent + แบรนด์ให้", "Picking a SKU fills Parent + brand")}><SkuPicker value={form.product} onChange={pickSku} /></ERPFormField>
+              <ERPFormField label={t("Parent SKU (ทุกสี)", "Parent SKU (all colors)")} hint={form.parent && children.length > 0 ? t("กดเลือกสีด้านล่างได้หลายสี หรือปล่อยว่าง = ใช้ทุกสี", "Pick colors below, or leave = all colors") : undefined}><ParentSkuPicker value={form.parent} onChange={pickParent} /></ERPFormField>
+              {form.parent && children.length > 0 && (
+                <div className="-mt-2 sm:col-span-2">
+                  <div className="text-[11px] text-slate-400 mb-1">{t("SKU ลูกของ", "Child SKUs of")} <span className="font-mono">{form.parent.code}</span> · {t("กดเลือกได้หลายสี", "tap to pick colors")}{!form.product && skuIds.length > 0 && <span className="ml-1 text-violet-600 font-medium">{t(`เลือก ${skuIds.length} สี`, `${skuIds.length} selected`)}</span>}</div>
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-0.5">
+                    <button type="button" onClick={() => pickChild(null)} className={`h-7 px-2.5 rounded-full border text-[11px] font-medium ${!form.product && !skuIds.length ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}><Icon value="i:palette" className="mr-1" />{t("ทุกสี", "All colors")} ({children.length})</button>
+                    {children.map((c) => { const on = form.product?.id === c.id || skuIds.includes(c.id); const col = c.color_th ?? c.color_en; const parentCode = form.parent?.code ?? ""; return (
+                      <button key={c.id} type="button" title={c.code} onClick={() => pickChild(c)}
+                        className={`h-7 px-2.5 rounded-full border text-[11px] ${on ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}>
+                        {col || c.code}{col && <span className={`ml-1 font-mono ${on ? "text-violet-200" : "text-slate-400"}`}>{c.code.replace(`${parentCode}-`, "")}</span>}
+                      </button>
+                    ); })}
+                  </div>
+                </div>
+              )}
+              {/* สินค้าเพิ่มเติม — โปรโมทหลายตัวในโพสต์เดียว (⭐ สลับขึ้นเป็นตัวหลักได้) */}
+              <div className="rounded-lg sm:col-span-2 border border-dashed border-slate-200 bg-slate-50/50 px-3 py-2">
+                <ExtraProductsEditor items={extras} onChange={(xs) => { setExtras(xs); setDirty(true); }} onMakePrimary={(form.parent || form.product) ? makePrimary : undefined}
+                  excludeParentIds={[form.parent?.id, form.product?.parent_sku_id]} onDuplicate={() => pushToast("info", t("สินค้านี้อยู่ในโพสต์แล้ว", "Already in this post"))}
+                  hint={t("ตัวหลัก = ช่อง SKU/Parent ด้านบน (ใช้สี/ราคา/ลิงก์ในแคปชั่น) · มีหลายตัว → แคปชั่นจะแยกสี/ราคา/ลิงก์เป็นบรรทัดต่อสินค้า", "Primary = SKU/Parent above · with several products, captions list colors/prices/links per product")} />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="sm:col-span-2">
+          <AutoTitle label={t("ชื่อคอนเทนต์", "Content title")} value={title} auto={titleAuto} autoValue={autoTitle}
+            onChange={(v) => { setTitleAuto(false); upd({ title: v }); }} onAuto={() => { setTitleAuto(true); upd({ title: "" }); }} />
+        </div>
         {/* ประเภทโพสต์ — ปุ่มกดเลือกได้หลายอย่าง (เช่น รูปภาพ + วิดีโอ) */}
         <ERPFormField label={t("ประเภทโพสต์", "Post Type")} span={2} hint={form.post_types.length > 1 ? t(`เลือกไว้ ${form.post_types.length} ประเภท: ${postTypeLabel(joinPostTypes(form.post_types))}`, `${form.post_types.length} selected: ${postTypeLabel(joinPostTypes(form.post_types))}`) : t("กดเลือกได้มากกว่า 1 ประเภท", "Pick one or more")}>
           <div className="flex flex-wrap gap-2">{POST_TYPES.map((p) => { const onSel = form.post_types.includes(p.value); return (
@@ -251,43 +309,6 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
             </button>
           ); })}</div>
         </ERPFormField>
-        <ERPFormField label={t("แบรนด์", "Brand")}><BrandSelect brands={brands} value={form.brand_id} onChange={(v) => pickBrand(v, true)} emptyLabel={t("— ไม่ระบุ —", "— None —")} /></ERPFormField>
-        <ERPFormField label="Campaign" hint={board?.campaign ? t("ล็อกตามกระดานแคมเปญนี้", "Locked to this campaign board") : undefined}>
-          {board?.campaign
-            ? <ERPInput value={board.campaign.name} disabled readOnly />
-            : <ERPSelect value={form.campaign_id} options={[{ value: "", label: t("— ไม่ระบุ —", "— None —") }, ...campaigns.map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => upd({ campaign_id: e.target.value })} />}
-        </ERPFormField>
-        <ERPFormField label={t("ตั้งเวลาโพสต์", "Schedule Post")} span={2}>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1"><ERPDateTime24 value={form.scheduled_at} onChange={changeSchedule} /></div>
-            <button type="button" onClick={() => setCalOpen(true)} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 text-sm text-violet-700 hover:bg-violet-50 shrink-0"><Icon name="calendar" />{t("เลือกจากปฏิทิน", "Pick from calendar")}</button>
-          </div>
-          {!form.scheduled_at && <p className="mt-1 text-[11px] text-slate-400">{t("ไม่ใส่วัน = อยู่ในกล่อง “ยังไม่ตั้งวัน” ของปฏิทินคอนเทนต์", "No date = goes to “Unscheduled” in the content calendar")}</p>}
-          <PostSlotRow value={form.scheduled_at} rec={recTimes} onPick={applyRecTime} autoNote={schedNote} />
-        </ERPFormField>
-        {/* สินค้า: SKU สีเดียว | Parent SKU ทุกสี (กฎเดียวกับ drawer) */}
-        <ERPFormField label={t("สินค้า SKU (สีเดียว)", "SKU (single color)")} hint={t("เลือก SKU แล้วระบบเติม Parent + แบรนด์ให้", "Picking a SKU fills Parent + brand")}><SkuPicker value={form.product} onChange={pickSku} /></ERPFormField>
-        <ERPFormField label={t("Parent SKU (ทุกสี)", "Parent SKU (all colors)")} hint={form.parent && children.length > 0 ? t("กดเลือกสีด้านล่างได้หลายสี หรือปล่อยว่าง = ใช้ทุกสี", "Pick colors below, or leave = all colors") : undefined}><ParentSkuPicker value={form.parent} onChange={pickParent} /></ERPFormField>
-        {form.parent && children.length > 0 && (
-          <div className="col-span-2 -mt-2">
-            <div className="text-[11px] text-slate-400 mb-1">{t("SKU ลูกของ", "Child SKUs of")} <span className="font-mono">{form.parent.code}</span> · {t("กดเลือกได้หลายสี", "tap to pick colors")}{!form.product && skuIds.length > 0 && <span className="ml-1 text-violet-600 font-medium">{t(`เลือก ${skuIds.length} สี`, `${skuIds.length} selected`)}</span>}</div>
-            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-0.5">
-              <button type="button" onClick={() => pickChild(null)} className={`h-7 px-2.5 rounded-full border text-[11px] font-medium ${!form.product && !skuIds.length ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}><Icon value="i:palette" className="mr-1" />{t("ทุกสี", "All colors")} ({children.length})</button>
-              {children.map((c) => { const on = form.product?.id === c.id || skuIds.includes(c.id); const col = c.color_th ?? c.color_en; const parentCode = form.parent?.code ?? ""; return (
-                <button key={c.id} type="button" title={c.code} onClick={() => pickChild(c)}
-                  className={`h-7 px-2.5 rounded-full border text-[11px] ${on ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}>
-                  {col || c.code}{col && <span className={`ml-1 font-mono ${on ? "text-violet-200" : "text-slate-400"}`}>{c.code.replace(`${parentCode}-`, "")}</span>}
-                </button>
-              ); })}
-            </div>
-          </div>
-        )}
-        {/* สินค้าเพิ่มเติม — โปรโมทหลายตัวในโพสต์เดียว (⭐ สลับขึ้นเป็นตัวหลักได้) */}
-        <div className="col-span-2 rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-3 py-2">
-          <ExtraProductsEditor items={extras} onChange={(xs) => { setExtras(xs); setDirty(true); }} onMakePrimary={(form.parent || form.product) ? makePrimary : undefined}
-            excludeParentIds={[form.parent?.id, form.product?.parent_sku_id]} onDuplicate={() => pushToast("info", t("สินค้านี้อยู่ในโพสต์แล้ว", "Already in this post"))}
-            hint={t("ตัวหลัก = ช่อง SKU/Parent ด้านบน (ใช้สี/ราคา/ลิงก์ในแคปชั่น) · มีหลายตัว → แคปชั่นจะแยกสี/ราคา/ลิงก์เป็นบรรทัดต่อสินค้า", "Primary = SKU/Parent above · with several products, captions list colors/prices/links per product")} />
-        </div>
         <ERPFormField label={t("แพลตฟอร์ม", "Platforms")} span={2}>
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="text-[11px] text-slate-400">
@@ -302,6 +323,12 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
               className={`px-2.5 py-1 rounded-full text-xs border ${onSel ? "bg-violet-600 text-white border-violet-600" : skip ? "bg-rose-50 text-rose-400 border-rose-200" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}>{p.label}</button>
           ); })}</div>
         </ERPFormField>
+        <div className="sm:col-span-2"><RefBox value={refs} brandId={form.brand_id || null} onChange={(p) => { setRefs((x) => ({ ...x, ...p })); setDirty(true); }} /></div>
+        <ERPFormField label="Campaign" hint={board?.campaign ? t("ล็อกตามกระดานแคมเปญนี้", "Locked to this campaign board") : undefined}>
+          {board?.campaign
+            ? <ERPInput value={board.campaign.name} disabled readOnly />
+            : <ERPSelect value={form.campaign_id} options={[{ value: "", label: t("— ไม่ระบุ —", "— None —") }, ...campaigns.map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => upd({ campaign_id: e.target.value })} />}
+        </ERPFormField>
         <ERPFormField label={t("โน้ต/บรีฟ", "Note/Brief")} span={2}><ERPTextarea value={form.note} rows={2} onChange={(e) => upd({ note: e.target.value })} /></ERPFormField>
         {board?.cardModes && (
           <ERPFormField label={t("แบบการ์ดบนกระดาน", "Card style on the board")} span={2} hint={cardMode === "per_platform" ? t("วาง 1 การ์ด/แพลตฟอร์ม · ทุกใบผูกคอนเทนต์เดียวกัน", "One card per platform · all linked to the same content") : undefined}>
@@ -314,6 +341,7 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
         )}
       </ERPFormSection>
       <ContentDatePickModal open={calOpen} brandId={form.brand_id || null} selectedDay={form.scheduled_at || null} onPick={pickCalDay} onClose={() => setCalOpen(false)} />
+      {manageJobsOpen && <ManageJobTypesModal open onClose={() => setManageJobsOpen(false)} />}
       {bpOpen && <BrandPlatformsModal brands={brands} initial={bpMap} onClose={() => setBpOpen(false)} onSaved={(m, f) => { setBpMap(m); setBpFmt(f); setBpOpen(false); if (form.brand_id && m[form.brand_id]) upd({ platforms: [...m[form.brand_id]] }); }} initialFormats={bpFmt} pushToast={pushToast} />}
     </ERPModal>
   );

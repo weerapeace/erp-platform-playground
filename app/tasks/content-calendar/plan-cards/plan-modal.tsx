@@ -1,7 +1,8 @@
 "use client";
 // ============================================================
 // 🧭 ป๊อปเพิ่ม/แก้แผน (ปฏิทินคอนเทนต์) — ปรับใหม่ตามที่เจ้าของเลือก 2026-12-15 (ชื่อหลายสินค้าแบบ A · บรีฟแบบ C · ข้อเสนอ 1-7, 9)
-//   จัดหน้าใหม่ "แบบ A หน้าเดียว + ข้อเสนอ 1-5" (เจ้าของเลือก 2026-12-15 รอบ 2):
+//   ล่าสุด 2027-01-02: เวลาแนะนำเหนือช่องเวลา · โลโก้แบรนด์ · ประเภทงาน+สินค้ากล่องเดียว · ชื่อไม่บังคับ · รูป/ลิงก์อ้างอิงมีพรีวิว (docs/marketing-content-plan.md)
+//   จัดหน้าเดิม "แบบ A หน้าเดียว + ข้อเสนอ 1-5" (เจ้าของเลือก 2026-12-15 รอบ 2):
 //     วันที่ · แบรนด์ · สินค้า (บนสุด) → ชิปเวลาแนะนำ (PostSlotRow ของกลาง · นับทุกแบรนด์ · มีแล้ว = ขีดฆ่า · เลือกเวลาว่างแรกให้)
 //     → ประเภทงาน (6 ที่ใช้บ่อยของฉัน + "ดูทั้งหมด") → ประเภท + ช่องทาง (มือถือ 2 การ์ด + "+N") → ชื่อแผน → บรีฟ
 //     → คนทำ (UserPicker + แจ้งกระดิ่ง · ทุกแผน) → ยกเลิก · บันทึก + สร้างโพสต์จริง · บันทึกแผน
@@ -17,7 +18,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { SaveButton } from "@/components/save-button";
-import { BrandSelect } from "@/components/brand-select";
+import { BrandLogoPicker } from "@/components/brand-logo-picker";
+import { ERPTime24 } from "@/components/form";
+import { RichTextEditor } from "@/components/rich-text";
 import { DateInput } from "@/components/date-input";
 import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
@@ -33,16 +36,18 @@ import { splitPostTypes, joinPostTypes, postTypeLabel } from "@/lib/creative-tas
 import { todayBangkok, formatDate } from "@/lib/date";
 import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
 import { useUserPref } from "@/lib/use-user-pref";
-import { autoPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
+import { MAX_PLAN_REF_IMAGES, refNotesFor } from "@/lib/content-plan-refs";
+import { autoPlanTitle, fallbackPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
 import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type RecommendedTimes, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
 import { JOB_TYPE_NEW_IN, findJobType, jobTypeName } from "@/lib/content-job-types";
-import { JobTypePicker, JobTypeTag, ManageJobTypesModal, useJobTypes } from "./job-types";
-import { PostSlotRow } from "../../content/post-slot-row";
+import { JOB_TOP, JobTypePicker, JobTypeTag, ManageJobTypesModal, useJobTypes, useJobUsage } from "./job-types";
+import { PostSlotField } from "../../content/post-slot-row";
+import { RefBox } from "../../content/ref-box";
+import { AutoTitle } from "../../content/auto-title";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
-import type { BriefRefLink } from "../../content/brief-ref-slots";
+import { BriefRefSlots, type BriefRefLink } from "../../content/brief-ref-slots";
 import { PresetCards, PresetEditModal, ManagePresetsModal, TypePlatformChips, usePlanPresets } from "./plan-presets";
-import { BriefBox, MAX_PLAN_REF_IMAGES } from "./brief-box";
 
 type Form = { jobType: string | null; title: string; brand_id: string; post_types: string[]; date: string; time: string; platforms: string[]; products: ParentSkuPickerValue[]; brief: string;
   assignee: UserPickerValue | null; due: string; refKeys: string[]; refLinks: BriefRefLink[]; refNotes: Record<string, string> };
@@ -55,14 +60,6 @@ export type PlanTaskSource = {
 
 const LAST_PRESET_PREF = "content_plan_last_preset";
 const parsePref = (v: unknown) => (typeof v === "string" ? v : null);
-/** นับว่าผู้ใช้เลือกประเภทงานไหนบ่อย (จำต่อผู้ใช้ทุกเครื่อง) → โชว์ 6 อันดับแรกก่อน */
-const JOB_USAGE_PREF = "content_plan_job_type_usage";
-const JOB_TOP = 6;
-const parseUsage = (v: unknown): Record<string, number> | null => {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, n]) => typeof n === "number" && n > 0)) as Record<string, number>;
-};
-
 /** สินค้าของแผนเดิม — ตารางสินค้าหลายตัว (products) ก่อน · ไม่มี = ตัวหลัก parent_sku_id */
 const productsOf = (c: ContentItem): ParentSkuPickerValue[] => {
   const rows = (c.products ?? []).filter((p) => p.parent_sku_id);
@@ -100,7 +97,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   const { all: jobTypesAll, active: jobTypes, loading: jobTypesLoading } = useJobTypes();
   const [manageJobsOpen, setManageJobsOpen] = useState(false);
   const [lastPreset, setLastPreset] = useUserPref<string>(LAST_PRESET_PREF, "", parsePref);
-  const [jobUsage, setJobUsage] = useUserPref<Record<string, number>>(JOB_USAGE_PREF, {}, parseUsage);
+  const [jobUsage, countJob] = useJobUsage();
   const enabled = useMemo(() => platforms.map((p) => p.value), [platforms]);
 
   const blank = useMemo<Form>(() => ({ jobType: null, title: "", brand_id: defaultBrandId ?? task?.brand_id ?? "", post_types: [], date: defaultDate ?? "", time: "10:00", platforms: [],
@@ -119,7 +116,6 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   useEffect(() => { if (open) { setViewImg(0); setLbIdx(-1); } }, [open, item]);
   const [orig, setOrig] = useState<Form>(blank);
   const [saving, setSaving] = useState<"plan" | "real" | null>(null);
-  const [err, setErr] = useState<string | null>(null);
   // ชุดที่เลือก: id ชุด · "custom" = กำหนดเอง · null = ยังไม่เลือก
   const [presetSel, setPresetSel] = useState<string | null>(null);
   const [titleAuto, setTitleAuto] = useState(!item);
@@ -131,7 +127,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   useEffect(() => {
     if (!open) return;
     const v = item ? fromItem(item) : blank;
-    setF(v); setOrig(v); setErr(null); setTitleAuto(!item); presetInit.current = false; userPicked.current = false;
+    setF(v); setOrig(v); setTitleAuto(!item); presetInit.current = false; userPicked.current = false;
   }, [open, item, blank]);
 
   const applyPreset = (p: PlanPreset, base: Form): Form => ({ ...base, post_types: p.post_types, platforms: p.platforms.filter((x) => enabled.includes(x)), ...(p.job_type ? { jobType: p.job_type } : {}) });
@@ -158,17 +154,17 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     userPicked.current = true;
     if (p === "custom") { setPresetSel("custom"); setLastPreset("custom"); return; }
     setPresetSel(p.id); setLastPreset(p.id);
-    setF((x) => applyPreset(p, x)); setErr(null);
+    setF((x) => applyPreset(p, x));
   };
 
   const dirtyKeys = (a: Form) => (titleAuto && !item ? { ...a, title: "" } : a);   // ชื่ออัตโนมัติคำนวณจากช่องอื่น ไม่นับแยก
   const dirty = JSON.stringify(dirtyKeys(f)) !== JSON.stringify(dirtyKeys(orig));
-  const upd = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); setErr(null); };
+  const upd = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); };
 
   // ✏️ ชื่อแผนอัตโนมัติ = ประเภทงาน + สินค้า (แบบ A: ตัวแรก + อีก N รุ่น) — ชุดประเภท+ช่องทางไม่เอามาตั้งชื่อ (เจ้าของสั่ง 2026-12-15)
   const curJob = findJobType(jobTypesAll, f.jobType);
   const autoHead = curJob ? jobTypeName(curJob) : "";
-  const autoTitle = autoPlanTitle(autoHead, f.products, lang === "en" ? "en" : "th") || (task?.title ?? "");
+  const autoTitle = autoPlanTitle(autoHead, f.products, lang === "en" ? "en" : "th") || task?.title || fallbackPlanTitle(f.post_types[0] ? postTypeLabel(f.post_types[0]) : "", f.date, lang === "en" ? "en" : "th");
   useEffect(() => { if (open && titleAuto) setF((x) => (x.title === autoTitle ? x : { ...x, title: autoTitle })); }, [open, titleAuto, autoTitle]);
 
   // ⏰ เวลาเริ่มต้น = เวลาของชุด (ถ้าตั้งไว้) · ไม่งั้นเวลาแนะนำแรกที่ยังว่างของวันนั้น (ของกลาง lib/content-post-slot) — ผู้ใช้แก้เวลาเองแล้วไม่ทับ
@@ -219,16 +215,15 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   };
 
   const save = async (asReal: boolean) => {
-    if (!f.title.trim()) { setErr(t("ใส่ชื่อแผนก่อน (หรือเลือกประเภทงาน/สินค้า ให้ตั้งชื่ออัตโนมัติ)", "Enter a title first (or pick a job type/product for an automatic title)")); return; }
     setSaving(asReal ? "real" : "plan");
     const first = f.products[0] ?? null;
     const briefVal = isEmptyNote(f.brief) ? null : f.brief;
     const full: Record<string, unknown> = {
-      job_type: f.jobType, title: f.title.trim(), brand_id: f.brand_id || null, post_type: joinPostTypes(f.post_types), platforms: f.platforms,
+      job_type: f.jobType, title: f.title.trim() || autoTitle, brand_id: f.brand_id || null, post_type: joinPostTypes(f.post_types), platforms: f.platforms,
       scheduled_at: f.date ? `${f.date}T${f.time || "10:00"}` : null,
       parent_sku_id: first?.id ?? null, product_name: first?.name ?? null, products: productsPayload(),
       brief: briefVal, ref_image_keys: f.refKeys, ref_links: f.refLinks,
-      ref_notes: Object.fromEntries(Object.entries(f.refNotes).filter(([k, v]) => f.refKeys.includes(k) && v.trim())),
+      ref_notes: refNotesFor({ images: f.refKeys, links: f.refLinks, notes: f.refNotes }),
       assignee_ids: f.assignee ? [f.assignee.id] : [], ...(showDue ? { due_date: f.due || null } : {}),
       ...(task ? { task_id: task.id } : {}),
     };
@@ -248,7 +243,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       if (f.brief !== orig.brief) body.brief = full.brief;
       if (f.refKeys.join() !== orig.refKeys.join()) body.ref_image_keys = full.ref_image_keys;
       if (JSON.stringify(f.refLinks) !== JSON.stringify(orig.refLinks)) body.ref_links = full.ref_links;
-      if (JSON.stringify(f.refNotes) !== JSON.stringify(orig.refNotes) || f.refKeys.join() !== orig.refKeys.join()) body.ref_notes = full.ref_notes;
+      if (JSON.stringify(f.refNotes) !== JSON.stringify(orig.refNotes) || f.refKeys.join() !== orig.refKeys.join() || JSON.stringify(f.refLinks) !== JSON.stringify(orig.refLinks)) body.ref_notes = full.ref_notes;
       if ((f.assignee?.id ?? null) !== (orig.assignee?.id ?? null)) body.assignee_ids = full.assignee_ids;
       if (showDue && f.due !== orig.due) body.due_date = full.due_date;
     }
@@ -258,7 +253,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
       if (item) { await updateContent(item.id, body); onSaved({ id: item.id, real: asReal, created: false }); }
       else { const r = await createContent(body); onSaved({ id: r.id, real: asReal, created: true }); }
       // นับประเภทงานที่ใช้ (เฉพาะตอนเลือกใหม่/เปลี่ยน) → 6 อันดับที่ใช้บ่อยของฉัน
-      if (f.jobType && (!item || f.jobType !== orig.jobType)) setJobUsage({ ...jobUsage, [f.jobType]: (jobUsage[f.jobType] ?? 0) + 1 });
+      if (f.jobType && (!item || f.jobType !== orig.jobType)) countJob(f.jobType);
     } catch (e) { toast.error((e as Error).message); }
     finally { setSaving(null); }
   };
@@ -371,9 +366,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
                   ? <div className="prose prose-sm max-w-none text-slate-800 leading-relaxed" dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(f.brief) }} />
                   : <div className="text-sm text-slate-400">{t("ยังไม่มีบรีฟ — กด แก้ไข เพื่อเขียน", "No brief yet — click Edit to write one")}</div>}
                 {f.refLinks.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">{f.refLinks.map((l) => (
-                    <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-50"><Icon value="i:link" /><span className="truncate">{l.url.replace(/^https?:\/\/(www\.)?/, "")}</span></a>
-                  ))}</div>
+                  <div className="mt-2"><BriefRefSlots board disabled images={[]} links={f.refLinks} notes={f.refNotes} onImages={() => {}} onLinks={() => {}} onMessage={() => {}} /></div>
                 )}
               </div>
               <ImageLightbox images={imgs.map((key) => ({ url: r2ImageUrl(key, 1600) ?? "", label: f.refNotes[key] || null }))} index={lbIdx} onClose={() => setLbIdx(-1)} onIndex={(i) => { setLbIdx(i); setViewImg(i); }} thumbnails={imgs.length > 1} />
@@ -382,58 +375,49 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
         );
       })() : (
       <div className="space-y-3">
-        {/* ① วันที่ · แบรนด์ (บนสุด) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="block">
-            <span className={label}>{t("วันที่ (ว่าง = ยังไม่ลงวัน)", "Date (empty = not scheduled yet)")}</span>
-            <div className="mt-1 flex gap-2">
+        {/* ① วันที่ + เวลา (เวลาแนะนำเป็นชิปเหนือช่อง) · โลโก้แบรนด์ */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <PostSlotField label={t("วันที่ + เวลา", "Date + time")} value={f.date ? `${f.date}T${f.time}` : ""} rec={rec ?? {}} excludeId={item?.id ?? null} onPick={(time) => { setTimeTouched(true); upd({ time }); }}>
+            <div className="flex gap-2">
               <DateInput value={f.date} onChange={(v) => upd({ date: v })} className="flex-1" />
-              {f.date && <input type="time" value={f.time} onChange={(e) => { setTimeTouched(true); upd({ time: e.target.value }); }} aria-label={t("เวลา", "Time")} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
+              {f.date && <ERPTime24 value={f.time} onChange={(time) => { setTimeTouched(true); upd({ time }); }} />}
             </div>
-          </div>
-          <label className="block">
-            <span className={label}>{t("แบรนด์", "Brand")}</span>
-            <BrandSelect brands={brands} value={f.brand_id} onChange={(v) => upd({ brand_id: v })} emptyLabel={t("— ไม่ระบุ —", "— None —")} className="mt-1 w-full" />
-          </label>
-        </div>
-        {/* ① สินค้า (หลายรุ่น) */}
-        <div>
-          <span className={label}>{t("สินค้า (ถ้ามี · เลือกได้หลายรุ่น)", "Products (optional · several allowed)")}</span>
-          {f.products.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {f.products.map((p, i) => (
-                <span key={p.id} className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border py-0.5 pl-0.5 pr-1 text-xs ${i === 0 ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white"}`} title={i === 0 ? t("ตัวหลัก", "Primary") : undefined}>
-                  <ImageThumbnail url={p.image_url} size={22} alt={p.name} />
-                  <span className="font-mono text-[11px] text-slate-500">{p.code}</span>
-                  <span className="truncate max-w-[160px] text-slate-700">{p.name}</span>
-                  <button type="button" onClick={() => upd({ products: f.products.filter((x) => x.id !== p.id) })} title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")} className="text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="mt-1">
-            <ParentSkuPicker value={null} onChange={() => {}} disableCreate exclude={f.products.map((p) => p.id)}
-              onPickMany={addProducts}
-              placeholder={f.products.length ? t("+ เพิ่มรุ่นอื่น…", "+ Add another model…") : t("เลือกรุ่นสินค้า (ติ๊กได้หลายรุ่น)…", "Pick models (tick several)…")} />
-          </div>
+            {!f.date && <p className="mt-1 text-[11px] text-slate-400">{t("เว้นว่าง = ยังไม่ลงวัน", "Empty = not scheduled yet")}</p>}
+          </PostSlotField>
+          <BrandLogoPicker label={t("แบรนด์", "Brand")} brands={brands} value={f.brand_id} onChange={(v) => upd({ brand_id: v })} fallbackName={item?.brand_label} />
         </div>
 
-        {/* ② เวลาแนะนำ — ของกลาง PostSlotRow (นับทุกแบรนด์ · มีโพสต์แล้ว = ขีดฆ่า · ระบบเลือกเวลาว่างแรกให้) */}
-        {f.date && rec && (
-          <div>
-            <PostSlotRow value={`${f.date}T${f.time}`} rec={rec} excludeId={item?.id ?? null} onPick={(time) => { setTimeTouched(true); upd({ time }); }}
-              autoNote={!timeTouched ? (presetTime ? t(`ใช้เวลาของชุด ${presetTime}`, `Using the set's time ${presetTime}`) : t(`ระบบเลือกเวลาว่างแรกให้ (${f.time})`, `Picked the first free time (${f.time})`)) : null} />
-          </div>
-        )}
-        {/* ③ ประเภทงาน (6 ที่ใช้บ่อยของฉัน + ดูทั้งหมด) — บอกพนักงานว่างานนี้ทำเพื่ออะไร */}
+        {/* ② ประเภทงาน + สินค้า ในกล่องเดียว (ไม่บังคับทั้งคู่) → ตั้งชื่อแผนให้เอง */}
         <div>
           <div className="mb-1 flex items-center gap-2">
-            <span className={label}>{t("ประเภทงาน", "Job type")}</span>
-            <span className="text-[11px] text-slate-400">{t("บอกพนักงานว่างานนี้ทำเพื่ออะไร", "Tells staff what this job is for")}</span>
+            <span className={label}>{t("ทำเรื่องอะไร + สินค้าไหน", "What it's for + which product")}</span>
             <button type="button" onClick={() => setManageJobsOpen(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:adjustments" size={11} className="mr-0.5" />{t("จัดการ", "Manage")}</button>
           </div>
-          <JobTypePicker value={f.jobType} onChange={(v) => upd({ jobType: v })} list={curJob && curJob.deleted_at ? [...jobTypes, curJob] : jobTypes} loading={jobTypesLoading} usage={jobUsage} top={JOB_TOP} />
+          <div className="rounded-xl border border-slate-200 p-3">
+            <JobTypePicker value={f.jobType} onChange={(v) => upd({ jobType: v })} list={curJob && curJob.deleted_at ? [...jobTypes, curJob] : jobTypes} loading={jobTypesLoading} usage={jobUsage} top={JOB_TOP} />
+            <div className="mt-3 border-t border-slate-100 pt-3">
+              {f.products.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {f.products.map((p, i) => (
+                    <span key={p.id} className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border py-0.5 pl-0.5 pr-1 text-xs ${i === 0 ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white"}`} title={i === 0 ? t("ตัวหลัก", "Primary") : undefined}>
+                      <ImageThumbnail url={p.image_url} size={22} alt={p.name} />
+                      <span className="font-mono text-[11px] text-slate-500">{p.code}</span>
+                      <span className="truncate max-w-[160px] text-slate-700">{p.name}</span>
+                      <button type="button" onClick={() => upd({ products: f.products.filter((x) => x.id !== p.id) })} title={t("เอาออก", "Remove")} aria-label={t("เอาออก", "Remove")} className="text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="mt-1">
+                <ParentSkuPicker value={null} onChange={() => {}} disableCreate exclude={f.products.map((p) => p.id)}
+                  onPickMany={addProducts}
+                  placeholder={f.products.length ? t("+ เพิ่มรุ่นอื่น…", "+ Add another model…") : t("เลือกรุ่นสินค้า (ติ๊กได้หลายรุ่น)…", "Pick models (tick several)…")} />
+              </div>
+            </div>
+          </div>
         </div>
+        <AutoTitle label={t("ชื่อแผน", "Title")} value={f.title} auto={titleAuto} autoValue={autoTitle}
+          onChange={(v) => { setTitleAuto(false); upd({ title: v }); }} onAuto={() => setTitleAuto(true)} />
 
         {/* ④ ชุดประเภท + ช่องทาง (มือถือ 2 การ์ด + "+N") */}
         <div>
@@ -475,28 +459,14 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           )}
         </div>
 
-        {/* ⑤ ชื่อแผน */}
-        <label className="block">
-          <span className="flex items-center gap-1.5">
-            <span className={label}>{t("ชื่อแผน", "Title")} *</span>
-            {titleAuto && autoTitle && <span className="rounded-full bg-violet-100 px-1.5 text-[10px] font-medium text-violet-700">{t("ตั้งให้อัตโนมัติ", "Auto")}</span>}
-            {!titleAuto && autoTitle && autoTitle !== f.title && (
-              <button type="button" onClick={() => setTitleAuto(true)} className="ml-auto text-[11px] text-violet-700 hover:underline"><Icon value="i:refresh" size={11} className="mr-0.5" />{t("ใช้ชื่ออัตโนมัติ", "Use automatic title")}</button>
-            )}
-          </span>
-          <input value={f.title} onChange={(e) => { setTitleAuto(false); upd({ title: e.target.value }); }} placeholder={t("เช่น Reels ฮาวทูมัดผ้า", "e.g. How-to Reels")}
-            className={`mt-1 w-full h-10 rounded-lg border px-3 text-sm ${err ? "border-rose-400" : "border-slate-200"}`} />
-          {err && <span className="text-xs text-rose-600">{err}</span>}
-        </label>
+        {/* ④ รูปอ้างอิง / ลิงก์ — วาง Ctrl+V ได้ทุกที่ในป๊อป · กดดูตัวอย่างในหน้านี้ */}
+        <RefBox value={{ images: f.refKeys, links: f.refLinks, notes: f.refNotes }} brandId={f.brand_id || null}
+          onChange={(p) => upd({ ...(p.images ? { refKeys: p.images } : {}), ...(p.links ? { refLinks: p.links } : {}), ...(p.notes ? { refNotes: p.notes } : {}) })} />
 
-        {/* ⑥ บรีฟ / ไอเดีย — กล่องกะทัดรัด + รูปอ้างอิงเล็กท้ายกล่อง */}
+        {/* ⑤ บรีฟ / ไอเดีย */}
         <div>
           <span className={label}>{t("บรีฟ / ไอเดีย", "Brief / idea")}</span>
-          <div className="mt-1">
-            <BriefBox html={f.brief} onHtml={(v) => upd({ brief: v })} images={f.refKeys} onImages={(v) => upd({ refKeys: v })} links={f.refLinks} onLinks={(v) => upd({ refLinks: v })}
-              notes={f.refNotes} onNotes={(v) => upd({ refNotes: v })}
-              placeholder={t("ถ่ายอะไร เล่าอะไร ใช้มุมไหน", "What to shoot, what to say")} />
-          </div>
+          <div className="mt-1"><RichTextEditor toolbar="compact" value={f.brief} onChange={(v) => upd({ brief: v })} minHeight={66} placeholder={t("ถ่ายอะไร เล่าอะไร ใช้มุมไหน", "What to shoot, what to say")} /></div>
         </div>
 
         {task && (

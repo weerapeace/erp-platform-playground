@@ -1,6 +1,7 @@
 /** ของใช้ร่วมของ creative-content API (แยกจาก route.ts — route ต้อง export แค่ handler) */
 import { employeeLabelMap } from "@/lib/creative-tasks-server";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { MAX_REF_NOTES } from "@/lib/content-plan-refs";
 import { friendlyDbError } from "../master-v2/[entity]/route";
 
 // ── ตรวจข้อมูลคอนเทนต์ก่อนบันทึก (ใช้ทั้ง POST/PATCH) — คืนข้อความ error หรือ null ──
@@ -47,14 +48,14 @@ export function validateContentFields(body: Record<string, unknown>): string | n
   return null;
 }
 
-/** โน้ตสั้นต่อรูปอ้างอิง { r2_key: โน้ต } — ตัดค่าว่าง · โน้ต ≤200 ตัว · ไม่เกิน 12 รูป (เท่าเพดานรูปอ้างอิง) */
+/** โน้ตสั้นต่อรูป/ลิงก์อ้างอิง { r2_key หรือ url: โน้ต } — ตัดค่าว่าง · โน้ต ≤200 ตัว · ไม่เกินเพดานรูป+ลิงก์ (lib/content-plan-refs) */
 export function normalizeRefNotes(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (Object.keys(out).length >= 12) break;
+    if (Object.keys(out).length >= MAX_REF_NOTES) break;
     const note = typeof v === "string" ? v.trim().slice(0, 200) : "";
-    if (k && k.length <= 500 && note) out[k] = note;
+    if (k && k.length <= 1000 && note) out[k] = note;
   }
   return out;
 }
