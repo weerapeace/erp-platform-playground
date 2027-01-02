@@ -10,15 +10,10 @@ import { useToast } from "@/components/toast";
 import { TRIAL_KEEP_DAYS, TRIAL_STEPS, isTrialId, type TrialState } from "@/lib/content-trial-core";
 import { enterTrial, exitTrial, trialActions } from "./gate";
 
-export function TrialEnterButton() {
+/** เข้าโหมดทดลอง (เรียกจากเมนู ⋯ บนปฏิทิน) */
+export function useEnterTrial() {
   const t = useT(); const toast = useToast();
-  return (
-    <button type="button" onClick={() => { if (!enterTrial()) toast.error(t("เบราว์เซอร์นี้ปิดที่เก็บข้อมูล จึงเปิดโหมดทดลองไม่ได้", "This browser blocks storage, so trial mode can't start")); }}
-      title={t("ลองวางแผน แก้ ย้าย และโพสต์ได้ทุกอย่าง โดยไม่บันทึกจริง ไม่โพสต์จริง", "Try planning, editing, moving and posting — nothing is saved or posted")}
-      className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100">
-      <Icon name="test" />{t("โหมดทดลอง", "Trial mode")}
-    </button>
-  );
+  return () => { if (!enterTrial()) toast.error(t("เบราว์เซอร์นี้ปิดที่เก็บข้อมูล จึงเปิดโหมดทดลองไม่ได้", "This browser blocks storage, so trial mode can't start")); };
 }
 
 /** ป้ายเล็กบนการ์ดในปฏิทิน: ลอง / จำลอง (โพสต์แล้วแบบจำลอง) */

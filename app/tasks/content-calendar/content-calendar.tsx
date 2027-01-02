@@ -36,7 +36,7 @@ import { parentsFromParam } from "@/components/pickers/parent-param";
 import { StoryQuickModal } from "./story-quick-modal";
 import { isTrialId } from "@/lib/content-trial-core";
 import { useContentTrial } from "./trial/gate";
-import { TrialBadge, TrialBar, TrialEnterButton } from "./trial/trial-bar";
+import { TrialBadge, TrialBar, useEnterTrial } from "./trial/trial-bar";
 import { clashesAt, storyChipOf } from "@/lib/content-post-slot";
 import { applyTaskTransition } from "../task-actions";
 import { statusMeta, statusLabel, isTerminal, useCreativeStatuses } from "../use-statuses";
@@ -459,6 +459,7 @@ export function ContentCalendarView() {
   // แสดงแผน (การ์ดแผน/ข้อเสนอ AI/รอบเทมเพลต) — จำต่อคน ตามไปทุกเครื่อง
   const [showPlans, setShowPlans] = useUserPref<boolean>("content_calendar_show_plans", true, (v) => (typeof v === "boolean" ? v : null));
   const ctx = useContextMenu();
+  const enterTrialMode = useEnterTrial();
   const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null; view?: boolean } | null>(null);
   const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
   const [jobTypesOpen, setJobTypesOpen] = useState(false);   // 🎯 จัดการประเภทงาน
@@ -1037,16 +1038,42 @@ export function ContentCalendarView() {
       {mode === "plan" && <button onClick={() => setMode("plan")} className={modeBtn("plan")}><Icon value="i:compass" className="mr-1" />{t("วางแผน (เดิม)", "Plan (old)")}</button>}
     </div>
   );
-  // ⚙️ เมนูตั้งค่าแผน — หน้าวางแผนเดิม (ยังเปิดได้) · เป้ารายเดือน · รอบเปลี่ยน
-  const planSettingsMenu = (): ContextMenuItem[] => [
-    { type: "section", key: "s", label: t("ตั้งค่าแผน", "Plan settings") },
-    { key: "old", label: t("หน้าวางแผนแบบเดิม", "Old planning page"), icon: "i:compass", hint: refreshAlerts ? t(`รอบเปลี่ยน ${refreshAlerts}`, `${refreshAlerts} refresh`) : undefined, onSelect: () => setMode("plan") },
+  // แถบปุ่มบน (เจ้าของเลือกแบบ A 2027-01-03): เหลือ วางแผน ▾ · สร้าง · ⋯ — ปุ่มใหม่ให้เพิ่มเป็นรายการในเมนู ไม่เพิ่มปุ่มบนแถบ
+  const openMenu = (el: HTMLElement, items: ContextMenuItem[], title: string) => { const r = el.getBoundingClientRect(); ctx.open({ clientX: r.left, clientY: r.bottom + 4 }, afterMenu(items), { title, width: 260 }); };
+  // แผ่นเมนูมือถือเพิ่มก้าวในประวัติไว้ (useBackClose) ปิดแล้วถอยคืน — คำสั่งต้องรอถอยเสร็จก่อน ไม่งั้นหน้า/ป๊อปที่เพิ่งเปิดโดนถอยกลับ
+  const afterMenu = (items: ContextMenuItem[]): ContextMenuItem[] => items.map((it) => {
+    if ((it.type !== undefined && it.type !== "item") || !it.onSelect) return it;
+    const run = it.onSelect;
+    return { ...it, onSelect: () => {
+      if ((window.history.state as { __backClose?: string } | null)?.__backClose !== "context-menu") { run(); return; }
+      let done = false;
+      const go = () => { if (done) return; done = true; window.removeEventListener("popstate", go); run(); };
+      window.addEventListener("popstate", go);
+      setTimeout(go, 400);   // กันก้าวเก่าค้าง (ไม่มีการถอยเกิดขึ้น) = ยังทำคำสั่งให้เสมอ
+    } };
+  });
+  const planMenu = (): ContextMenuItem[] => [
+    ...(can("tasks.create" as never) ? [
+      { key: "mass", label: t("วางแผนแบบ Mass", "Mass plan"), icon: "i:robot", hint: t("หลายวันทีเดียว", "Many days at once"), onSelect: () => setMassOpen(true) },
+      { key: "photos", label: t("รูป → แผน", "Photos → plans"), icon: "i:photo", onSelect: () => setMassPhotos({ files: [], date: null }) },
+    ] : []),
+    ...(canPlan ? [
+      { key: "add", label: t("เพิ่มแผน", "Add plan"), icon: "i:compass", onSelect: () => openPlan(null) },
+      { key: "ai", label: t("ให้ AI ช่วยคิด", "AI plan ideas"), icon: "i:sparkles", hint: proposals.length ? String(proposals.length) : undefined, onSelect: () => setIdeasOpen(true) },
+    ] : []),
     { key: "recur", label: t("เทมเพลตประจำ", "Recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
-    { key: "jobtypes", label: t("จัดการประเภทงาน", "Manage job types"), icon: "i:target", onSelect: () => setJobTypesOpen(true) },
-    { key: "ai", label: t("ให้ AI ช่วยคิด", "AI plan ideas"), icon: "i:sparkles", hint: proposals.length ? String(proposals.length) : undefined, onSelect: () => setIdeasOpen(true) },
-    { key: "targets", label: t("ตั้งเป้ารายเดือน", "Monthly targets"), icon: "i:target", onSelect: () => window.open("/marketing/content-plan", "_blank", "noopener") },
-    { type: "toggle", key: "show", label: t("แสดงแผนในปฏิทิน", "Show plans on calendar"), on: showPlans, onSelect: () => setShowPlans(!showPlans) },
   ];
+  const moreMenu = (): ContextMenuItem[] => [
+    { key: "list", label: t("รายการคอนเทนต์", "Content list"), icon: "i:clipboard-list", onSelect: () => window.location.assign("/tasks/content") },
+    { key: "queue", label: t("คิวโพสต์", "Post queue"), icon: "i:package-export", hint: queueFailed ? t(`โพสต์ไม่สำเร็จ ${queueFailed}`, `${queueFailed} failed`) : queueActive ? t(`รอโพสต์ ${queueActive}`, `${queueActive} waiting`) : undefined, onSelect: () => setQueueOpen(true) },
+    ...(!trial.on ? [{ key: "trial", label: t("โหมดทดลอง", "Trial mode"), icon: "i:flask", hint: t("ลองได้ ไม่บันทึกจริง", "Nothing is saved"), onSelect: enterTrialMode }] : []),
+    { type: "section", key: "s", label: t("ตั้งค่าแผน", "Plan settings") },
+    { type: "toggle", key: "show", label: t("แสดงแผนในปฏิทิน", "Show plans on calendar"), on: showPlans, onSelect: () => setShowPlans(!showPlans) },
+    { key: "jobtypes", label: t("จัดการประเภทงาน", "Manage job types"), icon: "i:settings", onSelect: () => setJobTypesOpen(true) },
+    { key: "targets", label: t("ตั้งเป้ารายเดือน", "Monthly targets"), icon: "i:target", onSelect: () => window.open("/marketing/content-plan", "_blank", "noopener") },
+    { key: "old", label: t("หน้าวางแผนแบบเดิม", "Old planning page"), icon: "i:compass", hint: refreshAlerts ? t(`รอบเปลี่ยน ${refreshAlerts}`, `${refreshAlerts} refresh`) : undefined, onSelect: () => setMode("plan") },
+  ];
+  const moreAlert = queueFailed || refreshAlerts;
 
   // แท็บวางแผน = หน้าวางแผนคอนเทนต์ทั้งหน้า (ข้อมูลชุดเดียวกัน · สิทธิ์ชุดเดิม tasks.* / แนว+ตั้งค่า = marketing.label.manage)
   if (mode === "plan") {
@@ -1248,55 +1275,20 @@ export function ContentCalendarView() {
             <p className="text-slate-500 mt-1">{L.desc}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            {mode === "content" && !trial.on && <TrialEnterButton />}
-            {mode === "content"
-              ? <a href="/tasks/content" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:clipboard-list" className="mr-1" />{t("รายการคอนเทนต์", "Content list")}</a>
-              : <a href="/tasks?view=kanban" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:folders" className="mr-1" />{t("บอร์ดงาน", "Task board")}</a>}
-            {mode === "content" && (
-              <button onClick={() => setQueueOpen(true)} title={t("คิวโพสต์อัตโนมัติ — ระบบโพสต์ให้ตามเวลา (Facebook/Instagram)", "Auto-post queue — posts on time (Facebook/Instagram)")}
-                className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">
-                <Icon value="i:package-export" />{t("คิวโพสต์", "Post queue")}
-                {queueFailed > 0 ? <span className="text-[11px] font-semibold text-white bg-rose-500 rounded-full px-1.5">{queueFailed}</span>
-                  : queueActive > 0 ? <span className="text-[11px] font-semibold text-blue-700 bg-blue-100 rounded-full px-1.5">{queueActive}</span> : null}
+            {mode === "content" ? (
+              <button type="button" onClick={(ev) => openMenu(ev.currentTarget, planMenu(), t("วางแผน", "Plan"))} aria-haspopup="menu"
+                className="relative h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-violet-200 bg-violet-50 rounded-lg hover:bg-violet-100">
+                <Icon name="ai" /> {t("วางแผน", "Plan")} <Icon value="i:chevron-down" />
+                {canPlan && proposals.length > 0 && <span title={t("แผนที่ AI เสนอ รอดู", "AI ideas to review")} className="absolute -top-1 -right-1 min-w-[1.1rem] rounded-full bg-pink-500 px-1 text-center text-[10px] font-semibold leading-4 text-white">{proposals.length}</span>}
               </button>
-            )}
-            {mode === "content" && can("tasks.create" as never) && (
-              <button onClick={() => setMassOpen(true)} title={t("ให้ AI ร่างโพสต์หลายวันหลายแพลตฟอร์ม แล้วลงปฏิทินเป็นร่างทีเดียว", "Let AI draft many posts, then add them as drafts at once")}
-                className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-violet-200 bg-violet-50 rounded-lg hover:bg-violet-100">
-                <Icon name="ai" /> {t("วางแผนแบบ Mass", "Mass plan")}
-              </button>
-            )}
-            {mode === "content" && can("tasks.create" as never) && (
-              <button onClick={() => setMassPhotos({ files: [], date: null })} title={t("ลากรูปหลายรูป → จัดกลุ่มตามสินค้า → เป็นแผนบนปฏิทิน (ลากรูปลงช่องวันในปฏิทินได้ด้วย)", "Drop many photos → group by product → plans on the calendar (you can also drop photos on a calendar day)")}
-                className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-violet-200 bg-white rounded-lg hover:bg-violet-50">
-                <Icon value="i:photo" /> {t("รูป → แผน", "Photos → plans")}
-              </button>
-            )}
-            {mode === "content" && canPlan && (
-              <button onClick={() => openPlan(null)} title={t("เพิ่มแผน (การ์ดเส้นประม่วง) — เปลี่ยนเป็นของจริงทีหลังได้คลิกเดียว", "Add a plan (dashed card) — make it real later in one click")}
-                className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50">
-                <Icon value="i:compass" />{t("เพิ่มแผน", "Add plan")}
-              </button>
-            )}
-            {mode === "content" && canPlan && (
-              <button onClick={() => setIdeasOpen(true)} title={t("ให้ AI ช่วยคิดแผนจากยอดขาย/สต็อก/เทรนด์/เป้า — ได้การ์ดชมพูให้รับหรือไม่รับ", "AI plan ideas from sales/stock/trends/targets — pink cards to accept or dismiss")}
-                className="relative h-10 px-3 inline-flex items-center gap-1.5 text-sm text-pink-700 border border-dashed border-pink-400 bg-white rounded-lg hover:bg-pink-50">
-                <Icon value="i:sparkles" /><span className="hidden sm:inline">{t("ให้ AI ช่วยคิด", "AI ideas")}</span>
-                {proposals.length > 0 && <span className="absolute -top-1 -right-1 min-w-[1.1rem] rounded-full bg-pink-500 px-1 text-[10px] font-semibold leading-4 text-white">{proposals.length}</span>}
-              </button>
-            )}
-            {mode === "content" && (
-              <button onClick={() => setRecurOpen(true)} title={t("เทมเพลตประจำ — รอบที่ตั้งไว้ขึ้นในปฏิทินเป็นการ์ดส้ม", "Recurring templates — rounds show as orange cards")}
-                className="h-10 px-3 inline-flex items-center gap-1.5 text-sm text-amber-800 border border-dashed border-amber-400 bg-white rounded-lg hover:bg-amber-50">
-                <Icon value="i:repeat" /><span className="hidden sm:inline">{t("เทมเพลตประจำ", "Recurring")}</span>
-              </button>
-            )}
+            ) : <a href="/tasks?view=kanban" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:folders" className="mr-1" />{t("บอร์ดงาน", "Task board")}</a>}
             <button onClick={() => openCreate(null)} className="h-10 px-4 bg-violet-600 text-white text-sm font-medium rounded-lg hover:bg-violet-700">＋ {L.create}</button>
             {mode === "content" && (
-              <button onClick={(ev) => ctx.open({ clientX: ev.clientX, clientY: ev.clientY }, planSettingsMenu())} aria-label={t("ตั้งค่าแผน", "Plan settings")} title={t("ตั้งค่าแผน · หน้าวางแผนแบบเดิม", "Plan settings · old planning page")}
+              <button type="button" onClick={(ev) => openMenu(ev.currentTarget, moreMenu(), t("เพิ่มเติม", "More"))} aria-haspopup="menu" aria-label={t("เพิ่มเติม", "More")}
+                title={t("รายการคอนเทนต์ · คิวโพสต์ · โหมดทดลอง · ตั้งค่า", "Content list · post queue · trial mode · settings")}
                 className="relative h-10 w-10 inline-flex items-center justify-center text-slate-500 border border-slate-200 rounded-lg hover:bg-slate-50">
-                <Icon value="i:settings" />
-                {refreshAlerts > 0 && <span className="absolute -top-1 -right-1 min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-4 text-white">{refreshAlerts}</span>}
+                <Icon value="i:dots-vertical" />
+                {moreAlert > 0 && <span className={`absolute -top-1 -right-1 min-w-[1.1rem] rounded-full px-1 text-center text-[10px] font-semibold leading-4 text-white ${queueFailed > 0 ? "bg-rose-500" : "bg-amber-500"}`}>{moreAlert}</span>}
               </button>
             )}
           </div>
