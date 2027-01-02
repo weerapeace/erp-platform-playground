@@ -7,6 +7,7 @@
  *   หน้าที่สลับแท็บในตัวเอง (เทมเพลต/ภาพขยับ/งานที่ส่ง) ส่ง onPick คืน true = จัดการเองแล้ว งานที่ทำค้างไม่หาย
  */
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 import { DarkToggle } from "@/components/erp-theme/dark-toggle";
 import { Icon } from "@/components/icon";
 import { useAuth } from "@/components/auth";
@@ -27,6 +28,11 @@ export function StudioNav({ active, hint, onPick, trash = false, onTrash }: {
   const t = useT();
   const router = useRouter();
   const { can } = useAuth();
+  // เตรียมหน้าของแท็บอื่นไว้ตอนเครื่องว่าง → กดสลับแท็บแล้วขึ้นทันที
+  useEffect(() => {
+    const id = setTimeout(() => { for (const h of new Set(Object.values(STUDIO_TAB_HREF).map((x) => x.split("?")[0]))) if (h !== window.location.pathname) router.prefetch(h); }, 2500);
+    return () => clearTimeout(id);
+  }, [router]);
   const links = [
     { href: "/tasks/studio?view=projects", icon: "folder", label: t("โปรเจกต์แบนเนอร์เดิม", "Older banner projects") },
     ...(can(STUDIO_MANAGE) ? [{ href: "/tasks/studio?view=projects&sizes=1", icon: "settings", label: t("ขนาดแพลตฟอร์ม", "Platform sizes") }] : []),

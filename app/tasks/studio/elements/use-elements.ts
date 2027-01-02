@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { invalidateSWR, mutateSWR, peekSWR } from "@/lib/swr-lite";
 import { isElementSet, isSilver, tintMetal } from "@/lib/studio-elements";
 
 export type ElementSet = { id: string; name: string; count: number };
@@ -25,32 +26,39 @@ export const savePiece = (id: string, title: string, keywords: string) => call(`
 export const trashPiece = (id: string) => call(`/api/assets/${id}`, "DELETE");
 export const restorePiece = (id: string) => call(`/api/assets/${id}`, "PATCH", { restore: true });
 
+// ของที่เคยโหลดโชว์ทันที แล้วโหลดใหม่เงียบ ๆ ข้างหลัง (เจ้าของสั่ง 2027-01-02: Creative Studio ต้องเร็ว)
+const PIECES = "studio-elements:pieces:", setsKey = (trash: boolean) => `studio-elements:sets:${trash}`, piecesKey = (id: string, size: number) => `${PIECES}${id}:${size}`;
+/** เรียกหลังเพิ่ม/แก้/ลบ — ไม่ให้ชิ้นเก่าโผล่แวบ */
+export const forgetPieces = () => invalidateSWR(PIECES);
+
 export function useSets(trash: boolean) {
-  const [sets, setSets] = useState<ElementSet[]>([]), [state, setState] = useState<"loading" | "ok" | "error">("loading"), seq = useRef(0);
+  const [sets, setSets] = useState<ElementSet[]>(() => peekSWR<ElementSet[]>(setsKey(trash)) ?? []), [state, setState] = useState<"loading" | "ok" | "error">(() => (peekSWR(setsKey(trash)) ? "ok" : "loading")), seq = useRef(0);
   const reload = useCallback(async () => {
     const my = ++seq.current;
     try {
       const all = (await call<ElementSet[]>(`/api/assets/collections${trash ? "?trash=1" : ""}`)) ?? [];
-      if (my === seq.current) { setSets(all.filter((a) => isElementSet(a.name))); setState("ok"); }
-    } catch { if (my === seq.current) setState("error"); }
+      const got = all.filter((a) => isElementSet(a.name)); mutateSWR(setsKey(trash), got);
+      if (my === seq.current) { setSets(got); setState("ok"); }
+    } catch { if (my === seq.current && !peekSWR(setsKey(trash))) setState("error"); }
   }, [trash]);
-  useEffect(() => { setState("loading"); void reload(); }, [reload]);
+  useEffect(() => { const had = peekSWR<ElementSet[]>(setsKey(trash)); setSets(had ?? []); setState(had ? "ok" : "loading"); void reload(); }, [reload, trash]);
   return { sets, state, reload };
 }
 
-/** ชิ้นในชุด (หลายชุด = ค้นรวม) · size = จำนวนต่อครั้ง · rev เปลี่ยน = โหลดใหม่ */
-export function usePieces(ids: string, search: string, size: number, rev: number) {
-  const [rows, setRows] = useState<Piece[]>([]), [more, setMore] = useState(false), [state, setState] = useState<"loading" | "ok" | "error">("loading"), seq = useRef(0);
+/** ชิ้นในชุด (หลายชุด = ค้นรวม) · size = จำนวนต่อครั้ง · rev เปลี่ยน = โหลดใหม่ · on = false ยังไม่โหลด (ชุดที่ยังเลื่อนไม่ถึง) · few = ขนาดย่อที่เคยโหลด ใช้โชว์ก่อน */
+export function usePieces(ids: string, search: string, size: number, rev: number, on = true, few = size) {
+  const [rows, setRows] = useState<Piece[]>(() => (search ? undefined : peekSWR<Piece[]>(piecesKey(ids, size)) ?? peekSWR<Piece[]>(piecesKey(ids, few))) ?? []), [more, setMore] = useState(false), [state, setState] = useState<"loading" | "ok" | "error">("loading"), seq = useRef(0);
   const load = useCallback(async (offset: number) => {
     const my = ++seq.current; setState("loading");
     if (!ids) { setRows([]); setMore(false); setState("ok"); return; }
     try {
       const got = (await call<Piece[]>(`/api/assets?${new URLSearchParams({ collection_ids: ids, type: "image", source: "all", limit: String(size), offset: String(offset), ...(search ? { search } : {}) })}`)) ?? [];
+      if (!offset && !search) mutateSWR(piecesKey(ids, size), got);
       if (my !== seq.current) return;
       setRows((r) => (offset ? [...r, ...got.filter((x) => !r.some((y) => y.id === x.id))] : got)); setMore(got.length === size); setState("ok");
     } catch { if (my === seq.current) setState("error"); }
   }, [ids, search, size]);
-  useEffect(() => { void load(0); }, [load, rev]);
+  useEffect(() => { if (on) void load(0); }, [load, rev, on]);
   return { rows, more, state, load, setRows };
 }
 

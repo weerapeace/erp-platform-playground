@@ -1,7 +1,7 @@
 "use client";
 
 /** 🧩 หนึ่งชุดในแท็บ Element: หัวชุด + ตารางชิ้น · ดูทุกชุด = โชว์ 12 ชิ้นแรก · เปิดชุดเดียว = ทั้งหมด + โยนรูปเพิ่มได้ */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { ErrorState, SkeletonRows } from "@/components/state-views";
@@ -24,7 +24,7 @@ export function PieceGrid({ rows, active, onPick }: { rows: Piece[]; active: str
           {/* พื้นเทากลาง — ชิ้นสีขาวและสีเงินมองเห็นทั้งคู่ */}
           <span className="flex aspect-square items-center justify-center rounded-lg bg-slate-400/60 p-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={r2ImageUrl(p.r2_key, 300) ?? ""} alt="" loading="lazy" className="max-h-full max-w-full object-contain" /></span>
+            <img src={r2ImageUrl(p.r2_key, 300) ?? ""} alt="" loading="lazy" decoding="async" className="max-h-full max-w-full object-contain" /></span>
           <span className="block truncate pt-1 text-[12px] text-slate-600">{name}</span>
         </button>); })}
     </div>
@@ -35,7 +35,14 @@ export function SetSection({ set, open, active, rev, can, onOpen, onPick, onUse,
   set: ElementSet; /** เปิดดูชุดนี้ชุดเดียว */ open: boolean; active: string | null; rev: number; can: { upload: boolean; manage: boolean; remove: boolean };
   onOpen: () => void; onPick: (p: Piece) => void; onUse: () => void; onRename: () => void; onTrash: () => void; onChanged: () => void;
 }) {
-  const t = useT(), toast = useToast(), name = setLabel(set.name), api = usePieces(set.id, "", open ? PAGE : FEW, rev);
+  const t = useT(), toast = useToast(), name = setLabel(set.name), box = useRef<HTMLElement>(null), [near, setNear] = useState(open);
+  const api = usePieces(set.id, "", open ? PAGE : FEW, rev, near, FEW);
+  // โหลดเฉพาะชุดที่ใกล้ถึงจอ — มีกี่ชุดก็เปิดหน้าเร็วเท่าเดิม
+  useEffect(() => {
+    if (near || !box.current) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "500px" });
+    io.observe(box.current); return () => io.disconnect();
+  }, [near]);
   const rz = useUploadResize("gift_card", { initial: 2400 }), [cut, setCut] = usePieceCut(), [saving, setSaving] = useState<string | null>(null);
   useEffect(() => {
     if (!saving) return;
@@ -53,7 +60,7 @@ export function SetSection({ set, open, active, rev, can, onOpen, onPick, onUse,
     if (ids.length) toast.undo(t(`เพิ่ม ${ids.length} ชิ้นแล้ว`, `Added ${ids.length}`), async () => { await Promise.all(ids.map((x) => trashPiece(x).catch(() => undefined))); onChanged(); });
   };
   return (
-    <section className="space-y-2">
+    <section ref={box} className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-slate-800">{t(name.th, name.en)}</h2>
         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[12px] text-slate-500">{t(`${set.count} ชิ้น`, `${set.count}`)}</span>

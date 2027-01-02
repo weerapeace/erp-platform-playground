@@ -20,7 +20,7 @@ import { LAST_SET_KEY, pieceLabel, setLabel, setName } from "@/lib/studio-elemen
 import { StudioNav } from "../studio-nav";
 import { BTN, PiecePanel } from "./piece-panel";
 import { PieceGrid, SetSection } from "./set-section";
-import { addSet, renameSet, restorePiece, restoreSet, trashPiece, trashSet, usePieces, useSets, type ElementSet, type Piece } from "./use-elements";
+import { addSet, forgetPieces, renameSet, restorePiece, restoreSet, trashPiece, trashSet, usePieces, useSets, type ElementSet, type Piece } from "./use-elements";
 
 const IN = "h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-800";
 function useWide() {
@@ -38,7 +38,7 @@ function ElementsPage() {
   useEffect(() => { const x = setTimeout(() => setFind(q.trim()), 250); return () => clearTimeout(x); }, [q]);
   const one = sets.find((s) => s.id === only) ?? null, shown = one ? [one] : sets;
   const found = usePieces(find && !trash ? shown.map((s) => s.id).join(",") : "", find, 60, rev);
-  const refresh = () => { setRev((n) => n + 1); void reload(); };
+  const refresh = () => { forgetPieces(); setRev((n) => n + 1); void reload(); };
   const act = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); return true; } catch (e) { toast.error((e as Error).message); return false; } finally { setBusy(false); } };
   const undo = (msg: string, fn: () => Promise<unknown>) => toast.undo(msg, async () => { if (await act(fn)) refresh(); });
 
@@ -63,7 +63,7 @@ function ElementsPage() {
   const pick = (set: string) => (piece: Piece) => setSel((c) => (c?.piece.id === piece.id ? null : { piece, set }));
 
   const panel = sel && <PiecePanel key={sel.piece.id} piece={sel.piece} setId={sel.set || sets[0]?.id || ""} can={{ upload: may.upload && !!sel.set, edit: may.edit, remove: may.remove }}
-    onUse={() => use(sel.set)} onSaved={(p) => { setSel({ ...sel, piece: p }); setRev((n) => n + 1); toast.success(t("บันทึกชื่อแล้ว", "Names saved")); }}
+    onUse={() => use(sel.set)} onSaved={(p) => { setSel({ ...sel, piece: p }); forgetPieces(); setRev((n) => n + 1); toast.success(t("บันทึกชื่อแล้ว", "Names saved")); }}
     onAdded={(id) => { refresh(); undo(t("เก็บเป็นชิ้นใหม่แล้ว", "Saved as a new element"), () => trashPiece(id)); }} onTrash={() => void dropPiece(sel.piece)} />;
   const title = sel ? pieceLabel(sel.piece) : null;
   const tabs = [{ key: "", th: "ทั้งหมด", en: "All", n: sets.reduce((a, s) => a + s.count, 0) }, ...sets.map((s) => ({ key: s.id, ...setLabel(s.name), n: s.count }))];
