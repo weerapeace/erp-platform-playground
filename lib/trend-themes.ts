@@ -52,3 +52,19 @@ export function withThemes(meta: TrendRefMeta, key: string, themes: string[]): T
   if (Object.keys(info).length) out[key] = info; else delete out[key];
   return out;
 }
+
+/** คำค้น Pinterest ของหมวด: สูงสุด 20 คำ · คำละไม่เกิน 80 ตัวอักษร · ตัดช่องว่าง/คำซ้ำ (ไม่สนตัวพิมพ์เล็กใหญ่) — ใช้ตัวเดียวกันทั้งหน้าจอและ API */
+export const SEARCH_TERM_MAX = 20;
+export function cleanSearchTerms(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>(), out: string[] = [];
+  for (const x of v) {
+    const s = typeof x === "string" ? x.trim().replace(/\s+/g, " ").slice(0, 80).trim() : "";
+    const k = s.toLowerCase();
+    if (!s || seen.has(k)) continue;
+    seen.add(k); out.push(s);
+    if (out.length >= SEARCH_TERM_MAX) break;
+  }
+  return out;
+}
+export const pinterestSearchUrl = (term: string) => `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(term)}`;

@@ -23,7 +23,7 @@ export type OptionItem = {
   group?: string | null;
   group_en?: string | null;
   /** ประเภท/หมวดย่อยของเทรนด์: ไอคอน · รายละเอียด · วิธีใช้ · โทนสี */
-  detail?: { icon: string | null; summary: string | null; how_to_use: string | null; colors: string[] };
+  detail?: { icon: string | null; summary: string | null; how_to_use: string | null; colors: string[]; search_terms: string[] };
   /** ประเภท: วัตถุดิบ / สินค้า (ข้อ 7) */
   kind?: ItemKind | null;
   code_prefix?: string | null;
@@ -62,7 +62,7 @@ export type OptionOp =
   | { op: "set_type_defaults"; kind: "type"; id: string; default_tag_ids?: string[]; default_uom_id?: string | null }
   | { op: "type_tag_stats"; kind: "type"; id: string }
   | { op: "bulk_tag"; sku_ids?: string[]; new_item_ids?: string[]; add?: string[]; remove?: string[] }
-  | { op: "set_detail"; kind: TrendOptionKind; id: string; name?: string; name_en?: string | null; group_id?: string; icon?: string | null; summary?: string | null; how_to_use?: string | null; colors?: string[] }
+  | { op: "set_detail"; kind: TrendOptionKind; id: string; name?: string; name_en?: string | null; group_id?: string; icon?: string | null; summary?: string | null; how_to_use?: string | null; colors?: string[]; search_terms?: string[] }
   | { op: "reorder"; kind: TrendOptionKind; ids: string[] }
   | { op: "trend_assign"; kind: "trend_theme"; items: { trend_id: string; key: string; themes: string[] }[] }
   | { op: "undo"; audit_id: string; kind?: OptionKind }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countImages, flattenTrendImages, groupByTheme, nextThemes, withThemes } from "../trend-themes";
+import { countImages, flattenTrendImages, groupByTheme, nextThemes, withThemes, SEARCH_TERM_MAX, cleanSearchTerms, pinterestSearchUrl } from "../trend-themes";
 import { cleanTrendRefMeta } from "../creative-trends-meta";
 
 const A = "11111111-1111-4111-8111-111111111111", B = "22222222-2222-4222-8222-222222222222";
@@ -30,5 +30,16 @@ describe("เทรนด์ 2 ชั้น", () => {
   });
   it("ล้างค่า: เก็บเฉพาะรหัสที่ถูกรูปแบบ ไม่ซ้ำ", () => {
     expect(cleanTrendRefMeta({ a: { themes: [A, A, "x", 5] }, b: { themes: ["bad"] } })).toEqual({ a: { themes: [A] } });
+  });
+});
+
+describe("คำค้น Pinterest", () => {
+  it("ตัดช่องว่าง คำซ้ำ และเกินจำนวน", () => {
+    expect(cleanSearchTerms(["  flash   photo ", "Flash Photo", "", 5, "bag"])).toEqual(["flash photo", "bag"]);
+    expect(cleanSearchTerms(Array.from({ length: 30 }, (_, i) => `w${i}`))).toHaveLength(SEARCH_TERM_MAX);
+    expect(cleanSearchTerms(null)).toEqual([]);
+  });
+  it("ลิงก์ค้นหาเข้ารหัสอักขระพิเศษ", () => {
+    expect(pinterestSearchUrl("bag & ลายเสือ")).toBe(`https://www.pinterest.com/search/pins/?q=${encodeURIComponent("bag & ลายเสือ")}`);
   });
 });

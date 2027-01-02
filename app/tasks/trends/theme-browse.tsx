@@ -17,6 +17,7 @@ import { useRememberedTab } from "@/lib/use-remembered-tab";
 import { countImages, type TrendImage } from "@/lib/trend-themes";
 import type { OptionItem } from "@/lib/option-kinds";
 import { PeriodFilter } from "./period-filter";
+import { SearchTermButton } from "./search-terms";
 import { useTrendThemes } from "./use-trend-themes";
 
 const OptionTreeManager = dynamic(() => import("@/components/option-manager/tree-manager").then((m) => m.OptionTreeManager), { ssr: false });
@@ -32,7 +33,7 @@ export function ThemeBrowse({ canEdit }: { canEdit: boolean }) {
   const active = d.types.some((x) => x.id === tab) ? tab : "all";
 
   const s = q.trim().toLowerCase();
-  const hit = (x: OptionItem) => !s || [x.name, x.name_en, x.detail?.summary, x.detail?.how_to_use].some((v) => (v ?? "").toLowerCase().includes(s));
+  const hit = (x: OptionItem) => !s || [x.name, x.name_en, x.detail?.summary, x.detail?.how_to_use, ...(x.detail?.search_terms ?? [])].some((v) => (v ?? "").toLowerCase().includes(s));
   const typeIds = (id: string) => d.subs.filter((x) => x.group_id === id).map((x) => x.id);
   const sections = d.types.filter((x) => active === "all" || x.id === active)
     .map((type) => ({ type, subs: d.subs.filter((x) => x.group_id === type.id && hit(x)) })).filter((x) => !s || x.subs.length);
@@ -74,7 +75,7 @@ export function ThemeBrowse({ canEdit }: { canEdit: boolean }) {
                   </h2>
                   {subs.length > 0 && (
                     <CardGrid gallery={gallery} className="max-sm:!grid-cols-2">
-                      {subs.map((x) => <ThemeCard key={x.id} href={`/tasks/trends/theme/${x.id}${suffix}`} name={t(x.name, x.name_en || x.name)} sub={t(x.name_en ?? "", x.name)} colors={x.detail?.colors ?? []} images={d.byTheme.get(x.id) ?? []} w={gallery.thumbW(480)} />)}
+                      {subs.map((x) => <ThemeCard key={x.id} href={`/tasks/trends/theme/${x.id}${suffix}`} name={t(x.name, x.name_en || x.name)} sub={t(x.name_en ?? "", x.name)} colors={x.detail?.colors ?? []} terms={x.detail?.search_terms} images={d.byTheme.get(x.id) ?? []} w={gallery.thumbW(480)} />)}
                     </CardGrid>
                   )}
                 </section>
@@ -95,11 +96,12 @@ export function ThemeBrowse({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function ThemeCard({ href, name, sub, colors, images, w }: { href: string; name: string; sub: string; colors: string[]; images: TrendImage[]; w: number }) {
+function ThemeCard({ href, name, sub, colors, terms = [], images, w }: { href: string; name: string; sub: string; colors: string[]; terms?: string[]; images: TrendImage[]; w: number }) {
   const t = useT();
   const shown = images.length >= 4 ? images.slice(0, 4) : images.slice(0, 1);
   return (
-    <Link href={href} className="block overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition-colors hover:border-violet-300 hover:shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition-colors hover:border-violet-300 hover:shadow">
+    <Link href={href} className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400">
       <div className={`aspect-[4/3] bg-slate-100 ${shown.length === 4 ? "grid grid-cols-2 grid-rows-2 gap-0.5" : "flex items-center justify-center"}`}>
         {shown.length
           // eslint-disable-next-line @next/next/no-img-element
@@ -113,5 +115,7 @@ function ThemeCard({ href, name, sub, colors, images, w }: { href: string; name:
         <p className="mt-1.5 text-[11px] text-slate-500">{t(`${images.length} รูป`, `${images.length} image(s)`)}</p>
       </div>
     </Link>
+    <SearchTermButton terms={terms} />
+    </div>
   );
 }

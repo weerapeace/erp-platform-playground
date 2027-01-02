@@ -30,6 +30,7 @@ import { THEME_CARD_PREFIX, nextThemes, withThemes, type TrendImage } from "@/li
 import { getTrend, updateTrend } from "../../../data";
 import { PeriodFilter } from "../../period-filter";
 import { ColorSwatches, InfoRow } from "../../trend-info";
+import { SearchTerms } from "../../search-terms";
 import { useTrendThemes } from "../../use-trend-themes";
 
 const ThemeEditModal = dynamic(() => import("../../theme-edit-modal").then((m) => m.ThemeEditModal), { ssr: false });
@@ -128,6 +129,10 @@ export default function TrendThemePage() {
 
             {theme && (
               <section className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                <InfoRow label={t("ค้นใน Pinterest ด้วยคำนี้", "Search Pinterest for")}>
+                  {theme.detail?.search_terms.length ? <SearchTerms terms={theme.detail.search_terms} />
+                    : canEdit ? <button type="button" onClick={() => setEdit(true)} className="text-sm text-violet-600 hover:underline">＋ {t("เพิ่มคำค้น", "Add search terms")}</button> : <span className="text-sm text-slate-400">—</span>}
+                </InfoRow>
                 {([["summary", t("รายละเอียด", "Details"), t("เพิ่มรายละเอียด", "Add details")], ["how_to_use", t("เราจะใช้ยังไง", "How we use it"), t("เพิ่มวิธีใช้", "Add how we use it")]] as const).map(([k, label, add]) => (
                   <InfoRow key={k} label={label}>
                     {theme.detail?.[k] ? <p className="whitespace-pre-line break-words text-sm leading-relaxed text-slate-800">{theme.detail[k]}</p>

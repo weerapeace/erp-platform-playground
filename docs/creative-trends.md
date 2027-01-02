@@ -3,6 +3,7 @@
 > 🗂 **ตั้งแต่ 2027-01-02 แยก 2 ชั้น: ประเภท → หมวดย่อย → รูป** (เจ้าของเลือกแบบ A + ข้อ 1–4)
 >
 > - ประเภท/หมวดย่อย = ตาราง `erp_trend_themes` (`parent_id` ว่าง = ประเภท) · ชื่อ 2 ภาษา · ไอคอน · รายละเอียด · เราจะใช้ยังไง · โทนสี · ลบ = `is_active=false`
+> - **คำค้น Pinterest ของหมวด** = `search_terms` (สูงสุด 20 คำ · `cleanSearchTerms`) กรอกที่จัดการประเภท/ป๊อปแก้หมวด (`SearchTermsInput`) · หน้าหมวดกดคำ = เปิดค้นหา Pinterest + ปุ่มคัดลอก · การ์ดหน้าแรกค้นด้วยคำแรก (`search-terms.tsx`)
 > - รูปอยู่ในเทรนด์เดิม (`erp_creative_trends`) = **"ช่วง"** เช่น 2027 Q1 · รูปอยู่หมวดไหนเก็บใน `ref_meta[รูป].themes` (ได้หลายหมวด) — หมวดคงที่ 5 ตัวเดิม (`cat`) เลิกใช้บนหน้าจอแล้ว
 > - `/tasks/trends` มุมมอง "ตามประเภท" (`theme-browse.tsx`) / "ตามช่วง" (`trend-periods.tsx` = รายการเดิม) · เปิดหมวด `/tasks/trends/theme/[id]` (`none` = ยังไม่แยกหมวด)
 > - เลือกหลายรูป → ย้าย/เพิ่มหมวด · กรองตามช่วง · จัดการประเภท = `OptionTreeManager` · API = `/api/options` (kind `trend_type`/`trend_theme`) สิทธิ์ `tasks.*` · ทุกการแก้ย้อนได้ (audit `options.trend_*`)

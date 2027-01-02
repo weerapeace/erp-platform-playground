@@ -7,13 +7,14 @@ import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { useToast, type ToastVariant } from "@/components/toast";
 import { OptionPicker, postOp, reloadOptions, undoOption } from "@/components/option-manager";
+import { SearchTermsInput } from "@/components/option-manager/search-terms-input";
 import type { OptionItem } from "@/lib/option-kinds";
 import { TrendColors } from "./trend-form";
 
 export function ThemeEditModal({ theme, imageKey, onClose, onMessage }: { theme: OptionItem; imageKey?: string; onClose: () => void; onMessage: (type: ToastVariant, m: string) => void }) {
   const t = useT();
   const toast = useToast();
-  const initial = { name: theme.name, name_en: theme.name_en ?? "", group_id: theme.group_id ?? null, summary: theme.detail?.summary ?? "", how_to_use: theme.detail?.how_to_use ?? "", colors: theme.detail?.colors ?? [] };
+  const initial = { name: theme.name, name_en: theme.name_en ?? "", group_id: theme.group_id ?? null, summary: theme.detail?.summary ?? "", how_to_use: theme.detail?.how_to_use ?? "", colors: theme.detail?.colors ?? [], search_terms: theme.detail?.search_terms ?? [] };
   const [first] = useState(initial);
   const [v, setV] = useState(initial);
   const [err, setErr] = useState<string | null>(null);
@@ -49,6 +50,7 @@ export function ThemeEditModal({ theme, imageKey, onClose, onMessage }: { theme:
         {err && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-600">{err}</p>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{text("name", `${t("ชื่อไทย", "Thai name")} *`)}{text("name_en", t("ชื่ออังกฤษ", "English name"))}</div>
         <div><p className="mb-0.5 text-xs text-slate-500">{t("ประเภท", "Type")} *</p><OptionPicker kind="trend_type" noManage value={v.group_id} onChange={(id) => set({ group_id: id })} /></div>
+        <div><p className="mb-0.5 text-xs text-slate-500">{t("คำค้น Pinterest", "Pinterest search terms")}</p><SearchTermsInput value={v.search_terms} onChange={(search_terms) => set({ search_terms })} /></div>
         {area("summary", t("รายละเอียด", "Details"), 6)}
         {area("how_to_use", t("เราจะใช้ยังไง", "How we use it"), 3)}
         <TrendColors value={v.colors} onChange={(colors) => set({ colors })} imageKey={imageKey} onMessage={onMessage} />

@@ -3,6 +3,7 @@
 /**
  * OptionTreeManager — ป๊อปจัดการตัวเลือก 2 ชั้น (ประเภท → หมวดย่อย) ของกลางชุดเดียวกับ OptionPicker
  *   ใช้กับ trend_type + trend_theme (หน้าเทรนด์): เพิ่ม · แก้ชื่อไทย/อังกฤษ · ไอคอนประเภท · ลากจัดลำดับ · ลบเข้าถังขยะ/กู้คืน
+ *   หมวดย่อยมีช่อง "คำค้น Pinterest" ใต้ชื่อ (หลายคำ · detail.search_terms)
  *   แก้ในช่องแล้วกด Enter หรือคลิกที่อื่น = บันทึก · ทุกอย่างลง audit + กด "ย้อนกลับ" ได้จากแจ้งผล
  *   ลบแล้วรูปไม่หาย: รูปที่ไม่เหลือหมวดจะไปอยู่ "ยังไม่แยกหมวด" · กู้คืน = รูปกลับเข้าหมวดเดิม
  */
@@ -19,6 +20,7 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import type { OptionItem, TrendOptionKind } from "@/lib/option-kinds";
 import { postOp, reloadOptions, undoOption } from "./index";
+import { SearchTermsInput } from "./search-terms-input";
 
 const TYPE: TrendOptionKind = "trend_type", SUB: TrendOptionKind = "trend_theme";
 type Run = (kind: TrendOptionKind, body: Record<string, unknown>, msg: string) => Promise<boolean>;
@@ -77,7 +79,7 @@ export function OptionTreeManager({ open, onClose, canEdit }: { open: boolean; o
                     <NameRow kind={TYPE} item={type} run={run} handle={handle} canEdit={canEdit} />
                     <div className="mt-2 space-y-1.5 border-l-2 border-slate-100 pl-3 sm:ml-4">
                       <SortRows kind={SUB} items={live.subs.filter((s) => s.group_id === type.id)} run={run} group={type.id} canEdit={canEdit}>
-                        {(sub, h) => <NameRow kind={SUB} item={sub} run={run} handle={h} canEdit={canEdit} />}
+                        {(sub, h) => <div><NameRow kind={SUB} item={sub} run={run} handle={h} canEdit={canEdit} /><TermsRow item={sub} run={run} canEdit={canEdit} /></div>}
                       </SortRows>
                       {canEdit && <AddRow label={t("เพิ่มหมวดย่อย", "Add subcategory")} onAdd={(name) => run(SUB, { op: "create", name, group_id: type.id }, t(`เพิ่มหมวด "${name}" แล้ว`, `Added "${name}"`))} />}
                     </div>
@@ -166,6 +168,28 @@ function NameRow({ kind, item, run, handle, canEdit }: { kind: TrendOptionKind; 
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="trash" /></button>}
     </div>
   );
+}
+
+/** คำค้น Pinterest ใต้ชื่อหมวด — เพิ่ม/ลบหลายคำติดกัน = บันทึกครั้งเดียวหลังหยุด (ปิดป๊อปก่อนก็ยังบันทึก) */
+function TermsRow({ item, run, canEdit }: { item: OptionItem; run: Run; canEdit: boolean }) {
+  const t = useT();
+  const saved = item.detail?.search_terms;
+  const [terms, setTerms] = useState<string[]>(saved ?? []);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useRef<(() => void) | null>(null);
+  useEffect(() => { if (!timer.current) setTerms(saved ?? []); }, [saved]);
+  useEffect(() => () => { if (timer.current) { clearTimeout(timer.current); flush.current?.(); } }, []);
+  const change = (next: string[]) => {
+    setTerms(next);
+    if (timer.current) clearTimeout(timer.current);
+    flush.current = () => {
+      timer.current = null;
+      void run(SUB, { op: "set_detail", id: item.id, search_terms: next }, t(`บันทึกคำค้นของ "${item.name}" แล้ว`, `Saved search terms for "${item.name_en || item.name}"`));
+    };
+    timer.current = setTimeout(() => flush.current?.(), 700);
+  };
+  if (!canEdit && !terms.length) return null;
+  return <div className="mt-1.5 sm:pl-7"><SearchTermsInput value={terms} onChange={change} disabled={!canEdit} /></div>;
 }
 
 function AddRow({ label, onAdd }: { label: string; onAdd: (name: string) => Promise<boolean> }) {

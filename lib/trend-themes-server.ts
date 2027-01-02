@@ -11,14 +11,14 @@ import { normName } from "@/lib/count-new-product";
 import { isTrendKind, type OptionItem, type OptionOp, type TrendOptionKind } from "@/lib/option-kinds";
 import { cleanTrendRefMeta } from "@/lib/creative-trends-meta";
 import { cleanTrendColors } from "@/lib/creative-trends-server";
-import { THEME_CARD_PREFIX, countImages, flattenTrendImages, groupByTheme, withThemes } from "@/lib/trend-themes";
+import { THEME_CARD_PREFIX, cleanSearchTerms, countImages, flattenTrendImages, groupByTheme, withThemes } from "@/lib/trend-themes";
 import { r2ImageUrl } from "@/lib/r2-image";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Actor = { id: string | null; name: string | null };
-type Row = { id: string; parent_id: string | null; name: string; name_en: string | null; icon: string | null; summary: string | null; how_to_use: string | null; colors: string[] | null; sort_order: number; is_active: boolean };
+type Row = { id: string; parent_id: string | null; name: string; name_en: string | null; icon: string | null; summary: string | null; how_to_use: string | null; colors: string[] | null; search_terms: string[] | null; sort_order: number; is_active: boolean };
 const TABLE = "erp_trend_themes";
-const COLS = "id, parent_id, name, name_en, icon, summary, how_to_use, colors, sort_order, is_active";
+const COLS = "id, parent_id, name, name_en, icon, summary, how_to_use, colors, search_terms, sort_order, is_active";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
@@ -57,7 +57,7 @@ export async function listTrendOptions(admin: Admin, kind: TrendOptionKind, with
       return {
         id: r.id, name: r.name, name_en: r.name_en, group_id: r.parent_id, group: p?.name ?? null, group_en: p?.name_en ?? null, active: r.is_active,
         usage: withUsage ? countImages(byTheme, r.parent_id ? [r.id] : subs.filter((s) => s.parent_id === r.id).map((s) => s.id)) : null,
-        detail: { icon: r.icon, summary: r.summary, how_to_use: r.how_to_use, colors: r.colors ?? [] },
+        detail: { icon: r.icon, summary: r.summary, how_to_use: r.how_to_use, colors: r.colors ?? [], search_terms: r.search_terms ?? [] },
       };
     });
 }
@@ -216,7 +216,7 @@ export async function postTrendOptions(request: NextRequest, body: OptionOp, act
   }
 
   if (body.op === "rename" || body.op === "set_detail") {
-    const b = body as Partial<Record<"name" | "name_en" | "group_id" | "icon" | "summary" | "how_to_use" | "colors", unknown>>;
+    const b = body as Partial<Record<"name" | "name_en" | "group_id" | "icon" | "summary" | "how_to_use" | "colors" | "search_terms", unknown>>;
     const patch: Record<string, unknown> = {};
     if (b.name !== undefined) {
       const name = String(b.name ?? "").trim().replace(/\s+/g, " ");
@@ -228,6 +228,7 @@ export async function postTrendOptions(request: NextRequest, body: OptionOp, act
     if (b.summary !== undefined) patch.summary = txt(b.summary, 2000);
     if (b.how_to_use !== undefined) patch.how_to_use = txt(b.how_to_use, 2000);
     if (b.colors !== undefined) patch.colors = cleanTrendColors(b.colors);
+    if (isSub && b.search_terms !== undefined) patch.search_terms = cleanSearchTerms(b.search_terms);
     if (isSub && b.group_id !== undefined) {
       if (!activeType(b.group_id)) return bad("เลือกประเภทก่อน");
       patch.parent_id = b.group_id;
@@ -240,7 +241,7 @@ export async function postTrendOptions(request: NextRequest, body: OptionOp, act
     if (!changes.length) return NextResponse.json({ ok: true, audit_id: null, error: null });
     const { error } = await admin.from(TABLE).update({ ...patch, updated_at: now() }).eq("id", me.id);
     if (error) return bad(FAIL, 500);
-    const auditId = await audit("update", kind, me.id, { name, changes, undo: { type: "trend_set", id: me.id, values: Object.fromEntries(Object.keys(patch).map((k) => [k, before[k] ?? (k === "colors" ? [] : null)])) } });
+    const auditId = await audit("update", kind, me.id, { name, changes, undo: { type: "trend_set", id: me.id, values: Object.fromEntries(Object.keys(patch).map((k) => [k, before[k] ?? (k === "colors" || k === "search_terms" ? [] : null)])) } });
     return NextResponse.json({ ok: true, audit_id: auditId, error: null });
   }
   return bad("ไม่รู้จักคำสั่ง");
