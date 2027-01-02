@@ -49,9 +49,32 @@ function Thumb({ keys, play }: { keys: string[]; play: boolean }) {
   return <canvas ref={ref} aria-hidden className="block aspect-[3/4] w-full bg-slate-100" />;
 }
 
-export function MotionGallery({ canEdit, active, fest, work, currentId, onPick, onContinue, onFresh, onOpen, onRemoved }: {
-  canEdit: boolean; active: boolean; fest: Festivals; /** งานที่ทำค้างอยู่ */ work: { title: string; dirty: boolean } | null; currentId: string | null;
-  onPick: (key: string) => void; onContinue: () => void; onFresh: () => void; onOpen: (p: PromoProject) => void; onRemoved: (id: string) => void;
+/** การ์ดที่มีภาพปก: โหลดฉากจริงเฉพาะตอนชี้เมาส์/แตะค้าง หน้าเลือกแบบจึงเปิดเร็วเท่าเดิม */
+function CoverThumb({ src, play }: { src: string; play: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null), [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!play || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setOn(false); return; }
+    let live = true, id = 0;
+    void (async () => {
+      const [{ buildScene, loadScene }, { freshScene }] = await Promise.all([import("./scene-render"), import("@/lib/studio-scene")]), doc = freshScene(), { art } = await loadScene(doc, 600), c = ref.current, g = c?.getContext("2d");
+      if (!live || !c || !g) return;
+      const s = buildScene("3x4", 0.4, art), t0 = performance.now(); c.width = s.W; c.height = s.H; setOn(true);
+      const tick = (n: number) => { s.draw(g, (Math.max(0, n - t0) / 1000) % doc.seconds, doc); id = requestAnimationFrame(tick); }; id = requestAnimationFrame(tick);
+    })().catch(() => undefined);
+    return () => { live = false; cancelAnimationFrame(id); };
+  }, [play]);
+  return <span className="relative block aspect-[3/4] w-full bg-slate-100">
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img src={src} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+    <canvas ref={ref} aria-hidden className={`absolute inset-0 h-full w-full ${on ? "" : "opacity-0"}`} />
+  </span>;
+}
+/** งานที่ทำค้างอยู่ 1 งาน */
+export type OpenWork = { key: string; title: string; dirty: boolean; /** ข้อความต่อท้าย */ hint?: string; onContinue: () => void; onFresh: () => void };
+
+export function MotionGallery({ canEdit, active, fest, works, currentId, onPick, onOpen, onRemoved }: {
+  canEdit: boolean; active: boolean; fest: Festivals; /** งานที่ทำค้างอยู่ */ works: OpenWork[]; currentId: string | null;
+  onPick: (key: string) => void; onOpen: (p: PromoProject) => void; onRemoved: (id: string) => void;
 }) {
   const t = useT(), menu = useContextMenu();
   const [q, setQ] = useState(""), [group, setGroup] = useState<"all" | MotionGroup>("all"), [pick, setPick] = useState(FEST_ALL), [play, setPlay] = useState<string | null>(null);
@@ -65,11 +88,11 @@ export function MotionGallery({ canEdit, active, fest, work, currentId, onPick, 
   const items = (m: MotionTemplate) => [{ key: "open", icon: "movie", label: t("เปิด", "Open"), onSelect: () => onPick(m.key) }, ...fest.menu(motionCode(m.key), menu.close)];
   return (
     <div className="space-y-4">
-      {work && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-[13px] text-violet-800">
-        <span className="min-w-0 flex-1">{t(`กำลังทำ "${work.title}" อยู่ เลือกแบบอื่นได้ รูปกับคำยังอยู่`, `You're working on "${work.title}". Pick another design and keep the photos and words`)}{work.dirty && ` (${t("ยังไม่บันทึก", "not saved")})`}</span>
-        <button type="button" className="rounded-lg bg-violet-600 px-3 py-1.5 font-medium text-white hover:bg-violet-700" onClick={onContinue}>{t("ทำต่อ", "Continue")}</button>
-        {canEdit && <button type="button" className="underline" onClick={onFresh}>{t("เริ่มงานใหม่", "Start a new one")}</button>}
-      </div>}
+      {works.map((work) => <div key={work.key} className="flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-[13px] text-violet-800">
+        <span className="min-w-0 flex-1">{t(`กำลังทำ "${work.title}" อยู่`, `You're working on "${work.title}"`)}{work.hint && ` ${work.hint}`}{work.dirty && ` (${t("ยังไม่บันทึก", "not saved")})`}</span>
+        <button type="button" className="rounded-lg bg-violet-600 px-3 py-1.5 font-medium text-white hover:bg-violet-700" onClick={work.onContinue}>{t("ทำต่อ", "Continue")}</button>
+        {canEdit && <button type="button" className="underline" onClick={work.onFresh}>{t("เริ่มงานใหม่", "Start a new one")}</button>}
+      </div>)}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาแบบ", "Search designs")} className="min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
@@ -85,10 +108,10 @@ export function MotionGallery({ canEdit, active, fest, work, currentId, onPick, 
               onPointerDown={(e) => { hold.current.held = false; if (e.pointerType !== "mouse") hold.current.timer = setTimeout(() => { hold.current.held = true; setPlay(m.key); }, 300); }}
               onPointerUp={release} onPointerCancel={() => { release(); setPlay(null); }} onContextMenu={(e) => { if (hold.current.held) { e.preventDefault(); e.stopPropagation(); } }}
               onClick={() => { if (hold.current.held) { hold.current.held = false; return; } onPick(m.key); }}>
-              <Thumb keys={samples[m.key]} play={active && play === m.key} />
+              {m.cover ? <CoverThumb src={m.cover} play={active && play === m.key} /> : <Thumb keys={samples[m.key]} play={active && play === m.key} />}
               <span className="block p-2">
                 <span className="block text-sm font-medium text-slate-800">{name}</span>
-                <span className="block text-[12px] text-slate-500">{t(`ใช้ ${m.photos[0]}–${m.photos[1]} รูป`, `${m.photos[0]} to ${m.photos[1]} photos`)} · {m.sizes.join(" ")}</span>
+                <span className="block text-[12px] text-slate-500">{m.photos[0] ? t(`ใช้ ${m.photos[0]}–${m.photos[1]} รูป`, `${m.photos[0]} to ${m.photos[1]} photos`) : t(`ใส่รูปได้ ${m.photos[1]} รูป`, `Up to ${m.photos[1]} photos`)} · {m.sizes.join(" ")}</span>
                 <FestTags fest={fest} code={motionCode(m.key)} />
               </span>
             </button>

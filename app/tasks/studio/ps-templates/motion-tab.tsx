@@ -3,6 +3,7 @@
 /**
  * 🎬 แท็บ "ภาพขยับ" — เปิดมาเจอหน้าเลือกแบบ (motion-gallery.tsx) → กดแล้วเปิดหน้าแก้ (โครงเดียวกับเทมเพลตรูป editor-shell.tsx)
  *   แบบ "กำลังโหลด → เฉลย": โยนรูปกระเป๋า 3–6 ใบ/เลือกจากรหัสสินค้า → แก้คำ → ทำไฟล์ 3:4 + 9:16
+ *   แบบฉากหลายชิ้น (เมฆเปิดฉาก แพะทอง 2027) มีหน้าแก้ของตัวเอง scene-editor.tsx
  *   เจ้าของเลือกแบบ A + ข้อเสนอ 4 ข้อ (2027-01-01) · กติกา lib/studio-reveal.ts · คู่มือ docs/studio-psd-templates.md
  */
 import dynamic from "next/dynamic";
@@ -22,6 +23,7 @@ import type { PromoItem, PromoMusic, PromoProject } from "@/lib/promo-video/type
 import { r2ImageUrl } from "@/lib/r2-image";
 import { EMPTY_ITEM, REVEAL_DEFAULT, REVEAL_KEY, REVEAL_MAX, cleanReveal, itemKey, placeItems, sixItems, type RevealSet } from "@/lib/studio-reveal";
 import { motionTemplate } from "@/lib/studio-motion";
+import { SCENE_KEY } from "@/lib/studio-scene";
 import type { TplText } from "@/lib/studio-psd-templates";
 import { BTN, IN } from "./detail-parts";
 import { EditorShell } from "./editor-shell";
@@ -30,11 +32,13 @@ import { useEditorKeys } from "./use-editor-draft";
 import type { Festivals } from "./use-festivals";
 import { RevealPlayer, type Sfx } from "./reveal-player";
 import type { RevealWords } from "./reveal-render";
+import type { SceneAsk } from "./scene-editor";
 import { WordBank } from "./word-bank";
 
 const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
 const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 const ItemImagePicker = dynamic(() => import("@/app/marketing/promo-video/item-images").then((m) => m.ItemImagePicker), { ssr: false });
+const SceneEditor = dynamic(() => import("./scene-editor").then((m) => m.SceneEditor), { ssr: false });
 const RevealExport = dynamic(() => import("./reveal-export").then((m) => m.RevealExport), { ssr: false });
 
 type Draft = { /** แบบภาพขยับที่ใช้ */ tpl: string; id: string | null; name: string; items: PromoItem[]; words: RevealWords; set: RevealSet; music: PromoMusic | null; sfx: Sfx; albumId: string | null };
@@ -57,7 +61,10 @@ export function MotionTab({ canEdit, active, fest, onEditing }: { canEdit: boole
   const [pop, setPop] = useState<"sku" | "lib" | "images" | "export" | null>(null);
   const [leave, setLeave] = useState<(() => void) | null>(null);
   const [edit, setEdit] = useState(false), [cat, setCat] = useState("photo");
-  useEffect(() => { onEditing(edit); }, [edit]); // eslint-disable-line react-hooks/exhaustive-deps
+  // แบบฉากหลายชิ้น: หน้าแก้แยกไฟล์ โหลดเมื่อเปิดครั้งแรก แล้วเก็บงานค้างไว้ในตัวมันเอง
+  const [ask, setAsk] = useState<SceneAsk | null>(null), [scene, setScene] = useState(false), [sceneWork, setSceneWork] = useState<{ title: string; dirty: boolean; id: string | null } | null>(null), [gone, setGone] = useState<string | null>(null);
+  const openScene = (x: Omit<SceneAsk, "n">) => setAsk((a) => ({ n: (a?.n ?? 0) + 1, ...x }));
+  useEffect(() => { onEditing(edit || scene); }, [edit, scene]); // eslint-disable-line react-hooks/exhaustive-deps
   const h = useHistory<Draft>();
   const drag = useRef<number | null>(null);
 
@@ -196,9 +203,11 @@ export function MotionTab({ canEdit, active, fest, onEditing }: { canEdit: boole
               {have < n && <span className="text-[12px] text-slate-500">{t(`ใส่รูปอีก ${n - have} ใบ แล้วทำไฟล์ได้`, `Add ${n - have} more to make the files`)}</span>}
               <button type="button" disabled={have < n || !!busy} onClick={() => setPop("export")} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40"><Icon name="download" /> {t("ทำไฟล์", "Make the files")}</button>
         </div>} />
-        : <MotionGallery canEdit={canEdit} active={active} fest={fest} work={hasWork ? { title: title || t("ภาพขยับ", "Motion"), dirty } : null} currentId={d.id}
-          onPick={(key) => { if (key !== cur.current.tpl) set({ tpl: key }); setCat("photo"); setEdit(true); }} onContinue={() => setEdit(true)} onFresh={() => guard(() => open(fresh()))}
-          onOpen={(p) => guard(() => open(ofProject(p)))} onRemoved={(id) => { if (cur.current.id === id) put({ id: null }); }} />}
+        : !scene && <MotionGallery canEdit={canEdit} active={active} fest={fest} currentId={sceneWork?.id ?? d.id}
+          works={[...(hasWork ? [{ key: "reveal", title: title || t("ภาพขยับ", "Motion"), dirty, hint: t("เลือกแบบอื่นได้ รูปกับคำยังอยู่", "Pick another design and keep the photos and words"), onContinue: () => setEdit(true), onFresh: () => guard(() => open(fresh())) }] : []), ...(sceneWork ? [{ key: "scene", title: sceneWork.title, dirty: sceneWork.dirty, onContinue: () => openScene({ keep: true }), onFresh: () => openScene({}) }] : [])]}
+          onPick={(key) => { if (key === SCENE_KEY) { openScene(ask ? { keep: true } : {}); return; } if (key !== cur.current.tpl) set({ tpl: key }); setCat("photo"); setEdit(true); }}
+          onOpen={(p) => { if (p.template_key === SCENE_KEY) openScene({ project: p }); else guard(() => open(ofProject(p))); }} onRemoved={(id) => { setGone(id); if (cur.current.id === id) put({ id: null }); }} />}
+      {ask && <SceneEditor ask={ask} show={scene} active={active} canEdit={canEdit} removed={gone} onShow={setScene} onWork={setSceneWork} />}
 
       {pop === "sku" && <SkuMultiPickerModal open onClose={() => setPop(null)} title={t("เลือกกระเป๋าจากรหัสสินค้า", "Pick bags by product")} onConfirm={(l) => {
         const ok = l.filter((s) => s.image_key); if (ok.length < l.length) toast.warning(t(`${l.length - ok.length} สินค้ายังไม่มีรูป`, `${l.length - ok.length} product(s) have no photo`));

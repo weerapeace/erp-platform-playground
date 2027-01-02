@@ -1,7 +1,6 @@
 /** 🎬 ตัววาดภาพขยับ "กำลังโหลด → เฉลย" — จอตัวอย่าง วิดีโอ GIF และภาพนิ่งใช้ตัวเดียวกัน · กติกา lib/studio-reveal.ts */
-import { encodeGif } from "@/lib/promo-video/gif";
-import { recordCanvas } from "@/lib/promo-video/media";
 import { REVEAL_SIZES, fitBag, revealDuration, revealFrame, revealStill, slotsFor, textMaxW, type RevealSet, type RevealSize } from "@/lib/studio-reveal";
+import { sceneGif, sceneJpg, sceneVideo, type FileRun, type Scene } from "./motion-files";
 import { opaqueBox } from "./preview-render";
 
 export type RevealWords = { w1: string; w2: string; big: string; brand: string };
@@ -33,7 +32,7 @@ function blurOf(src: HTMLCanvasElement, px: number): HTMLCanvasElement {
 }
 
 type Bag = { lv: HTMLCanvasElement[]; x: number; y: number; cy: number } | null;
-export type Reveal = { W: number; H: number; draw: (g: CanvasRenderingContext2D, t: number) => void };
+export type Reveal = Scene;
 
 /** เตรียมทุกชิ้นที่มาตราส่วน k (1 = กว้าง 1080) แล้วคืนตัววาดที่เรียกได้ทุกเฟรม · imgs[i] = null → กรอบประเลขช่อง */
 export function buildReveal(size: RevealSize, k: number, imgs: (HTMLImageElement | null)[], words: RevealWords, set: RevealSet): Reveal {
@@ -106,31 +105,9 @@ export function buildReveal(size: RevealSize, k: number, imgs: (HTMLImageElement
   } };
 }
 
-/* ───────── ส่งออก ───────── */
+/* ───────── ส่งออก (ตัวทำไฟล์กลาง motion-files.ts) ───────── */
 type Src = { size: RevealSize; imgs: HTMLImageElement[]; words: RevealWords; set: RevealSet };
-type Run = { onProgress?: (p: number) => void; signal?: AbortSignal };
-export async function revealVideo(s: Src, audio: AudioBuffer | null, o: Run): Promise<{ blob: Blob; ext: string; jerky: boolean }> {
-  await loadRevealFonts(s.words);
-  const r = buildReveal(s.size, 1, s.imgs, s.words, s.set), [c, g] = canvas(r.W, r.H);
-  // เบราว์เซอร์หยุดวาดเมื่อแท็บ/หน้าต่างถูกบัง → คลิปกระตุก · นับเฟรมที่วาดได้จริง (ปกติ 30–60 ต่อวินาที)
-  const dur = revealDuration(s.set.hold); let n = 0;
-  const out = await recordCanvas(c, dur, (t) => { n++; r.draw(g, t); }, { fps: 30, bitrate: 10_000_000, audio: audio ? { buffer: audio, offset: 0, volume: 1, fade: 0.4 } : undefined, ...o });
-  return { ...out, jerky: n < dur * 18 };
-}
-export async function revealGif(s: Src, o: Run): Promise<Blob> {
-  await loadRevealFonts(s.words);
-  const r = buildReveal(s.size, 0.5, s.imgs, s.words, s.set), c = document.createElement("canvas"); c.width = r.W; c.height = r.H;
-  const g = c.getContext("2d", { willReadFrequently: true }); if (!g) throw new Error("canvas");
-  // GIF มี 256 สี ภาพเบลอจะเป็นวงสี → ใส่เม็ดคงที่ (Bayer) กันวงและไม่กะพริบ · พื้นเปล่าไม่แตะ
-  const M = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-  return encodeGif(r.W, r.H, revealDuration(s.set.hold), 12.5, (t) => {
-    r.draw(g, t); const d = g.getImageData(0, 0, r.W, r.H).data;
-    for (let y = 0, i = 0; y < r.H; y++) for (let x = 0; x < r.W; x++, i += 4) { if (d[i] > 246 && d[i + 1] > 246 && d[i + 2] > 246) continue; const n = (M[(y & 3) * 4 + (x & 3)] / 15 - 0.5) * 8; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
-    return d;
-  }, o);
-}
-export async function revealJpg(s: Src): Promise<Blob> {
-  await loadRevealFonts(s.words);
-  const r = buildReveal(s.size, 1, s.imgs, s.words, s.set), [c, g] = canvas(r.W, r.H); r.draw(g, revealStill(s.set.hold));
-  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("jpg"))), "image/jpeg", 0.93));
-}
+const ready = async (s: Src, k: number) => { await loadRevealFonts(s.words); return buildReveal(s.size, k, s.imgs, s.words, s.set); };
+export const revealVideo = async (s: Src, audio: AudioBuffer | null, o: FileRun) => sceneVideo(await ready(s, 1), revealDuration(s.set.hold), audio, o);
+export const revealGif = async (s: Src, o: FileRun) => sceneGif(await ready(s, 0.5), revealDuration(s.set.hold), o);
+export const revealJpg = async (s: Src) => sceneJpg(await ready(s, 1), revealStill(s.set.hold));

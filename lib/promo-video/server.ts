@@ -4,6 +4,7 @@
 import { cleanSceneFx, isCatalogKey } from "./motion-catalog";
 import { cleanElements } from "./elements";
 import { cleanReveal } from "@/lib/studio-reveal";
+import { cleanScene } from "@/lib/studio-scene";
 import { PROMO_ASPECTS, PROMO_MAX_ITEMS, PROMO_MAX_SCENES, type PromoItem, type PromoProject, type PromoSceneData } from "./types";
 
 export const PROJECTS = "erp_promo_video_projects";
@@ -62,6 +63,7 @@ function cleanOptions(v: unknown): Record<string, unknown> | null {
   if (v.brandId === null || isUuid(v.brandId)) out.brandId = v.brandId;
   if (v.festival === null || (typeof v.festival === "string" && /^[a-z0-9_-]{1,30}$/.test(v.festival))) out.festival = v.festival;
   if (isObj(v.reveal)) out.reveal = cleanReveal(v.reveal);
+  if (isObj(v.scene)) out.scene = cleanScene(v.scene);
   if (v.sfx === null) out.sfx = null;
   else if (isObj(v.sfx)) out.sfx = { on: v.sfx.on === true, volume: typeof v.sfx.volume === "number" && isFinite(v.sfx.volume) ? Math.max(0, Math.min(1, v.sfx.volume)) : 0.6 };
   if (v.music === null) out.music = null;

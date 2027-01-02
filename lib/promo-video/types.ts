@@ -1,4 +1,5 @@
 import type { PromoSceneFx } from "./motion-catalog";
+import type { SceneDoc } from "@/lib/studio-scene";
 import type { PromoElement } from "./elements";
 export type { PromoElement } from "./elements";
 export type { PromoSceneFx } from "./motion-catalog";
@@ -33,6 +34,8 @@ export type PromoOptions = {
   sfx?: { on: boolean; volume: number } | null;
   /** เทมเพลตภาพขยับใน Creative Studio (template_key = load_reveal · lib/studio-reveal.ts) */
   reveal?: { n: number; blur: number; hold: number };
+  /** เทมเพลตภาพขยับแบบฉากหลายชิ้น (template_key = goat_clouds · lib/studio-scene.ts) */
+  scene?: SceneDoc;
 };
 
 /** ฉาก 1 ฉากที่บันทึก · item_ids = null แปลว่าใช้สินค้าทุกชิ้นในงาน · duration = null ตามเทมเพลต */
