@@ -7,12 +7,15 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { ColorInput } from "@/components/color-picker";
 import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
+import { LutPicker } from "@/components/photo-fx-panel/lut-picker";
 import { RangeInput } from "@/components/range-input";
+import { ToggleSwitch } from "@/components/toggle-switch";
 import { useToast } from "@/components/toast";
 import { loadBrandFont } from "@/lib/brand-font-loader";
+import { applyLutFit, bakeLut, type FxLut } from "@/lib/photo-lut";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { NO_TONE, TONE_FIELDS, applyTone, bkkToday, themeWhen, type AppliedTheme, type StudioTheme, type ThemeTone } from "@/lib/studio-themes";
-import { COLOR_PARTS, TONE_PRESETS, lum, partOfText, tonePreset, type DraftLook } from "@/lib/studio-tpl-look";
+import { NO_TONE, TONE_FIELDS, bkkToday, hasTone, themeWhen, type AppliedTheme, type StudioTheme } from "@/lib/studio-themes";
+import { COLOR_PARTS, cleanGrade, gradeOf, lum, partOfText, type DraftLook, type Grade } from "@/lib/studio-tpl-look";
 import { cssFamily } from "../themes/font-css";
 import { WhenBadge } from "../themes/when-badge";
 import type { Draft, useDraftTheme } from "./detail-parts";
@@ -76,28 +79,27 @@ export function PartColorsPick({ look, onLook, theme, texts, size }: { look: Dra
   );
 }
 
-/** โทนของทั้งภาพ: ฉาก สินค้า และคำ เปลี่ยนไปด้วยกัน */
-export function TonePick({ tone, onTone, cover, theme }: { tone: ThemeTone | null; onTone: (v: ThemeTone | null) => void; cover: string | null; theme: AppliedTheme | null }) {
-  const t = useT(), toast = useToast(), now = tonePreset(tone), [open, setOpen] = useState(now === "custom"), v = tone ?? NO_TONE;
+/** โทนของทั้งภาพ: เลือกจากคลังโทนกลาง (แยกประเภท · ดาว · ไฟล์ LUT ของทีม) แล้วปรับเองเพิ่มได้ */
+export function TonePick({ grade, onGrade, cover, theme }: { grade: Grade; onGrade: (v: Grade) => void; cover: string | null; theme: AppliedTheme | null }) {
+  const t = useT(), toast = useToast(), g = cleanGrade(grade), tone = g.tone, used = !!gradeOf(g), [open, setOpen] = useState(!!tone), v = tone ?? NO_TONE;
   return (
     <section className="space-y-2">
-      <div className="flex items-center gap-2"><h3 className={H}>{t("โทนของทั้งภาพ", "Tone of the whole picture")}</h3>{tone && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { const old = tone; onTone(null); toast.undo(t("กลับไปโทนของแบบแล้ว", "Back to the original tone"), () => onTone(old)); }}>{t("ล้างโทน", "Clear")}</button>}</div>
-      <div className="grid grid-cols-3 gap-2">{TONE_PRESETS.map((p) => (
-        <button key={p.key} type="button" aria-pressed={now === p.key} onClick={() => onTone(p.tone)} className={`overflow-hidden rounded-lg border text-[12px] ${now === p.key ? "border-violet-600 text-violet-800 ring-2 ring-violet-600" : "border-slate-200 text-slate-700 hover:border-violet-400"}`}><ToneThumb src={cover} tone={p.tone} /><span className="block py-1">{t(p.th, p.en)}</span></button>
-      ))}</div>
+      <div className="flex items-center gap-2"><h3 className={H}>{t("โทนของทั้งภาพ", "Tone of the whole picture")}</h3>{used && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { onGrade({ tone: null }); toast.undo(t("กลับไปโทนของแบบแล้ว", "Back to the original tone"), () => onGrade(g)); }}>{t("ล้างโทน", "Clear")}</button>}</div>
+      <LutPicker columns={3} noneLabel={t("ตามแบบ", "As designed")} noneOn={!used} value={g.lut} onChange={(lut) => onGrade(lut ? { ...g, lut } : { tone: null })} thumb={(lut) => <ToneThumb src={cover} lut={lut} />} />
+      {used && <ToggleSwitch size="sm" on={!!g.photoOnly} onChange={(photoOnly) => onGrade({ ...g, photoOnly })} label={<span className="text-[13px] text-slate-600">{t("เฉพาะรูป ไม่โดนฉากและตัวหนังสือ", "Photos only, not the scene or words")}</span>} />}
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 text-[13px] text-slate-600 hover:text-violet-700"><Icon value={open ? "i:chevron-down" : "i:chevron-right"} /> {t("ปรับเอง", "Adjust yourself")}</button>
-      {open && <div className="space-y-2">{TONE_FIELDS.map((f) => <RangeInput key={f.key} label={t(f.th, f.en)} ariaLabel={t(f.th, f.en)} min={f.min} max={f.max} hardMin={f.min} hardMax={f.max} defaultValue={0} value={v[f.key]} onChange={(n) => onTone({ ...v, [f.key]: Math.round(n) })} />)}</div>}
-      {!tone && theme && <p className="text-[12px] text-slate-500">{t("ตอนนี้ใช้โทนแสงของธีมเฉพาะในรูป เลือกโทนที่นี่จะคุมทั้งภาพแทน", "The theme's light is used inside the photo only. Pick a tone here to cover the whole picture instead")}</p>}
+      {open && <div className="space-y-2">{TONE_FIELDS.map((f) => <RangeInput key={f.key} label={t(f.th, f.en)} ariaLabel={t(f.th, f.en)} min={f.min} max={f.max} hardMin={f.min} hardMax={f.max} defaultValue={0} value={v[f.key]} onChange={(n) => { const next = { ...v, [f.key]: Math.round(n) }; onGrade({ ...g, tone: g.lut && !hasTone(next) ? null : next }); }} />)}</div>}
+      {!used && theme && <p className="text-[12px] text-slate-500">{t("ตอนนี้ใช้โทนแสงของธีมเฉพาะในรูป เลือกโทนที่นี่จะใช้แทนโทนของธีม", "The theme's light is used inside the photo only. A tone picked here replaces it")}</p>}
     </section>
   );
 }
-function ToneThumb({ src, tone }: { src: string | null; tone: ThemeTone | null }) {
-  const ref = useRef<HTMLCanvasElement>(null), url = r2ImageUrl(src, 200), key = JSON.stringify(tone);
+function ToneThumb({ src, lut }: { src: string | null; lut: FxLut | null }) {
+  const ref = useRef<HTMLCanvasElement>(null), url = r2ImageUrl(src, 200), key = JSON.stringify(lut);
   useEffect(() => {
     let on = true; if (!url) return;
     const i = new Image(); i.crossOrigin = "anonymous";
-    i.onload = () => { const c = ref.current, g = on && c?.getContext("2d", { willReadFrequently: true }); if (!c || !g) return; const k = Math.max(c.width / i.width, c.height / i.height); g.drawImage(i, (c.width - i.width * k) / 2, (c.height - i.height * k) / 2, i.width * k, i.height * k); const to = JSON.parse(key) as ThemeTone | null; if (to) { const d = g.getImageData(0, 0, c.width, c.height); applyTone(d.data, to); g.putImageData(d, 0, 0); } };
+    i.onload = () => { const c = ref.current, g = on && c?.getContext("2d", { willReadFrequently: true }); if (!c || !g) return; const k = Math.max(c.width / i.width, c.height / i.height); g.drawImage(i, (c.width - i.width * k) / 2, (c.height - i.height * k) / 2, i.width * k, i.height * k); const fit = bakeLut(JSON.parse(key) as FxLut | null); if (fit) { const d = g.getImageData(0, 0, c.width, c.height); applyLutFit(d.data, fit); g.putImageData(d, 0, 0); } };
     i.src = url; return () => { on = false; };
   }, [url, key]);
-  return <canvas ref={ref} width={132} height={96} className="block aspect-[132/96] w-full bg-slate-200" />;
+  return <canvas ref={ref} width={132} height={96} className="block aspect-[132/96] w-full rounded bg-slate-200" />;
 }

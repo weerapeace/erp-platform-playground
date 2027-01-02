@@ -8,7 +8,7 @@ import { cleanAdjust, type JobLettering, type LetteringAdjust } from "@/lib/stud
 import type { JobPage, JobPhoto, PsdTemplate } from "@/lib/studio-psd-templates";
 import { ELEMENT_MAX, cleanElements, cleanPos, type DraftElement } from "@/lib/studio-tpl-elements";
 import { cleanFxPart } from "@/lib/studio-tpl-fx";
-import { cleanJobLook, cleanTextLook, type DraftLook, type TextLook } from "@/lib/studio-tpl-look";
+import { cleanGrade, cleanJobLook, cleanTextLook, type DraftLook, type TextLook } from "@/lib/studio-tpl-look";
 
 export const TPL_DRAFTS_TABLE = "studio_tpl_drafts";
 export const DRAFT_NAME_MAX = 60, DRAFT_BYTES_MAX = 300_000, THUMB_MAX = 40_000, AUTOSAVE_MS = 2500;
@@ -40,7 +40,7 @@ export const cleanThumb = (v: unknown): string | null => (typeof v === "string" 
 
 export function cleanDraftData(raw: unknown, safe: (k: string) => boolean): DraftData | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const r = raw as Obj, fileOk = (k: string) => !!k && safe(k) && !k.startsWith("drive:"), look = obj(r.look), base = cleanJobLook({ colors: look.colors, tone: look.tone }, []);
+  const r = raw as Obj, fileOk = (k: string) => !!k && safe(k) && !k.startsWith("drive:"), look = obj(r.look), base = cleanJobLook({ colors: look.colors }, []);
   const texts = (v: unknown) => mapOf<TextLook>(v, 200, textKey, (x) => { const l = cleanTextLook(x); return Object.keys(l).length ? l : undefined; });
   const elements: DraftElement[] = (Array.isArray(r.elements) ? r.elements : []).slice(0, ELEMENT_MAX).flatMap((x) => {
     const c = cleanElements([x], safe); if (!c.ok || !c.elements[0]) return [];
@@ -58,7 +58,7 @@ export function cleanDraftData(raw: unknown, safe: (k: string) => boolean): Draf
     words: mapOf<string>(r.words, 400, textKey, (x) => str(x, 300) || undefined),
     pages: (Array.isArray(r.pages) ? r.pages : []).slice(0, 30).flatMap((x) => { const p = obj(x), uid = str(p.uid, 40), page = str(p.page, 60); return uid && page ? [{ uid, page }] : []; }),
     lettering: lid && fileOk(lkey) ? { id: lid, key: lkey, label: str(l.label, 120), width: num(l.width) ?? 1, height: num(l.height) ?? 1, typed: l.typed === true, by: mapOf(l.by, 20, (k) => SIZE.test(k), cleanAdjust) } : null,
-    elements, look: { all: texts(look.all), by: mapOf(look.by, 20, (k) => SIZE.test(k), texts), colors: base?.colors ?? {}, tone: base?.tone ?? null },
+    elements, look: { all: texts(look.all), by: mapOf(look.by, 20, (k) => SIZE.test(k), texts), colors: base?.colors ?? {}, ...cleanGrade(look) },
     send: Array.isArray(r.send) ? r.send.filter((x): x is string => typeof x === "string" && SIZE.test(x)).slice(0, 8) : null,
   };
 }

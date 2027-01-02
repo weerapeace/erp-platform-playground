@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_LUTS, BUILTIN_LUT_KEYS, cleanFxLut, cleanLutLibrary, fitCube, parseCube } from "@/lib/photo-lut";
+import { BUILTIN_LUTS, BUILTIN_LUT_KEYS, LUT_CATS, applyLutFit, bakeLut, cleanFxLut, lutCatOf, lutCurves, lutFitOf, lutsInCat, cleanLutLibrary, fitCube, parseCube } from "@/lib/photo-lut";
 import { PRESET_CATS } from "@/lib/photo-fx";
 import { PRESETS, PRESET_KEYS, autoLevels, cleanFxFields, cleanPhotoLook, combineFx, curveAt, fxKey, fxUid, hasFx, isEmptyLook, legacyCurvePts, lookForCopy, neutralizeTemp, renderFx, renderLook, renderPieces, resolveLook, scaleFx, tempGains, type PhotoLook } from "@/lib/photo-fx";
 
@@ -192,6 +192,23 @@ describe("photo-fx", () => {
     for (const k of BUILTIN_LUT_KEYS) { const f = BUILTIN_LUTS[k].fit; expect(f.m).toHaveLength(12); expect(f.t.r).toHaveLength(17); }
   });
 
+  it("คลังโทน: 6 ประเภท ประเภทละ 6 · key เดิมยังอยู่ · ความแรงที่รวมในสูตรใกล้การผสมจริง", () => {
+    expect(LUT_CATS.map((c) => lutsInCat(c.key).length)).toEqual([6, 6, 6, 6, 6, 6]);
+    for (const k of ["tealOrange", "warmFilm", "coolFilm", "faded", "bwStrong", "pastel", "night", "golden"]) expect(lutCatOf(`b:${k}`)).not.toBeNull();
+    expect([lutCatOf("u:x"), lutCatOf("b:nope"), bakeLut(null), bakeLut({ key: "b:gold", amt: 0 })]).toEqual([null, null, null, null]);
+    const px = new Uint8ClampedArray(4 * 512); for (let i = 0; i < 512; i++) px.set([(i % 8) * 36, (Math.floor(i / 8) % 8) * 36, Math.floor(i / 64) * 36, 255], i * 4);
+    for (const k of BUILTIN_LUT_KEYS) {
+      const full = px.slice(); applyLutFit(full, lutFitOf({ key: `b:${k}`, amt: 100 })!);
+      for (const amt of [100, 60]) {
+        const fit = bakeLut({ key: `b:${k}`, amt })!, got = px.slice(); applyLutFit(got, fit);
+        let e = 0; for (let i = 0; i < px.length; i++) e += Math.abs(got[i] - (px[i] * (100 - amt) + full[i] * amt) / 100);
+        expect(e / (512 * 3), `${k} ${amt}`).toBeLessThan(7);
+        // Photoshop รับเฉพาะ % เต็ม และจุดเส้นโค้ง 0-255
+        expect(fit.m.every((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9 || amt === 100 && Math.abs(v) <= 2)).toBe(true);
+        expect(lutCurves(fit).r).toHaveLength(9);
+      }
+    }
+  });
   it("รอบ 6: อ่านไฟล์ .cube → แปลง · LUT เส้นตรงได้ผลตรงเป๊ะ · 1D ใช้ตารางตรง ๆ · ไฟล์เสียบอกเหตุผล", () => {
     const N = 9, rows: string[] = [`TITLE "Warm test"`, "LUT_3D_SIZE " + N];
     for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {

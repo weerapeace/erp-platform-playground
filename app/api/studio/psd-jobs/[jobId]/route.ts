@@ -5,6 +5,7 @@
  * DELETE → ถังขยะ · ?hard=1 ลบถาวร (studio.manage · ไฟล์ใน Drive ไม่ถูกลบ)
  * สิทธิ์ studio.view (ดู) · studio.edit (เขียน) · audit ทุกการเขียน
  */
+import { lutCurves } from "@/lib/photo-lut";
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { apiCan, guardApi } from "@/lib/api-auth";
@@ -16,7 +17,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, type PsAction, type PsJobStatus } from "@/lib/creative-studio-ps";
 import { ALBUM_MAX, PSD_JOBS_TABLE, albumPage, canEditJob, canPutLettering, headPage, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
-import { wholeTone, type JobLook } from "@/lib/studio-tpl-look";
+import { gradeOf, type JobLook } from "@/lib/studio-tpl-look";
 import { elementName, elementUrl } from "@/lib/studio-tpl-elements";
 import { NO_TONE, toneCurves } from "@/lib/studio-themes";
 import { resolveJobTheme } from "@/lib/studio-themes-server";
@@ -34,10 +35,15 @@ async function load(ctx: Ctx) {
   const { data } = await supabaseAdmin().from(PSD_JOBS_TABLE).select("*").eq("id", jobId).maybeSingle();
   return data as Record<string, unknown> | null;
 }
+/** โทนที่เลือก → ชั้นปรับของ Photoshop: lut = Channel Mixer + Curves · sat/curves = ปรับเอง · photoOnly = แผงใส่ในช่องรูปแทนทั้งภาพ */
+const gradeSpec = (l: JobLook) => {
+  const g = gradeOf(l); if (!g) return { tone: null, photoTone: null };
+  const tone = g.tone ?? NO_TONE, v = { sat: tone.sat, curves: toneCurves(tone), lut: g.fit && { m: g.fit.m, curves: lutCurves(g.fit) } };
+  return g.photoOnly ? { tone: null, photoTone: v } : { tone: v, photoTone: null };
+};
 /** หน้าตาคำ/โทนทั้งภาพ → ค่าที่แผงทาตามได้เลย (สีคิดเสร็จแล้วใน ink) */
 const lookSpec = (l: JobLook) => {
-  const tone = wholeTone(l);
-  return { texts: Object.fromEntries([...new Set([...Object.keys(l.texts), ...Object.keys(l.ink)])].map((id) => { const { color: _c, role: _r, ...x } = l.texts[id] ?? {}; return [id, { ...x, ...(l.ink[id] ? { color: l.ink[id] } : {}) }]; })), tone: tone && { sat: tone.sat, curves: toneCurves(tone) } };
+  return { texts: Object.fromEntries([...new Set([...Object.keys(l.texts), ...Object.keys(l.ink)])].map((id) => { const { color: _c, role: _r, ...x } = l.texts[id] ?? {}; return [id, { ...x, ...(l.ink[id] ? { color: l.ink[id] } : {}) }]; })), ...gradeSpec(l) };
 };
 const one = async (id: string) => (await loadPsdJobs(supabaseAdmin(), { ids: [id] }))[0] ?? null;
 
@@ -69,7 +75,7 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
     look: job.pages || !job.look ? null : lookSpec(job.look),
     // ช่องในฉาก 3 มิติ: แผงปรับแสงรูปให้เข้าสีฉากนี้ก่อนวาง
     lit: size.slots.some((x) => x.lit) ? { color: job.color ?? job.theme?.colors.main ?? size.color, slots: Object.fromEntries(size.slots.flatMap((x) => (x.lit ? [[x.n, x.lit]] : []))) } : null,
-    theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, ...(job.look?.tone ? { sat: 0, curves: toneCurves(NO_TONE) } : { sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) }) },
+    theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, ...(gradeOf(job.look) ? { sat: 0, curves: toneCurves(NO_TONE) } : { sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) }) },
   };
   if (job.pages && (!spec.album || spec.album.pages.some((p) => !p))) return bad("แบบแผ่นของงานนี้ไม่มีในเทมเพลตแล้ว ทำงานใหม่จากเว็บ", 409);
   return NextResponse.json({ data: job, spec, error: null });

@@ -8,7 +8,7 @@ import { uploadFontFamily } from "@/lib/gift-card-design";
 import { applyTone, colorRole, fontRole, googleCss, hasTone, sceneInk, type AppliedTheme, type ThemeFont } from "@/lib/studio-themes";
 import { EDGE_COLORS, EDGE_SIZE, headBox, isHeadText, type Edge, type Rect01 } from "@/lib/studio-lettering";
 import { legibility, type Legibility } from "@/lib/studio-legibility";
-import { inkOf, wholeTone, type DraftLook, type TextLook } from "@/lib/studio-tpl-look";
+import { applyGrade, gradeOf, inkOf, type DraftLook, type TextLook } from "@/lib/studio-tpl-look";
 import type { JobElement } from "@/lib/studio-tpl-elements";
 import { coverRect, type PreviewDoc, type PvPart, type PvText } from "@/lib/studio-psd-templates";
 
@@ -171,7 +171,7 @@ export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
 /** ชิ้นส่วนที่วางเพิ่ม เรียงหลัง → หน้า */
 export type ElementArt = Pick<JobElement, "x" | "y" | "w" | "rot" | "ratio" | "opacity" | "flip" | "back"> & { src: string };
 /** หน้าตาคำของขนาดนี้ + สีต่อส่วน + โทนทั้งภาพ (อัลบั้มไม่ส่ง = กติกาเดิม) */
-export type RenderLook = Pick<DraftLook, "colors" | "tone"> & { texts: Record<string, TextLook> };
+export type RenderLook = Pick<DraftLook, "colors" | "tone" | "lut" | "photoOnly"> & { texts: Record<string, TextLook> };
 export type RenderInput = { elements?: ElementArt[]; look?: RenderLook | null; /** กรอบจริงของคำที่วาดใหม่ */ onTexts?: (b: Record<string, TextBoxAt>) => void; photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean; edge?: Edge | null } | null; /** ตัวหนังสือแต่งอ่านออกไหมบนพื้นจริงใต้มัน */ onLook?: (x: Legibility | null) => void };
 /** ตัวหนังสือแต่งพร้อมขอบ (ถ้าเลือก) บนผืนขนาดเท่าแผ่น · ขอบหนาเท่ากับที่แผงใส่ใน Photoshop */
 function letterSheet(art: HTMLImageElement, l: NonNullable<RenderInput["lettering"]>, W: number, H: number): HTMLCanvasElement {
@@ -241,7 +241,7 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
     g.save(); g.globalCompositeOperation = "source-over"; g.globalAlpha = e.opacity / 100; g.imageSmoothingQuality = "high"; g.translate(e.x * doc.w, e.y * doc.h); g.rotate((e.rot * Math.PI) / 180); if (e.flip) g.scale(-1, 1); g.drawImage(im, -w / 2, -h / 2, w, h); g.restore();
   } };
   if (!only) { g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h); }
-  const graded = new Map<string, HTMLCanvasElement>(), placed = new Map<string, HTMLCanvasElement>();
+  const grade = gradeOf(L), graded = new Map<string, HTMLCanvasElement>(), placed = new Map<string, HTMLCanvasElement>();
   const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, wordOf(p.text as PvText), "#000", true, fontFor(p.text as PvText), trackFor(p.text as PvText), lkOf(p.text), sheetSize); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };
   for (const [idx, l] of layers.entries()) {
     if (under === idx) putArt();
@@ -275,7 +275,8 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
           drawCut(pg, im, W, H, c?.zoom ?? 100, c?.blur ?? l.cut, lit && own ? (x, k) => lightUp(x, k, `${own}|${c?.zoom ?? 100}`, main0 || v.defaultColor || "#b3121b", lit) : undefined); }
         else { const r = coverRect(im.naturalWidth, im.naturalHeight, W, H); pg.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H); }
         // โทนของธีมอยู่ในช่องรูป ก่อนชั้นเกรดสีของแบบ (ลำดับเดียวกับใน PSD)
-        if (th && hasTone(th.tone) && !L?.tone) { const d = pg.getImageData(0, 0, W, H); applyTone(d.data, th.tone); pg.putImageData(d, 0, 0); }
+        if (grade?.photoOnly) { const d = pg.getImageData(0, 0, W, H); applyGrade(d.data, grade); pg.putImageData(d, 0, 0); }
+        else if (th && hasTone(th.tone) && !grade) { const d = pg.getImageData(0, 0, W, H); applyTone(d.data, th.tone); pg.putImageData(d, 0, 0); }
         if (l.lut) {
           const [, lg] = canvas(64, 64); lg.drawImage(await loadImg(l.lut), 0, 0);
           const d = pg.getImageData(0, 0, W, H); applyLut(d.data, lg.getImageData(0, 0, 64, 64).data); pg.putImageData(d, 0, 0);
@@ -303,8 +304,7 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   if (lt && (under === null || under >= layers.length)) putArt();
   if (firstPhoto < 0) putEls(true);
   // โทนทั้งภาพ: ทับฉาก สินค้า และคำ แต่อยู่ใต้ชิ้นส่วนที่วางเพิ่ม (ลำดับเดียวกับ isgTone ใน host.jsx)
-  const whole = wholeTone(L);
-  if (whole && hasTone(whole)) { const d = g.getImageData(0, 0, buf.width, buf.height); applyTone(d.data, whole); g.putImageData(d, 0, 0); }
+  if (grade && !grade.photoOnly) { const d = g.getImageData(0, 0, buf.width, buf.height); applyGrade(d.data, grade); g.putImageData(d, 0, 0); }
   putEls(false);
   v.onTexts?.(at);
   out.width = full; out.height = doc.h;

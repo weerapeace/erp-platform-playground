@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_LOOK, cleanJobLook, cleanTextLook, draftLookOf, hideText, inkOf, jobLook, jobLookFrom, lookIn, lum, matchShade, partOfText, pasteText, patchText, resetText, styleOnly, tonePreset, TONE_PRESETS, textsIn, type InkCtx } from "@/lib/studio-tpl-look";
+import { NO_LOOK, cleanGrade, cleanJobLook, cleanTextLook, draftLookOf, gradeOf, hideText, inkOf, jobLook, jobLookFrom, lookIn, lum, matchShade, partOfText, pasteText, patchText, resetText, styleOnly, textsIn, type InkCtx } from "@/lib/studio-tpl-look";
 import { newTheme, previewTheme, type AppliedTheme } from "@/lib/studio-themes";
 
 const theme: AppliedTheme = { ...previewTheme({ ...newTheme("brand"), colors: { main: "#4a12ff", second: "#1e293b", mid: "#ffd24a" } }) };
@@ -53,11 +53,11 @@ describe("สีของคำ", () => {
 });
 describe("ส่งไปกับงาน", () => {
   it("เก็บเฉพาะคำที่มีในแบบ อ่านกลับได้เท่าเดิม", () => {
-    const d = patchText({ ...NO_LOOK, tone: TONE_PRESETS[2].tone }, T("แบรนด์").id, null, { size: 110 }, "3x4"), j = jobLook(d, "3x4", [T("แบรนด์")], ctx);
+    const d = patchText({ ...NO_LOOK, tone: { bright: 4, contrast: 6, fade: 4, sat: 8, temp: 28 }, lut: { key: "b:gold", amt: 60 }, photoOnly: true }, T("แบรนด์").id, null, { size: 110 }, "3x4"), j = jobLook(d, "3x4", [T("แบรนด์")], ctx);
     expect(jobLookFrom(JSON.parse(JSON.stringify(j)))).toEqual(j);
     expect(draftLookOf(j, "3x4").by["3x4"]).toEqual({ [T("แบรนด์").id]: { size: 110 } });
     expect(cleanJobLook({ texts: { "ไม่มี": { size: 90 } }, ink: { "__proto__": "#ffffff" } }, ["a"])).toBeNull();
-    expect([tonePreset(j?.tone ?? null), tonePreset(null), tonePreset({ bright: 1, contrast: 0, fade: 0, sat: 0, temp: 0 })]).toEqual(["gold", "none", "custom"]);
+    expect([j?.lut, j?.photoOnly, gradeOf(j)?.photoOnly, gradeOf({ tone: null }), cleanGrade({ photoOnly: true, lut: { key: "b:nope", amt: 50 } })]).toEqual([{ key: "b:gold", amt: 60 }, true, true, null, { tone: null }]);
   });
 });
 describe("ลบคำออกจากภาพ", () => {

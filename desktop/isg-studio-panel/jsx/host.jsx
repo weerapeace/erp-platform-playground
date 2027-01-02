@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "13"; }
+function isgVersion() { return "14"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -494,10 +494,15 @@ var TP=(function(){
  function adj(so,kind,body,name){if(!$.global.ISG_LIVE_TONE){executeAction(c(kind),body,DialogModes.NO);return}so.activeLayer=so.layers[0];var d=new ActionDescriptor(),r=new ActionReference(),u=new ActionDescriptor();r.putClass(c("AdjL"));d.putReference(c("null"),r);u.putObject(c("Type"),c(kind),body);d.putObject(c("Usng"),c("AdjL"),u);executeAction(c("Mk  "),d,DialogModes.NO);so.activeLayer.name=name}
  // ชั้นปรับแสงอยู่ในช่องรูป เหนือรูป → สีตัวหนังสือไม่เพี้ยน และดับเบิลคลิกแก้ต่อได้
  function tone(so,th){if(!$.global.ISG_LIVE_TONE){var ph=photoOf(so);if(!ph)return;var bk=ph.duplicate();bk.name=ORIG;bk.move(ph,ElementPlacement.PLACEAFTER);bk.visible=false;ph.visible=true;so.activeLayer=ph}var P=toneParts(th);for(var i=0;i<P.length;i++)adj(so,P[i].kind,P[i].body,P[i].name)}
- // ค่าของชั้นปรับ Curves + Hue/Saturation (ใช้ทั้งในช่องรูป และโทนทั้งภาพใน isgTone ของ host.jsx)
- function toneParts(th){var out=[],i,k,flat=true,ch=[["Rd  ",th.curves.r],["Grn ",th.curves.g],["Bl  ",th.curves.b]],L=new ActionList(),d=new ActionDescriptor();
+ // ค่าของชั้นปรับ: โทนจากคลัง (Channel Mixer + Curves = bakeLut/lutCurves ใน lib/photo-lut.ts) แล้วปรับเอง (Curves + Hue/Saturation) ใช้ทั้งในช่องรูป และทั้งภาพใน isgTone ของ host.jsx
+ function curveBody(cv){var i,k,flat=true,ch=[["Rd  ",cv.r],["Grn ",cv.g],["Bl  ",cv.b]],L=new ActionList(),d=new ActionDescriptor();
   for(k=0;k<3;k++){var a=new ActionDescriptor(),r=new ActionReference(),P=new ActionList();r.putEnumerated(c("Chnl"),c("Chnl"),c(ch[k][0]));a.putReference(c("Chnl"),r);for(i=0;i<ch[k][1].length;i++){var p=new ActionDescriptor(),v=ch[k][1][i];if(v[0]!==v[1])flat=false;p.putDouble(c("Hrzn"),v[0]);p.putDouble(c("Vrtc"),v[1]);P.putObject(c("Pnt "),p)}a.putList(c("Crv "),P);L.putObject(c("CrvA"),a)}
-  if(!flat){d.putEnumerated(s("presetKind"),s("presetKindType"),s("presetKindCustom"));d.putList(c("Adjs"),L);out.push({kind:"Crvs",body:d,name:TONE})}
+  if(flat)return null;d.putEnumerated(s("presetKind"),s("presetKindType"),s("presetKindCustom"));d.putList(c("Adjs"),L);return d}
+ function mixBody(m){var i,k,flat=true,d=new ActionDescriptor(),n=["Rd  ","Grn ","Bl  "];d.putEnumerated(s("presetKind"),s("presetKindType"),s("presetKindCustom"));
+  for(k=0;k<3;k++){var x=new ActionDescriptor();for(i=0;i<4;i++){var v=Math.round(m[k*4+i]*100);if(v!==(i===k?100:0))flat=false;x.putUnitDouble(c(i<3?n[i]:"Cnst"),c("#Prc"),v)}d.putObject(c(n[k]),c("ChMx"),x)}return flat?null:d}
+ function toneParts(th){var out=[],b;
+  if(th.lut){b=mixBody(th.lut.m);if(b)out.push({kind:"ChnM",body:b,name:"ธีม: ผสมสี"});b=curveBody(th.lut.curves);if(b)out.push({kind:"Crvs",body:b,name:"ธีม: โทนสี"})}
+  b=curveBody(th.curves);if(b)out.push({kind:"Crvs",body:b,name:TONE});
   if(th.sat){var n=th.sat<0?th.sat*1.8:(1-1/(1+th.sat/50*0.8))*100,h=new ActionDescriptor(),hl=new ActionList(),e=new ActionDescriptor();h.putBoolean(c("Clrz"),false);e.putInteger(c("H   "),0);e.putInteger(c("Strt"),Math.round(n));e.putInteger(c("Lght"),0);hl.putObject(c("Hst2"),e);h.putList(c("Adjs"),hl);out.push({kind:"HStr",body:h,name:SATN})}return out}
  // ต้องตรงกับ sceneInk ใน lib/studio-themes.ts
  function inkOf(h){var k=col(h).rgb;return 0.299*k.red+0.587*k.green+0.114*k.blue>140?"#8e1016":"#f7ddb0"}
@@ -523,11 +528,12 @@ var TP=(function(){
   if(th){var g={second:[],mid:[],main:[]},all=r.main.slice(0);for(i=0;i<r.texts.length;i++)if(colorRole(r.texts[i].name)==="mid")all.push(r.texts[i]);for(i=0;i<all.length;i++){role=colorRole(all[i].name);if(role)g[role].push(all[i])}
    setColor(doc,g.main,isHex.test(v.color||"")?v.color:th.colors.main);setColor(doc,g.second,th.colors.second);setColor(doc,g.mid,th.colors.mid);if(r.ink.length)setColor(doc,r.ink,inkOf(isHex.test(v.color||"")?v.color:th.colors.main))}
   else if(v.color&&isHex.test(v.color)&&(!r.color||v.color.replace("#","").toLowerCase()!==r.color.replace("#","").toLowerCase())){setColor(doc,r.main,v.color);if(r.ink.length)setColor(doc,r.ink,inkOf(v.color))}
-  for(k in r.slots)if((v.files&&v.files[k])||th)fill(doc,r.slots[k],v.files?v.files[k]:null,th,v.cuts?v.cuts[k]:null);
+  var pt=v.photoTone||th; /* โทนเฉพาะรูป ใช้แทนโทนของธีม */
+  for(k in r.slots)if((v.files&&v.files[k])||pt)fill(doc,r.slots[k],v.files?v.files[k]:null,pt,v.cuts?v.cuts[k]:null);
   return no}
  // ใส่ตามชื่อเลเยอร์ (แผง ISG Studio / คิวจากเว็บ): words = { "<ชื่อเลเยอร์>": "คำ" }
  function applyNamed(doc,r,v){var i,k,w=[],no=[];for(i=0;i<r.texts.length;i++){w.push(undefined);if(v.words&&v.words.hasOwnProperty(r.texts[i].name))w[i]=v.words[r.texts[i].name]}
-  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme,cuts:v.cuts,look:v.look}))}
+  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme,cuts:v.cuts,look:v.look,photoTone:v.photoTone||null}))}
  return {toneParts:toneParts,putCut:putCut,motion:motion,check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
 /** ตัวหนังสือแต่ง (PNG พื้นใสจากเว็บ) แทนหัวเรื่อง: วางเหนือหัวเรื่องบนสุด (หรือหน้าสุด) ตามสัดส่วนที่เว็บคำนวณ แล้วซ่อนคำเดิมไว้ (ไม่ลบ)
     l = { path, name, rect: {x,y,w,h} 0–1 ของแผ่น, front, hide: [ชื่อเลเยอร์] } · คืนข้อความเตือน หรือ null */
@@ -693,7 +699,7 @@ function isgTemplate(tplPath, job, files, outPath) {
     if (!n) throw new Error("ไฟล์นี้ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])");
     var look = job.look || null, was = [], i;
     for (i = 0; i < r.texts.length; i++) was.push(isgBox(r.texts[i]));
-    var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files, look: look ? look.texts : null }), missing = TP.fonts(r);
+    var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files, look: look ? look.texts : null, photoTone: look ? look.photoTone || null : null }), missing = TP.fonts(r);
     if (look) warn = warn.concat(isgLook(doc, r.texts, was, look.texts));
     if (job.lettering) { var lw = isgLettering(doc, r.texts, job.lettering); if (lw) warn.push(lw); }
     if (look && look.tone) isgTone(doc, look.tone);

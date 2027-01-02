@@ -5,7 +5,8 @@
 //   สีของคำ: ตั้งเอง > สีของส่วน (หลัก/รอง/เน้น) ที่เลือกในงาน > สีของธีม > สีของแบบ
 //   คำที่แบบไม่ได้ทำไว้ให้เปลี่ยนสี ใช้สีธีมแบบ "ปรับอ่อน/เข้มให้เท่าคำเดิม" จะได้อ่านออกบนพื้นเดิม
 // ============================================================
-import { NO_TONE, cleanFont, cleanTone, colorRole, hasTone, sceneInk, type AppliedTheme, type ThemeColors, type ThemeFont, type ThemeTone } from "@/lib/studio-themes";
+import { applyLutFit, bakeLut, cleanFxLut, type FxLut, type LutFit } from "@/lib/photo-lut";
+import { applyTone, cleanFont, cleanTone, colorRole, hasTone, sceneInk, type AppliedTheme, type ThemeColors, type ThemeFont, type ThemeTone } from "@/lib/studio-themes";
 
 export type TextRole = keyof ThemeColors | "original";
 export type TextAlign3 = "left" | "center" | "right";
@@ -16,26 +17,25 @@ export type TextLook = {
   /** ลบคำนี้ออกจากภาพ (เอากลับได้) · false = โชว์ในขนาดนี้ ทั้งที่ลบไว้ทุกขนาด */ hide?: boolean;
 };
 export type PartColors = Partial<ThemeColors>;
-export type JobLook = { texts: Record<string, TextLook>; colors: PartColors; tone: ThemeTone | null; ink: Record<string, string> };
-export type DraftLook = { all: Record<string, TextLook>; by: Record<string, Record<string, TextLook>>; colors: PartColors; tone: ThemeTone | null };
+/** โทนทั้งภาพ: lut = โทนที่เลือกจากคลังกลาง (ทาก่อน) · tone = ปรับเองเพิ่ม · photoOnly = โดนเฉพาะรูปในช่อง ไม่โดนฉากและคำ */
+export type Grade = { tone: ThemeTone | null; lut?: FxLut | null; photoOnly?: boolean };
+export type JobLook = { texts: Record<string, TextLook>; colors: PartColors; ink: Record<string, string> } & Grade;
+export type DraftLook = { all: Record<string, TextLook>; by: Record<string, Record<string, TextLook>>; colors: PartColors } & Grade;
 export const NO_LOOK: DraftLook = { all: {}, by: {}, colors: {}, tone: null };
 export const LOOK_RANGE = { size: [30, 300], track: [-5, 30], leading: [70, 200], opacity: [5, 100], stroke: [0, 20], shadow: [0, 12], rot: [-180, 180] } as const;
 /** จำแยกแต่ละขนาดเสมอ */
 const PLACE: (keyof TextLook)[] = ["x", "y", "rot"];
 export const COLOR_PARTS: { key: keyof ThemeColors; th: string; en: string }[] = [{ key: "main", th: "คำหลัก", en: "Main words" }, { key: "second", th: "คำรอง", en: "Supporting words" }, { key: "mid", th: "คำเน้น / วันที่", en: "Accent / date" }];
 
-/** โทนทั้งภาพสำเร็จรูป · null = ตามแบบ (หรือโทนของธีมเฉพาะในรูป) */
-export const TONE_PRESETS: { key: string; th: string; en: string; tone: ThemeTone | null }[] = [
-  { key: "none", th: "ตามแบบ", en: "As designed", tone: null },
-  { key: "bright", th: "สว่างใส", en: "Bright & airy", tone: { bright: 14, contrast: -4, fade: 4, sat: 6, temp: 0 } },
-  { key: "gold", th: "อุ่นทอง", en: "Golden warm", tone: { bright: 4, contrast: 6, fade: 4, sat: 8, temp: 28 } },
-  { key: "cool", th: "เย็นคม", en: "Cool & crisp", tone: { bright: 2, contrast: 16, fade: 0, sat: -4, temp: -24 } },
-  { key: "film", th: "ฟิล์มนุ่ม", en: "Soft film", tone: { bright: 4, contrast: -10, fade: 22, sat: -12, temp: 8 } },
-  { key: "luxe", th: "เข้มหรู", en: "Dark & luxe", tone: { bright: -14, contrast: 22, fade: 0, sat: -6, temp: 6 } },
-];
-export const tonePreset = (tone: ThemeTone | null): string => TONE_PRESETS.find((p) => JSON.stringify(p.tone && cleanTone(p.tone)) === JSON.stringify(tone && cleanTone(tone)))?.key ?? "custom";
-/** โทนที่ใช้ทั้งภาพจริง · ไม่ได้เลือก = null */
-export const wholeTone = (l: Pick<JobLook, "tone"> | null | undefined): ThemeTone | null => (l?.tone && hasTone(l.tone) ? l.tone : l?.tone ? NO_TONE : null);
+/** โทนที่ใช้จริง · null = ไม่ได้เลือกอะไร (ใช้โทนของธีมเฉพาะในรูปตามเดิม) */
+export type UseGrade = { fit: LutFit | null; tone: ThemeTone | null; photoOnly: boolean };
+export const gradeOf = (l: Grade | null | undefined): UseGrade | null => (l && (l.tone || l.lut) ? { fit: bakeLut(l.lut), tone: l.tone && hasTone(l.tone) ? l.tone : null, photoOnly: !!l.photoOnly } : null);
+export function applyGrade(px: Uint8ClampedArray, g: UseGrade): void { if (g.fit) applyLutFit(px, g.fit); if (g.tone) applyTone(px, g.tone); }
+/** อ่านค่าโทน (ไม่ได้ตั้ง = ไม่มีช่องนั้น ให้เทียบกับของเก่าได้เท่าเดิม) */
+export function cleanGrade(raw: unknown): Grade {
+  const r = (raw ?? {}) as Record<string, unknown>, tone = r.tone && typeof r.tone === "object" ? cleanTone(r.tone) : null, lut = cleanFxLut(r.lut);
+  return { tone, ...(lut ? { lut } : {}), ...(r.photoOnly === true && (lut || tone) ? { photoOnly: true } : {}) };
+}
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const hex = (v: unknown) => (typeof v === "string" && HEX.test(v.trim()) ? v.trim().toLowerCase() : undefined);
@@ -56,8 +56,8 @@ export function cleanJobLook(raw: unknown, textIds: readonly string[]): JobLook 
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>, rt = (r.texts ?? {}) as Record<string, unknown>, ri = (r.ink ?? {}) as Record<string, unknown>, texts: JobLook["texts"] = {}, ink: JobLook["ink"] = {};
   for (const id of textIds) { const l = Object.hasOwn(rt, id) ? cleanTextLook(rt[id]) : {}, c = Object.hasOwn(ri, id) ? hex(ri[id]) : undefined; if (Object.keys(l).length) texts[id] = l; if (c) ink[id] = c; }
-  const colors = cleanColors(r.colors), tone = r.tone && typeof r.tone === "object" ? cleanTone(r.tone) : null;
-  return Object.keys(texts).length || Object.keys(ink).length || Object.keys(colors).length || tone ? { texts, colors, tone, ink } : null;
+  const colors = cleanColors(r.colors), grade = cleanGrade(r);
+  return Object.keys(texts).length || Object.keys(ink).length || Object.keys(colors).length || grade.tone || grade.lut ? { texts, colors, ink, ...grade } : null;
 }
 /** อ่านจากฐานข้อมูล (ตรวจชื่อคำตอนเขียนแล้ว) */
 export const jobLookFrom = (v: unknown): JobLook | null => { const r = (v ?? {}) as { texts?: object; ink?: object }; return cleanJobLook(v, [...new Set([...Object.keys(r.texts ?? {}), ...Object.keys(r.ink ?? {})])]); };
@@ -96,7 +96,7 @@ export const pasteText = (d: DraftLook, id: string, size: string | null, l: Text
   return patchText(d, id, size, { ...blank, ...styleOnly(l) }, cur);
 };
 export const textsIn = (d: DraftLook, size: string): Record<string, TextLook> => Object.fromEntries([...new Set([...Object.keys(d.all), ...Object.keys(d.by[size] ?? {})])].map((id) => [id, lookIn(d, size, id)]));
-export const draftLookOf = (l: JobLook | null, size: string): DraftLook => (l ? { all: {}, by: { [size]: l.texts }, colors: l.colors, tone: l.tone } : NO_LOOK);
+export const draftLookOf = (l: JobLook | null, size: string): DraftLook => (l ? { all: {}, by: { [size]: l.texts }, colors: l.colors, ...cleanGrade(l) } : NO_LOOK);
 
 // ─── สี ───
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -135,5 +135,5 @@ export function inkOf(x: { id: string; color: string; con?: boolean }, l: TextLo
 export const jobLook = (d: DraftLook, size: string, texts: { id: string; color: string; con?: boolean }[], c: Omit<InkCtx, "colors">): JobLook | null => {
   const t = textsIn(d, size), ink: Record<string, string> = {};
   for (const x of texts) { const k = inkOf(x, t[x.id], { ...c, colors: d.colors }); if (k) ink[x.id] = k; }
-  return cleanJobLook({ texts: t, colors: d.colors, tone: d.tone, ink }, texts.map((x) => x.id));
+  return cleanJobLook({ texts: t, colors: d.colors, tone: d.tone, lut: d.lut, photoOnly: d.photoOnly, ink }, texts.map((x) => x.id));
 };
