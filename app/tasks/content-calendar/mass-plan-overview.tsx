@@ -6,7 +6,8 @@
  *   ปฏิทินย่อ: สิ่งที่จะลงแต่ละวัน (กระจายตามความถี่ · ประมาณการ ไม่ใช่ตารางจริง)
  *   จุดเทา = มีโพสต์เดิมของแบรนด์วันนั้น · กรอบแดง = วันแน่นเกิน · ป้ายวันสำคัญ
  *   + แท่งจำนวนต่อแพลตฟอร์ม + ประมาณงานถ่าย
- *   วันที่ไม่ลง (เจ้าของเลือก 2026-12-28): กดวัน = ข้าม/เอากลับ · กดหัววัน = วันนั้นทุกสัปดาห์ · คลิกขวา/กดค้าง = เมนูของกลาง useContextMenu
+ *   กดวัน = เปิดรายละเอียดของวัน (mass-day-detail · เจ้าของเลือก 2027-01-02) · ถูก = เลือกเรื่องครบแล้ว · ประกาย = มีไอเดีย AI รอเลือก
+ *   วันที่ไม่ลง: คลิกขวา/กดค้างที่วันหรือหัววัน = เมนูของกลาง useContextMenu (กดปกติไม่ข้ามวันอีกแล้ว)
  * ใช้ได้เฉพาะในป๊อปนี้ (ไม่ใช่ปฏิทินทั่วไป — ปฏิทินเต็มใช้ DocCalendar)
  */
 import { useMemo, useState } from "react";
@@ -16,8 +17,10 @@ import { Icon } from "@/components/icon";
 import { PlatformIcon } from "@/components/platform-icon";
 import { useT } from "@/components/i18n";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
-import { addDaysKey, daysInRange, openDays, weekdayOf } from "@/lib/marketing/mass-plan";
+import { addDaysKey, daysInRange, weekdayOf } from "@/lib/marketing/mass-plan";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { PIECE_KINDS, PIECE_KIND_LOOK, type PieceKind } from "@/lib/marketing/mass-pieces";
+import { optionsOf, slotDone, type DaySlot, type MassIdeas } from "@/lib/marketing/mass-ideas";
 import { platformMeta } from "../use-options";
 
 export type OverviewPlat = { code: string; label: string; count: number };
@@ -25,13 +28,7 @@ export type OverviewPlat = { code: string; label: string; count: number };
 /** ชิ้นงาน 1 แบบที่ทีมทำ (เชื่อมหลายช่องทาง = ชิ้นเดียว) */
 export type OverviewUnit = { id: string; kind: PieceKind; platforms: string[]; count: number };
 
-/** กระจาย n โพสต์ลง days วันให้ห่างเท่า ๆ กัน → index วันที่ได้ · phase 0-1 = เหลื่อมวันกันระหว่างแบบ (ไม่กองวันเดียว) */
-function spread(n: number, days: number, phase: number): number[] {
-  if (n <= 0 || days <= 0) return [];
-  return Array.from({ length: n }, (_, i) => Math.min(days - 1, Math.floor(((i + phase) * days) / n)));
-}
-
-export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays }: {
+export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays, slots, ideas, openDay, onOpenDay }: {
   start: string; end: string;
   units: OverviewUnit[];
   plats: OverviewPlat[];
@@ -43,9 +40,16 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
   skipDays: ReadonlySet<string>;
   /** ข้าม/เอากลับ วันเหล่านี้ (skip = true ข้าม) */
   onToggleDays: (days: string[], skip: boolean) => void;
+  /** โพสต์ไหนตกวันไหน (spreadSlots) */
+  slots: DaySlot[];
+  ideas: MassIdeas;
+  /** วันที่เปิดรายละเอียดอยู่ */
+  openDay: string | null;
+  onOpenDay: (day: string) => void;
 }) {
   const t = useT();
   const ctx = useContextMenu();
+  const desk = useMediaQuery("(hover: hover) and (min-width: 640px)");
   const [pick, setPick] = useState<"post" | "story" | "all">("post");
   const sumOf = (list: OverviewUnit[]) => list.reduce((a, u) => a + u.count, 0);
   const stories = units.filter((u) => u.kind === "story"), others = units.filter((u) => u.kind !== "story");
@@ -54,20 +58,24 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
   const ok = !!start && !!end && start <= end;
   const n = ok ? Math.min(daysInRange(start, end), 62) : 0;
   const { cells, perDay } = useMemo(() => {
-    const shown = units.map((u, i) => ({ u, phase: (0.5 + i * 0.618) % 1 })).filter(({ u }) => view === "all" || (u.kind === "story") === (view === "story"));
-    const per: OverviewUnit[][] = Array.from({ length: n }, () => []);
-    const open = ok ? openDays(start, addDaysKey(start, n - 1), skipDays).map((d) => daysInRange(start, d) - 1) : [];   // index วันที่ยังลงได้
-    shown.forEach(({ u, phase }) => spread(u.count, open.length, phase).forEach((i) => per[open[i]].push(u)));
+    const unitOf = new Map(units.map((u) => [u.id, u]));
+    const per = new Map<string, { s: DaySlot; u: OverviewUnit }[]>();
+    let shown = 0;
+    for (const s of slots) {
+      const u = unitOf.get(s.unit);
+      if (!u || (view !== "all" && (u.kind === "story") !== (view === "story"))) continue;
+      shown++; per.set(s.date, [...(per.get(s.date) ?? []), { s, u }]);
+    }
     // เริ่มวันจันทร์ของสัปดาห์แรก
     const lead = ok ? (weekdayOf(start) + 6) % 7 : 0;
     const totalCells = Math.ceil((lead + n) / 7) * 7;
     const out = Array.from({ length: totalCells }, (_, i) => {
       const di = i - lead;
       const key = ok ? addDaysKey(start, di) : "";
-      return { key, inRange: di >= 0 && di < n, list: di >= 0 && di < n ? per[di] : [] };
+      return { key, inRange: di >= 0 && di < n, list: di >= 0 && di < n ? per.get(key) ?? [] : [] };
     });
-    return { cells: out, perDay: open.length ? shown.reduce((a, { u }) => a + u.count, 0) / open.length : 0 };
-  }, [units, view, n, start, ok, skipDays]);
+    return { cells: out, perDay: shown / Math.max(1, out.filter((c) => c.inRange && !skipDays.has(c.key)).length) };
+  }, [units, slots, view, n, start, ok, skipDays]);
   const total = plats.reduce((a, p) => a + p.count, 0);
   const kinds = PIECE_KINDS.filter((k) => units.some((u) => u.kind === k.value && u.count > 0));
   const unitText = (u: OverviewUnit) => { const k = PIECE_KINDS.find((x) => x.value === u.kind); return `${k ? t(k.label, k.label_en) : ""}: ${u.platforms.map((c) => plats.find((p) => p.code === c)?.label ?? c).join(" + ")}`; };
@@ -81,8 +89,12 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
   const wdOf = (key: string) => (weekdayOf(key) + 6) % 7;   // 0 = จันทร์
   const dm = (key: string) => `${Number(key.slice(8))}/${Number(key.slice(5, 7))}`;
   const allSkipped = (list: string[]) => list.length > 0 && list.every((d) => skipDays.has(d));
-  const toggle = (list: string[]) => onToggleDays(list, !allSkipped(list));
-  /** เมนูคลิกขวาของวัน — ทุกคำสั่งมีทางกดปกติด้วย (กดวัน / กดหัววัน) */
+  /** เมนูคลิกขวาของหัววัน */
+  const weekdayMenu = (i: number, list: string[]): ContextMenuItem[] => {
+    const on = allSkipped(list);
+    return [{ key: "weekday", label: on ? t(`กลับมาลงทุกวัน${WD_FULL[i]}`, `Post on ${WD_FULL[i]}s again`) : t(`ไม่ลงทุกวัน${WD_FULL[i]} (${list.length} วัน)`, `Skip every ${WD_FULL[i]} (${list.length} days)`), onSelect: () => onToggleDays(list, !on) }];
+  };
+  /** เมนูคลิกขวาของวัน */
   const dayMenu = (key: string): ContextMenuItem[] => {
     const monday = addDaysKey(key, -wdOf(key));
     const week = days.filter((d) => d >= monday && d <= addDaysKey(monday, 6));
@@ -93,6 +105,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
       return { key: k, label: on ? t(`กลับมาลง${th}`, `Post again: ${en}`) : t(`ไม่ลง${th}`, `Skip ${en}`), onSelect: () => onToggleDays(list, !on) };
     };
     return [
+      { key: "open", label: t("เปิดรายละเอียด", "Open details"), onSelect: () => onOpenDay(key) },
       row("day", [key], `วันนี้ (${dm(key)})`, `this day (${dm(key)})`),
       ...(same.length > 1 ? [row("weekday", same, `ทุกวัน${WD_FULL[wdOf(key)]} (${same.length} วัน)`, `every ${WD_FULL[wdOf(key)]} (${same.length} days)`)] : []),
       ...(week.length > 1 ? [row("week", week, `ทั้งสัปดาห์ของวันนี้ (${dm(week[0])}–${dm(week[week.length - 1])})`, `this whole week (${dm(week[0])}–${dm(week[week.length - 1])})`)] : []),
@@ -104,7 +117,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
       <div>
         <div className="text-sm font-medium text-slate-800">{t("ภาพรวมก่อนร่าง", "Preview before drafting")}</div>
-        <div className="text-[11px] text-violet-700">{t("กดวันที่จะไม่ลงเพื่อข้าม · กดหัววัน = ทุกสัปดาห์ · คลิกขวา/กดค้าง = เมนู", "Click a day to skip it · weekday header = every week · right-click / long-press = menu")}</div>
+        <div className="text-[11px] text-violet-700">{desk ? t("กดวัน = รายละเอียดและไอเดีย · คลิกขวา = ไม่ลง", "Click a day = details and ideas · right-click = skip") : t("แตะวัน = รายละเอียดและไอเดีย · กดค้าง = ไม่ลง", "Tap a day = details and ideas · long-press = skip")}</div>
         <div className="text-[11px] text-slate-500">{t("เปลี่ยนตามที่ตั้งทันที · จุดเทา = โพสต์เดิม · กรอบแดง = วันแน่นเกิน (ประมาณการ)", "Updates as you set · grey dot = existing post · red = crowded day (estimate)")}</div>
       </div>
       {!ok ? <div className="text-xs text-slate-400">{t("เลือกช่วงวันก่อน", "Pick a date range first")}</div> : (
@@ -119,9 +132,9 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
               const list = days.filter((k) => wdOf(k) === i);
               const on = allSkipped(list);
               return (
-                <button key={i} type="button" disabled={!list.length} onClick={() => toggle(list)} aria-pressed={on}
-                  title={on ? t(`เอาวัน${WD_FULL[i]}กลับมาลง`, `Post on ${WD_FULL[i]}s again`) : t(`ไม่ลงทุกวัน${WD_FULL[i]}`, `Skip every ${WD_FULL[i]}`)}
-                  className={`h-7 rounded-md ${on ? "bg-rose-100 text-rose-700" : "hover:bg-slate-200/70"}`}>{d}</button>
+                <div key={i} title={t(`คลิกขวา/กดค้าง = ไม่ลงทุกวัน${WD_FULL[i]}`, `Right-click / long-press = skip every ${WD_FULL[i]}`)}
+                  {...(list.length ? ctx.bind(() => weekdayMenu(i, list), { title: WD_FULL[i] }) : {})}
+                  className={`flex h-7 select-none items-center justify-center rounded-md [-webkit-touch-callout:none] ${on ? "bg-rose-100 text-rose-700" : ""}`}>{d}</div>
               );
             })}
           </div>
@@ -131,23 +144,27 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
               const crowd = c.list.length >= busy && c.list.length > 2;
               if (!c.inRange) return <div key={i} className="min-h-[44px]" />;
               const off = skipDays.has(c.key);
-              const info = [c.key, off ? t("ไม่ลงวันนี้", "Skipped") : "", sp ?? "", ...c.list.map(unitText)].filter(Boolean).join(" · ");
+              const done = c.list.length > 0 && c.list.every(({ s }) => slotDone(s.plan));
+              const waiting = !done && c.list.some(({ s }) => !slotDone(s.plan) && optionsOf(ideas, s.key).length > 0);
+              const info = [c.key, off ? t("ไม่ลงวันนี้", "Skipped") : "", sp ?? "", ...c.list.map(({ s, u }) => { const title = s.plan?.title.trim(); return title ? `${unitText(u)} — ${title}` : unitText(u); })].filter(Boolean).join(" · ");
               return (
-                <button key={i} type="button" aria-pressed={off} aria-label={info} title={info} onClick={() => toggle([c.key])}
+                <button key={i} type="button" aria-pressed={openDay === c.key} aria-label={[info, done ? t("เลือกเรื่องครบแล้ว", "All chosen") : waiting ? t("มีไอเดียรอเลือก", "Ideas waiting") : ""].filter(Boolean).join(" · ")} title={info} onClick={() => onOpenDay(c.key)}
                   {...ctx.bind(() => dayMenu(c.key), { title: `${WD_FULL[wdOf(c.key)]} ${dm(c.key)}` })}
-                  className={`flex min-h-[44px] select-none flex-col justify-start rounded-md border p-1 text-left transition [-webkit-touch-callout:none] ${off ? "border-rose-200 bg-rose-50" : crowd ? "border-rose-300 bg-white hover:border-violet-300" : "border-slate-200 bg-white hover:border-violet-300"}`}>
+                  className={`flex min-h-[44px] select-none flex-col justify-start rounded-md border p-1 text-left transition [-webkit-touch-callout:none] ${openDay === c.key ? "ring-2 ring-violet-500 " : ""}${off ? "border-rose-200 bg-rose-50" : crowd ? "border-rose-300 bg-white hover:border-violet-300" : "border-slate-200 bg-white hover:border-violet-300"}`}>
                     <>
                       <div className="flex w-full items-center justify-between text-[10px] leading-none">
                         <span className={`font-medium ${off ? "text-rose-600 line-through" : "text-slate-600"}`}>{Number(c.key.slice(8))}</span>
                         <span className="flex items-center gap-0.5">
+                          {!off && done && <span className="text-emerald-600"><Icon name="done" /></span>}
+                          {!off && waiting && <span className="text-violet-600"><Icon name="ai" /></span>}
                           {sp && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
                           {existing.has(c.key) && <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />}
                         </span>
                       </div>
                       <div className="mt-1 flex flex-wrap gap-0.5">
                         {off && <span className="text-[10px] leading-tight text-rose-600">{t("ไม่ลง", "Skip")}</span>}
-                        {c.list.slice(0, c.list.length > 3 ? 2 : 3).map((u, j) => (
-                          <span key={j} className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded px-0.5 py-px text-[11px] ${PIECE_KIND_LOOK[u.kind].cls}`}>
+                        {c.list.slice(0, c.list.length > 3 ? 2 : 3).map(({ s, u }) => (
+                          <span key={s.key} className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded px-0.5 py-px text-[11px] ${PIECE_KIND_LOOK[u.kind].cls}`}>
                             <Icon value={PIECE_KIND_LOOK[u.kind].icon} />
                             {u.platforms.map((code) => <PlatformIcon key={code} code={code} iconKey={platformMeta(code)?.icon_key ?? null} size={11} title={false} />)}
                           </span>

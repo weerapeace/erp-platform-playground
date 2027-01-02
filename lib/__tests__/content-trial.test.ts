@@ -26,7 +26,7 @@ describe("ด่านกั้น: ไม่มีการเขียนจ�
   // เขียนที่ยอมส่งจริง = อ่านอย่างเดียวบนเซิร์ฟเวอร์ เท่านั้น
   const ALLOW = ["/api/marketing/mass-plan-context", "/api/assets/find-duplicates", "/api/drive-video/resolve"];
   const paths = ["/api/creative-content", `/api/creative-content/${REAL}`, "/api/creative-content/bulk", `/api/creative-content/${REAL}/attachments`, `/api/creative-content/${REAL}/album`, "/api/creative-content/trial-x", "/api/marketing/content-plan/mass",
-    "/api/ai/mass-plan", "/api/ai/plan-ideas", "/api/ai/caption-options", "/api/ai/caption-draft", "/api/ai/caption-all", "/api/ai/desc-memory", "/api/marketing/photo-describe", "/api/user-prefs", "/api/meta/publish", "/api/meta/ig-finalize",
+    "/api/ai/mass-plan", "/api/ai/mass-ideas", "/api/ai/plan-ideas", "/api/ai/caption-options", "/api/ai/caption-draft", "/api/ai/caption-all", "/api/ai/desc-memory", "/api/marketing/photo-describe", "/api/user-prefs", "/api/meta/publish", "/api/meta/ig-finalize",
     "/api/social-publish/jobs", "/api/social-publish/jobs/abc", "/api/social-publish/story", "/api/content-plan-items", "/api/creative-recurring", "/api/creative-tasks", "/api/brands/b1", "/api/hashtags", "/api/admin/upload", "/api/files/upload-target", "/api/whatever/new"];
   it("ทุกปลายทาง ทุกคำสั่งเขียน", async () => {
     for (const p of paths) for (const m of ["POST", "PUT", "PATCH", "DELETE"]) for (const body of [{}, { ids: [REAL], action: "delete" }, { content_id: REAL, platform: "facebook", platforms: ["facebook"], apply: true }]) {

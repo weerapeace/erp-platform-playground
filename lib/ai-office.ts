@@ -541,7 +541,7 @@ export const AI_AUDIT_ACTIONS: Record<string, string[]> = {
   "line-order-ai": ["ai_order_read"],
   "seller-bill-ai": ["ai_seller_bill_read", "ai_seller_bill_intake"],
   "ai-caption": ["ai_caption", "ai_caption_all"],
-  "ai-planner": ["ai_mass_plan", "ai_team_plan_split", "ai_brand_profile_draft", "ai_product_detail"],
+  "ai-planner": ["ai_mass_plan", "ai_mass_ideas", "ai_team_plan_split", "ai_brand_profile_draft", "ai_product_detail"],
 };
 
 /** ป้ายภาษาคนของ action AI (ใช้ในความเคลื่อนไหว) */
@@ -552,6 +552,7 @@ export const AI_ACTION_LABEL: Record<string, string> = {
   ai_caption: "เขียนแคปชั่น",
   ai_caption_all: "เขียนแคปชั่นทุกแพลตฟอร์ม",
   ai_mass_plan: "ร่างแผนโพสต์หลายชิ้น",
+  ai_mass_ideas: "หาไอเดียโพสต์รายวัน",
   ai_team_plan_split: "แบ่งงานแผนทีม",
   ai_brand_profile_draft: "ร่างการ์ดแบรนด์",
   ai_product_detail: "เขียนรายละเอียดสินค้า",

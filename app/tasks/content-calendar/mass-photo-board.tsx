@@ -10,11 +10,12 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { ImageDropBox } from "@/components/upload-resize";
 import { UploadProgress } from "@/components/upload-progress";
 import { useT } from "@/components/i18n";
-import { useToast } from "@/components/toast";
+import { usePushToast, useToast } from "@/components/toast";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { photosNeeded, photosReady, ratioIssues, thaiDateLabel, type MassPost } from "@/lib/marketing/mass-plan";
 import { activePieces, findPiece, pieceName, ratioFits, type PieceType } from "@/lib/marketing/mass-pieces";
 import { getLang } from "@/lib/lang";
+import { BriefRefSlots } from "../content/brief-ref-slots";
 import { platformMeta } from "../use-options";
 import type { useMassPhotoUpload } from "./mass-plan-review-board";
 
@@ -91,6 +92,27 @@ export function PostPhotos({ p, types, labelOf, up, onPatch, compact }: { compac
   );
 }
 
+/** ไอเดียและรูปอ้างอิงที่ตามมาจากรายละเอียดของวัน — แก้ได้ · ลงปฏิทินแล้วอยู่ในบรีฟ/ช่อง Ref ของการ์ด */
+export function PostIdea({ p, onPatch }: { p: MassPost; onPatch: Patch }) {
+  const t = useT();
+  const pushToast = usePushToast();
+  const [open, setOpen] = useState(false);
+  const refs = (p.refImages?.length ?? 0) + (p.refLinks?.length ?? 0);
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} className="block w-full rounded-lg bg-slate-50 px-2 py-1.5 text-left text-[11px] text-slate-600 hover:bg-slate-100">
+      {p.ideaNote?.trim() ? <span className="line-clamp-2">{t("ไอเดีย", "Idea")}: {p.ideaNote}</span> : <span className="text-slate-500">{t("ใส่ไอเดีย / รูปอ้างอิง", "Add an idea / references")}</span>}
+      {refs > 0 && <span className="text-amber-800"><Icon name="image" /> {t(`อ้างอิง ${refs}`, `${refs} references`)}</span>}
+    </button>
+  );
+  return (
+    <div className="space-y-2 rounded-lg bg-slate-50 p-2">
+      <div className="flex items-center text-[11px] text-slate-600">{t("ไอเดีย", "Idea")}<button type="button" onClick={() => setOpen(false)} className="ml-auto h-6 px-1 text-violet-700 hover:underline">{t("ย่อ", "Collapse")}</button></div>
+      <textarea value={p.ideaNote ?? ""} onChange={(e) => onPatch(p.key, { ideaNote: e.target.value })} rows={3} aria-label={t("ไอเดีย", "Idea")} className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs" />
+      <BriefRefSlots title={t("รูปและลิงก์อ้างอิง", "Reference images and links")} images={p.refImages ?? []} links={p.refLinks ?? []} onImages={(refImages) => onPatch(p.key, { refImages })} onLinks={(refLinks) => onPatch(p.key, { refLinks })} onMessage={pushToast} />
+    </div>
+  );
+}
+
 const PAGE = 24;
 export function MassPhotoBoard({ posts, types, labelOf, up, onPatch, onPiece, onRemove }: {
   posts: MassPost[]; types: PieceType[]; labelOf: (c: string) => string; up: PhotoUp; onPatch: Patch;
@@ -119,6 +141,7 @@ export function MassPhotoBoard({ posts, types, labelOf, up, onPatch, onPiece, on
             <input value={p.title} onChange={(e) => onPatch(p.key, { title: e.target.value }, true)} className="h-8 w-full rounded-lg border border-slate-200 px-2 text-sm font-medium" aria-label={t("หัวข้อ", "Title")} />
             <PostPieces p={p} types={types} labelOf={labelOf} onPiece={onPiece} />
             {p.captions[0]?.idea && <div className="line-clamp-2 text-[11px] text-slate-500" title={p.captions[0].idea}>{t("ไอเดีย", "Idea")}: {p.captions[0].idea}</div>}
+            <PostIdea p={p} onPatch={onPatch} />
             <PostPhotos compact p={p} types={types} labelOf={labelOf} up={up} onPatch={onPatch} />
             {p.issues.filter((x) => x.level !== "info").map((x, i) => <div key={i} className={`text-[11px] ${x.level === "error" ? "text-red-600" : "text-amber-700"}`}>{x.text}</div>)}
           </div>

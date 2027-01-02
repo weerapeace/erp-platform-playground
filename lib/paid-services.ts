@@ -136,7 +136,7 @@ export const PAID_SERVICES: PaidService[] = [
       { key: "draft", th: "คอนเทนต์ — ให้ AI ร่าง (ตั้งค่าต่อแบรนด์ · สร้างแฮชแท็ก · ย่อ · หลายโพสต์)", files: ["lib/caption-draft-server.ts"] },
     ] },
   { key: "ai.mass_plan", modelTier: "main", th: "วางแผนคอนเทนต์ทั้งชุด", en: "Mass content plan", group: "คอนเทนต์ / การตลาด",
-    usedAt: "แผนคอนเทนต์ (ร่างทีละหลายโพสต์)", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST, files: ["app/api/ai/mass-plan/route.ts"] },
+    usedAt: "แผนคอนเทนต์ (ร่างทีละหลายโพสต์ · หาไอเดียรายวัน)", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST, files: ["app/api/ai/mass-plan/route.ts", "app/api/ai/mass-ideas/route.ts"] },
   { key: "ai.photo_describe", modelTier: "read", th: "อ่านรูปเก็บคำบรรยาย (วางแผนแบบ Mass)", en: "Photo description reader (mass plan)", group: "คอนเทนต์ / การตลาด",
     usedAt: "ปฏิทินคอนเทนต์ → วางแผนแบบ Mass → แผ่นรวมรูป → ปุ่ม AI อ่านรูป (1 รูป = 1 ครั้ง · รูปที่อ่านแล้วใช้คำเดิมฟรี · อ่านใหม่ทีละรูปได้)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม AI อ่านรูป ขึ้นข้อความว่าผู้ดูแลปิดไว้ · แผ่นรวมรูปมีเลข/วางคำตอบจาก prompt ใช้ได้ตามปกติ", costHint: "ประมาณ 0.05–0.2 บาท/รูป (รุ่นอ่านรูป)", files: ["app/api/marketing/photo-describe/route.ts", "lib/marketing/photo-describe-server.ts"], costProfile: { in: 1400, out: 160 } },

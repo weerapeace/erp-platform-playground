@@ -5,6 +5,7 @@
  * กติกา: ไม่แก้/ไม่ทับคอนเทนต์เดิมเด็ดขาด · ข้ามวันที่ผ่านแล้ว (เวลาไทย) · ข้ามหัวข้อ+วันที่ที่แบรนด์นี้มีอยู่แล้ว (กันกดซ้ำ)
  * สินค้า: parent_sku_ids ต่อโพสต์ (ตัวแรก = ตัวหลัก → คอลัมน์ parent_sku_id + แถว erp_creative_content_products) · id ที่ไม่มีจริง = ตัดทิ้ง
  * ประเภทชิ้นงาน: post_type + platform_formats มาจาก lib/marketing/mass-pieces · recurring = รอบเทมเพลตประจำที่ใบนี้มาแทน (จดรอบเป็น content_created)
+ * รูป/ลิงก์อ้างอิงของวัน (ref_image_keys + ref_links · ไม่เกิน 6) ลงช่อง Ref ของคอนเทนต์ ไม่ใช่รูปที่จะโพสต์
  * สิทธิ์ = tasks.create · audit 1 รายการต่อการลง (เก็บ ids ไว้ตามรอย/ย้อน)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -18,6 +19,8 @@ import { campaignDatesFor } from "@/lib/content-plan-recurring-rules";
 import { loadPlanRules } from "@/lib/content-plan-recurring-server";
 import { isUuid } from "@/lib/marketing/sku-list";
 import { bangkokDateKey, toScheduledIso, dateKeyOf } from "@/lib/marketing/content-plan";
+import { cleanRefs } from "@/lib/marketing/mass-ideas";
+import { normalizeTaskLinks } from "@/lib/record-tasks";
 import { MASS_MAX_POSTS, normTime, validateCreatePost, type MassCreatePost } from "@/lib/marketing/mass-plan";
 
 export const dynamic = "force-dynamic";
@@ -112,10 +115,11 @@ export async function POST(request: NextRequest) {
     const start = parseInt(firstNo.slice(prefix.length), 10) || 1;
     return valid.map((p, i) => {
       const platforms = [...new Set(p.captions.map((c) => String(c.platform)))];
+      const refs = cleanRefs(p.ref_image_keys, p.ref_links);
       const formats = Object.fromEntries(Object.entries(p.platform_formats ?? {}).filter(([k, v]) => platforms.includes(k) && typeof v === "string"));
       return {
         content_no: `${prefix}${String(start + i).padStart(4, "0")}`, title: cut(p.title, 200), brand_id: brandId,
-        platforms, platform_formats: formats, pillar_id: isUuid(p.pillar_id) ? p.pillar_id : null, brief: cut(p.brief, 2000) || null,
+        platforms, platform_formats: formats, pillar_id: isUuid(p.pillar_id) ? p.pillar_id : null, brief: cut(p.brief, 2000) || null, ref_image_keys: refs.images.filter((k) => k.length <= 500), ref_links: normalizeTaskLinks(refs.links),
         parent_sku_id: parentsOf(p)[0] ?? null,
         post_type: joinPostTypes(splitPostTypes(typeof p.post_type === "string" ? p.post_type : null).filter((v) => POST_TYPES.some((x) => x.value === v))),
         status: "draft", scheduled_at: toScheduledIso(p.date, normTime(p.time)), is_template: false, created_by: user?.id ?? null,

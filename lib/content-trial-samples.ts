@@ -1,12 +1,14 @@
 /**
  * ข้อความตัวอย่างของโหมดทดลองปฏิทินคอนเทนต์ (ไม่เรียก AI · ไม่เสียเงิน) — docs/content-trial.md
  *   sampleMassRows()   แผน Mass ตัวอย่าง ตามวัน/ความถี่/แพลตฟอร์ม/แนว ที่ตั้งไว้จริง (ข้ามวันที่ไม่ลง)
+ *   sampleDayIdeas()   ไอเดียรายวันตัวอย่าง ช่องละ 3 แบบ (รายละเอียดของวันในแผน Mass)
  *   sampleCaption()    แคปชั่นตัวอย่าง
  *   sampleIdeas()      ไอเดียตัวอย่าง (การ์ดชมพู)
  * ⚠️ pure ล้วน ห้าม import อะไรที่แตะเครือข่าย
  */
-import { MASS_AI_MAX_ROWS, addDaysKey, countForPlan, normFreq, normSkipDays, openDays, type MassRawRow } from "@/lib/marketing/mass-plan";
+import { MASS_AI_MAX_ROWS, addDaysKey, countForPlan, normFreq, normSkipDays, openDays, type FixedPost, type MassRawRow } from "@/lib/marketing/mass-plan";
 import { activeLinks, pieceUnits } from "@/lib/marketing/mass-links";
+import { IDEAS_PER_SLOT, applyFixed, type IdeaAsk, type IdeaProduct } from "@/lib/marketing/mass-ideas";
 import type { PieceAsk } from "@/lib/marketing/mass-pieces";
 
 type Topic = { title: string; pillar: string; idea: string; body: string };
@@ -38,7 +40,7 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 
 export type SamplePlan = { rows: MassRawRow[]; posts: number; warnings: string[] };
 /** แผนตัวอย่างจากค่าที่ตั้งในป๊อป Mass · productCodes = รหัสสินค้าที่เลือก · photos = จำนวนรูปในแผ่นรวม */
-export function sampleMassRows(body: Record<string, unknown>, opts: { productCodes?: string[]; photos?: number; trends?: string[]; pieces?: PieceAsk[]; links?: string[][] } = {}): SamplePlan | { error: string } {
+export function sampleMassRows(body: Record<string, unknown>, opts: { productCodes?: string[]; photos?: number; trends?: string[]; pieces?: PieceAsk[]; links?: string[][]; fixed?: FixedPost[] } = {}): SamplePlan | { error: string } {
   const start = String(body.start ?? ""), end = String(body.end ?? "");
   const platforms = strs(body.platforms);
   if (!platforms.length) return { error: "เลือกแพลตฟอร์มอย่างน้อย 1 ที่" };
@@ -55,7 +57,8 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
   if (total > MASS_AI_MAX_ROWS) return { error: `รวม ${total} โพสต์ เกินที่ร่างได้ต่อครั้ง (${MASS_AI_MAX_ROWS}) — ลดความถี่หรือช่วงวัน` };
   const pillars = strs(body.pillars), codes = opts.productCodes ?? [], trends = opts.trends ?? [];
   const rows: MassRawRow[] = [];
-  let posts = 0;
+  type Draft = { date: string; time: string; title: string; idea: string; products: string[]; pieces: string[]; units: { p: string; piece?: PieceAsk }[]; i: number };
+  let drafts: Draft[] = [];
 
   /** กระจาย n ใบให้ทั่ววันที่ลงได้ · วันเดียวหลายใบ = คนละเวลา */
   const spread = (n: number, shift = 0) => {
@@ -70,13 +73,15 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
     const tp = TOPICS[i % TOPICS.length];
     const round = Math.floor(i / TOPICS.length);
     const title = round ? `${tp.title} (${round + 1})` : tp.title;
-    posts++;
+    drafts.push({ ...slot, title, idea: tp.idea, products: codes.length ? [codes[i % codes.length]] : [], pieces: units.flatMap((x) => (x.piece ? [x.piece.id] : [])), units, i });
+  };
+  const emit = ({ date, time, title, idea, products, units, i }: Draft) => {
     for (const { p: platform, piece } of units) rows.push({
-      line: rows.length + 1, date: slot.date, time: slot.time, platform, title, ...(piece ? { piece: piece.name } : {}),
+      line: rows.length + 1, date, time, platform, title, ...(piece ? { piece: piece.name } : {}),
       pillar: pillars.length ? pillars[i % pillars.length] : "", ...(piece && (piece.kind === "story" || piece.kind === "banner")
-        ? { caption: "", hashtags: "", idea: piece.kind === "story" ? `แนวตั้ง: ${tp.idea}` : `แบนเนอร์ ${title} พร้อมข้อความสั้นบนภาพ` }
-        : { caption: sampleCaption(platform, title), hashtags: SAMPLE_TAGS.join(" "), idea: tp.idea }),
-      ...(codes.length ? { product: codes[i % codes.length] } : {}),
+        ? { caption: "", hashtags: "", idea: piece.kind === "story" ? `แนวตั้ง: ${idea}` : `แบนเนอร์ ${title} พร้อมข้อความสั้นบนภาพ` }
+        : { caption: sampleCaption(platform, title), hashtags: SAMPLE_TAGS.join(" "), idea }),
+      ...(products.length ? { product: products.join(", ") } : {}),
       ...(trends.length && i % 4 === 0 ? { trend: trends[(i / 4) % trends.length] } : {}),
       ...(opts.photos ? { photo: `R${String((i % opts.photos) + 1).padStart(2, "0")}` } : {}),
     });
@@ -94,9 +99,29 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
     let i = 0;
     counts.forEach((x, pi) => spread(x.n, pi).forEach((slot) => push(slot, [x], i++)));
   }
+  // ไอเดียที่เลือกไว้ในรายละเอียดของวัน ต้องอยู่ในแผนครบ (กติกาเดียวกับ AI จริง)
+  const byId = new Map(asked.map((x) => [x.id, x]));
+  const fixed = (opts.fixed ?? []).map((f) => ({ ...f, pieces: f.pieces.filter((id) => byId.has(id)) })).filter((f) => f.pieces.length);
+  const unitsOf = (ids: string[]) => ids.map((id) => ({ p: byId.get(id)!.platform, piece: byId.get(id)! }));
+  drafts = applyFixed(drafts, fixed, (f) => ({ date: f.date, time: TIMES[0], title: f.title, idea: f.idea, products: [], pieces: f.pieces, units: unitsOf(f.pieces), i: 0 }), (x, ids) => ({ ...x, pieces: ids, units: unitsOf(ids) }));
+  drafts.forEach(emit);
   rows.sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
   rows.forEach((r, i) => { r.line = i + 1; });
-  return { rows, posts, warnings: ["นี่คือแผนตัวอย่างจากระบบ ไม่ได้เรียก AI จริง (฿0) — ใช้ฝึกตรวจและแก้ได้เหมือนของจริง"] };
+  return { rows, posts: drafts.length, warnings: ["นี่คือแผนตัวอย่างจากระบบ ไม่ได้เรียก AI จริง (฿0) — ใช้ฝึกตรวจและแก้ได้เหมือนของจริง"] };
+}
+
+/** ไอเดียรายวันตัวอย่าง: ช่องละ 3 แบบ ไม่ซ้ำหัวข้อในชุด · เหตุผลบอกชัดว่าเป็นตัวอย่าง */
+export function sampleDayIdeas(asks: IdeaAsk[], taken: string[] = [], products: IdeaProduct[] = []): { slot: string; title: string; idea: string; reason: string; product: IdeaProduct | null }[] {
+  const used = new Set(taken);
+  let n = 0;
+  return asks.flatMap((a) => Array.from({ length: IDEAS_PER_SLOT }, (_, k) => {
+    const own = a.products[k % Math.max(1, a.products.length)] ?? null, product = own ?? (k === 0 && products.length ? products[n % products.length] : null);
+    let title = "", tp = TOPICS[0];
+    do { tp = TOPICS[n % TOPICS.length]; const round = Math.floor(n / TOPICS.length); title = `${tp.title}${own ? ` ${own.code}` : ""}${round ? ` (${round + 1})` : ""}`; n++; } while (used.has(title));
+    used.add(title);
+    const why = own ? `ทีมเลือก ${own.code} ไว้สำหรับวันนี้` : product ? `${product.code} อยู่ในสินค้าที่เลือกไว้` : ["ช่วงนี้ยังไม่มีโพสต์แนวนี้", "ลูกค้าถามเรื่องนี้บ่อย", "ถ่ายง่าย ใช้ของที่มีอยู่แล้ว"][k];
+    return { slot: a.key, title, idea: tp.idea, reason: `${why} (เหตุผลตัวอย่าง)`, product };
+  }));
 }
 
 /** ไอเดียตัวอย่าง n ใบ กระจายในเดือน (ตั้งแต่วันนี้ไป) */

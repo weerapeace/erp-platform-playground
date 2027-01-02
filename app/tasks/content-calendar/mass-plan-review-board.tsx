@@ -17,7 +17,7 @@ import { photosReady, postLevel, ratioIssues, type MassPhoto, type MassPost, typ
 import { findPiece, type PieceType } from "@/lib/marketing/mass-pieces";
 import type { MarketingSkuLabel } from "@/lib/marketing/sku-list";
 import { platformMeta } from "../use-options";
-import { PostPhotos, PostPieces, type PhotoUp } from "./mass-photo-board";
+import { PostIdea, PostPhotos, PostPieces, type PhotoUp } from "./mass-photo-board";
 
 /** ขนาดจริงของรูป (ใช้เตือนสัดส่วน) · อ่านไม่ได้ = ไม่ใส่ */
 async function sizeOf(f: File): Promise<{ w?: number; h?: number }> {
@@ -148,6 +148,7 @@ export function MassReviewBoard({ posts, pillars, products, labelOf, trends, onP
         </div>
       </div>
       <PostPieces p={p} types={types} labelOf={labelOf} onPiece={onPiece} />
+      <PostIdea p={p} onPatch={onPatch} />
       <PostPhotos p={p} types={types} labelOf={labelOf} up={up} onPatch={onPatch} />
       <div className="space-y-0.5 text-[11px] text-slate-500">
         {p.captions.map((c) => (

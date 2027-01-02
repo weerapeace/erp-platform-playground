@@ -20,7 +20,8 @@ export {
 } from "@/lib/creative-tasks";
 
 import type { CreativeStatus, CreativePriority, ApprovalStatus, AssetStatus, SubtaskStatus, ContentStatus } from "@/lib/creative-tasks";
-import type { MassCreatePost, MassFreq, MassRawRow } from "@/lib/marketing/mass-plan";
+import type { FixedPost, MassCreatePost, MassFreq, MassRawRow } from "@/lib/marketing/mass-plan";
+import type { IdeaAsk, IdeaProduct } from "@/lib/marketing/mass-ideas";
 import type { BrandProfile } from "@/lib/marketing/brand-profile";
 import type { BriefTemplate } from "@/lib/brief-templates";
 import type { FitSpec } from "@/lib/social-publish/fit";
@@ -628,11 +629,23 @@ export async function massImportContent(brandId: string, posts: MassCreatePost[]
   const j = await jsonOrThrow(await apiFetch("/api/marketing/content-plan/mass", { method: "POST", body: JSON.stringify({ brand_id: brandId, posts }) }));
   return j.data as MassImportResult;
 }
-export type AiMassPlanInput = { skip_days?: string[]; skip_mode?: "move" | "drop"; sources?: string[]; photo_keys?: string[]; brand_id: string; start: string; end: string; freq: Record<string, MassFreq>; pieces?: Record<string, MassFreq>; share: boolean; links?: string[][]; platforms: string[]; product_ids?: string[]; product_roles?: Record<string, string>; trend_ids?: string[]; pillars: string[]; campaign?: string; extra?: string; tone?: string; recommended_times?: string };
+export type AiMassPlanInput = { skip_days?: string[]; skip_mode?: "move" | "drop"; sources?: string[]; photo_keys?: string[]; brand_id: string; start: string; end: string; freq: Record<string, MassFreq>; pieces?: Record<string, MassFreq>; share: boolean; links?: string[][]; fixed?: FixedPost[]; platforms: string[]; product_ids?: string[]; product_roles?: Record<string, string>; trend_ids?: string[]; pillars: string[]; campaign?: string; extra?: string; tone?: string; recommended_times?: string };
 /** ให้ AI ในระบบร่างแผน → แถวดิบ (ยังไม่บันทึก · เข้าหน้าตรวจเหมือนวางคำตอบเอง) */
 export async function aiMassPlan(input: AiMassPlanInput): Promise<{ rows: MassRawRow[]; posts: number; model: string; warnings: string[] }> {
   const j = await jsonOrThrow(await apiFetch("/api/ai/mass-plan", { method: "POST", body: JSON.stringify(input) }));
   return { rows: (j.rows as MassRawRow[]) ?? [], posts: (j.posts as number) ?? 0, model: (j.model as string) ?? "", warnings: (j.warnings as string[]) ?? [] };
+}
+export type MassIdeaAnswer = { ideas: { slot: string; title: string; idea: string; reason: string; product: IdeaProduct | null }[]; missing: number; calls: number; warnings: string[] };
+const massIdeas = async (body: Record<string, unknown>) => jsonOrThrow(await apiFetch("/api/ai/mass-ideas", { method: "POST", body: JSON.stringify(body) }));
+type MassIdeaInput = AiMassPlanInput & { asks: IdeaAsk[]; taken: string[] };
+/** ไอเดียรายวัน: ให้ AI ในระบบคิด (answer = อ่านคำตอบที่วางจาก AI ข้างนอก ไม่เสียเงิน) — ไม่บันทึกอะไร */
+export async function aiMassIdeas(input: MassIdeaInput, answer?: string): Promise<MassIdeaAnswer> {
+  const j = await massIdeas({ ...input, ...(answer != null ? { answer } : {}) });
+  return { ideas: (j.ideas as MassIdeaAnswer["ideas"]) ?? [], missing: (j.missing as number) ?? 0, calls: (j.calls as number) ?? 0, warnings: (j.warnings as string[]) ?? [] };
+}
+/** prompt หาไอเดียไปถาม ChatGPT/Gemini เอง (ฟรี) */
+export async function massIdeasPrompt(input: MassIdeaInput): Promise<string> {
+  return String((await massIdeas({ ...input, prompt_only: true })).prompt ?? "");
 }
 // ---- การ์ดรู้จักแบรนด์ (ข้อมูลแบรนด์ให้ AI · ของกลางทุกปุ่ม AI) ----
 export type BrandRecentCaption = { platform: string; caption: string; title: string };

@@ -9,6 +9,7 @@
  *      วันที่ไม่ลง: กด/คลิกขวาวันในภาพรวมก่อนร่าง · ข้ามวันหยุดบริษัท · เลือกได้ว่าจำนวนโพสต์ย้ายไปวันอื่นหรือตัดทิ้ง → บอก AI ทั้งสองทาง + หน้าตรวจเตือน/ย้ายให้
  *      ชิ้นงานทีละช่องทาง (เจ้าของเลือก 2026-12-28 แบบ A + ข้อเสนอ 1-6 · mass-pieces): โพสต์ Reels สตอรี่ แบนเนอร์ ตั้งจำนวนต่อประเภท · สูตรใช้ซ้ำ · แบนเนอร์ประจำเข้าเอง
  *   ดราฟต์ (mass-drafts): เซฟอัตโนมัติ ทำต่อกันได้ · ใส่รูปในดราฟต์ก่อน (mass-photo-board) แล้วลงเฉพาะใบที่รูปครบ ใบที่เหลืออยู่ในดราฟต์
+ *   รายละเอียดของวัน (mass-day-detail · เจ้าของเลือก 2027-01-02): กดวันในภาพรวม → เลือกไอเดียจาก AI / เขียนเอง / รูปอ้างอิง / สินค้าของวัน → ร่างจริงใช้ตามที่เลือก
  *   2) ร่าง 2 ทาง: ก๊อป prompt ไปถาม AI เอง (ฟรี) แล้ววางคำตอบ/อัปไฟล์  หรือ  ให้ AI ในระบบร่างเลย (มีค่าใช้จ่ายเล็กน้อย)
  *   3) ตรวจ (ใช้ร่วมกันทั้งสองทาง) → ลงปฏิทินเป็นร่าง · ย้อนทั้งชุดได้ทันทีหลังลง
  * ตัวคิดทั้งหมดอยู่ที่ lib/marketing/mass-plan · บันทึกผ่าน /api/marketing/content-plan/mass · ไม่ทับคอนเทนต์เดิมเด็ดขาด
@@ -22,7 +23,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
 import { labelName } from "@/lib/marketing/sku-list";
 import { copyText } from "@/components/copy-button";
-import { AiModeSwitch, useAiPrompt } from "@/components/ai-prompt-mode";
+import { AiModeSwitch, AiPromptDialog, useAiPrompt } from "@/components/ai-prompt-mode";
 import { isContentTrialOn } from "./trial/gate";
 import { renderPrompt, type PromptVars } from "@/lib/subtask-prompt";
 import { usePushToast, useToast } from "@/components/toast";
@@ -43,13 +44,14 @@ import {
 } from "@/lib/marketing/mass-plan";
 import { activeLinks, pieceUnits, undoPlan, type PlanPieces } from "@/lib/marketing/mass-links";
 import { activePieces, askedPieces, findPiece, pieceForRule, pieceFormat, pieceName, piecePostType, type MassRecipe } from "@/lib/marketing/mass-pieces";
+import { IDEA_BATCH, IDEA_MAX_SLOTS, NO_IDEAS, addIdeas, attachFixed, clearUnused, fixedPosts, ideaPool, optionsOf, patchSlot, restoreIdeas, slotDone, slotFilled, spreadSlots, SLOT_MAX_PRODUCTS, type DaySlot, type IdeaAsk, type IdeaProduct, type MassIdeas } from "@/lib/marketing/mass-ideas";
 import { readDraftData, type MassDraftData } from "@/lib/marketing/mass-drafts";
 import { PROMO_ROLES, PROMO_ROLE_META, type PromoRole } from "@/lib/marketing/promo-picks";
 import { NumberStepper } from "./promo/number-stepper";
 import { joinPostTypes } from "@/lib/creative-tasks";
 import {
   getMassDraft, listMassDrafts, listPlanRecurring, type PlanOccurrence, type PlanRule,
-  addContentAttachment, aiMassPlan, bulkDeleteContent, defaultHashtags, getBrandMonthlyTargets, getBrandProfile, getCaptionConfig, getRecommendedTimes, massImportContent, resolvePrompt,
+  addContentAttachment, aiMassIdeas, massIdeasPrompt, aiMassPlan, type AiMassPlanInput, type MassIdeaAnswer, bulkDeleteContent, defaultHashtags, getBrandMonthlyTargets, getBrandProfile, getCaptionConfig, getRecommendedTimes, massImportContent, resolvePrompt,
   saveBrandMonthlyTargets,
   type BrandOption, type CaptionConfig, type ContentItem, type MassImportResult, type PlatformSettings, type RecommendedTimes,
 } from "../data";
@@ -59,7 +61,10 @@ import { brandProfileFilled, brandProfileLines, type BrandProfile } from "@/lib/
 import { platformMeta, type PlatformOpt } from "../use-options";
 import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
 import { useMassPlanPhotos } from "./mass-plan-photos";
-import { MassPlanOverview } from "./mass-plan-overview";
+import { MassPlanOverview, type OverviewUnit } from "./mass-plan-overview";
+import { MassDayDetail, dayTitle, type MassDayDetailProps } from "./mass-day-detail";
+import { useEscLayer } from "@/components/modal/esc-layer";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { MassReviewBoard, useMassPhotoUpload } from "./mass-plan-review-board";
 import { MassPiecePicker, MassRecipeBar, usePieceTypes } from "./mass-pieces";
 import { DraftStatus, MassDraftsModal, useMassDraft } from "./mass-drafts";
@@ -233,11 +238,14 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     catalogRef.current = j.data;
     return j.data;
   }, [t]);
-  const addProducts = async (ids: string[]) => {
+  const fromCatalog = (ids: string[]): MassProduct[] => {
     const cat = catalogRef.current;
     const labelOf = (id: string | null) => { const l = cat?.labels.find((x) => x.id === id); return l ? labelName(l) : null; };
-    const picked = ids.map((id) => cat?.items.find((it) => it.parent_sku_id === id)).filter((it): it is NonNullable<typeof it> => !!it?.code)
+    return ids.map((id) => cat?.items.find((it) => it.parent_sku_id === id)).filter((it): it is NonNullable<typeof it> => !!it?.code)
       .map((it) => ({ id: it.parent_sku_id, code: it.code, name: it.name, label: labelOf(it.label_id) }));
+  };
+  const addProducts = async (ids: string[]) => {
+    const picked = fromCatalog(ids);
     const next = [...products, ...picked.filter((x) => !products.some((y) => y.id === x.id))];
     if (next.length > MASS_MAX_PRODUCTS) pushToast("warning", t(`เลือกได้ไม่เกิน ${MASS_MAX_PRODUCTS} รุ่นต่อครั้ง — ตัดส่วนเกินออก`, `Max ${MASS_MAX_PRODUCTS} models — extra ones dropped`));
     setProducts(next.slice(0, MASS_MAX_PRODUCTS));
@@ -417,8 +425,21 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   };
   const ctxKey = `${brandId}|${start < today ? today : start}|${end}|${MASS_CONTEXT_SOURCES.filter((s0) => srcSel.has(s0)).join(",")}`;
   const ctxReady = ctxData?.key === ctxKey;
+  // ── รายละเอียดของวัน: โพสต์ไหนตกวันไหน + ไอเดีย/รูปอ้างอิง/สินค้าที่เลือก (lib/marketing/mass-ideas) ──
+  const [ideas, setIdeas] = useState<MassIdeas>(NO_IDEAS);
+  const [openDay, setOpenDay] = useState<string | null>(null);
+  const [skuSlot, setSkuSlot] = useState<string | null>(null);   // เลือกสินค้าให้โพสต์ของวันนี้
+  const units: (OverviewUnit & { ids: string[] })[] = useMemo(() => pieceUnits(asked, links).map((u) => ({
+    id: u.id, ids: u.pieces.map((x) => x.id), kind: u.pieces[0].kind, platforms: u.pieces.map((x) => x.platform),
+    count: planOk ? countForPlan(u.pieces[0].freq, planStart, end, { days: skipDays, mode: skipMode }) : 0,
+  })), [asked, links, planOk, planStart, end, skipDays, skipMode]);
+  const slots = useMemo(() => (planOk && daysInRange(planStart, end) <= 62 ? spreadSlots(units, openDays(planStart, end, skipDays), ideas.slots, { start: planStart, end }) : []), [units, planOk, planStart, end, skipDays, ideas.slots]);
+  const fixed = useMemo(() => fixedPosts(ideas, slots, units), [ideas, slots, units]);
+  const hasIdeas = ideas.ideas.length > 0 || ideas.slots.some(slotFilled);
+  /** สินค้าทั้งแผน + ที่เลือกเฉพาะวัน (ไว้จับรหัส/โชว์ชื่อในหน้าตรวจ) */
+  const allProducts = useMemo(() => [...products, ...fixed.flatMap((f) => f.products).filter((x, i, l) => !products.some((y) => y.id === x.id) && l.findIndex((y) => y.id === x.id) === i)], [products, fixed]);
   const brief: MassPlanBrief = {
-    brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), pieces: asked, share, links: linked, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
+    fixed, brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), pieces: asked, share, links: linked, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
     campaign, specialDays, skipDays: [...skipDays], skipMode, recommendedTimes: recTimesText, tone: resolvePrompt(capCfg, brandId || null), extra,
     brandProfile: brandProfileLines(card?.profile, { highlights: card?.highlights }),
     trends: chosenTrends.map(toMassTrend),
@@ -434,7 +455,6 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const planCounts = chosen.map((p) => platCount(p.code));
   const planTotal = planCounts.reduce((a, b) => a + b, 0);
   const production = planOk ? briefProduction(brief, planStart, end) : { min: 0, max: 0 };
-  const units = pieceUnits(asked, links).map((u) => ({ id: u.id, kind: u.pieces[0].kind, platforms: u.pieces.map((x) => x.platform), count: pieceCount(u.pieces[0].freq) }));
 
   /** ติ๊ก "จำชุดนี้" → แทนที่เป้ารายเดือนทั่วไปของแบรนด์ (ทำเบื้องหลังตอนกดไปขั้นถัดไป · ไม่ขวางการร่าง) */
   const rememberIfAsked = () => {
@@ -542,14 +562,17 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         if (tm) batch.set(d, [...(batch.get(d) ?? []), { id: `new:${d}:${tm}`, time: tm }]);
         return tm;
       },
-      products, photos: sheetPhotos,
+      products: allProducts, photos: sheetPhotos,
     });
+    const usual = recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00";
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
-    const slots = trendSlotPosts(g.posts, { start: start < today ? today : start, end, todayKey: today, skipDays, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
-    const fresh = newProductSlotPosts([...g.posts, ...slots], { start: start < today ? today : start, end, count: newSlots, skipDays, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("สินค้าใหม่ (ใส่รหัสทีหลัง)", "New product (add code later)") });
-    const fixed = recurOn.map((o) => recurringPost({ ruleId: o.recurring_id, date: o.campaign_date, name: o.name, note: o.note, pieces: o.pieces }));
+    // ไอเดียที่เลือกไว้รายวัน → หัวข้อ บรีฟ รูปอ้างอิง และสินค้าตามไปกับใบที่ตรงกัน
+    const drafted = fixed.length ? attachFixed(g.posts, fixed, { platformOf: (id) => findPiece(pieceTypes, id)?.platform ?? null, isStory: (id) => findPiece(pieceTypes, id)?.kind === "story", time: usual }).map((p) => checkPost(p, checkCtx)) : g.posts;
+    const trendPosts = trendSlotPosts(drafted, { start: start < today ? today : start, end, todayKey: today, skipDays, perWeek: trendSlots, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("ช่องเทรนด์ (เลือกเทรนด์ใส่ทีหลัง)", "Trend slot (pick a trend later)") });
+    const fresh = newProductSlotPosts([...drafted, ...trendPosts], { start: start < today ? today : start, end, count: newSlots, skipDays, platforms: chosen.map((p) => p.code), time: recTimes[String(weekdayOf(today))]?.[0]?.time ?? "19:00", title: t("สินค้าใหม่ (ใส่รหัสทีหลัง)", "New product (add code later)") });
+    const regular = recurOn.map((o) => recurringPost({ ruleId: o.recurring_id, date: o.campaign_date, name: o.name, note: o.note, pieces: o.pieces }));
     const before = posts;
-    setPosts([...g.posts, ...[...slots, ...fresh, ...fixed].map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors);
+    setPosts([...drafted, ...[...trendPosts, ...fresh, ...regular].map((s0) => checkPost(s0, checkCtx))]); setRowErrors(g.errors);
     if (before.length) toastApi.undo(t(`ร่างใหม่แทน ${before.length} ใบเดิมแล้ว`, `Replaced ${before.length} earlier posts`), () => setPosts(before), { ms: 10000 }); setExpanded(new Set()); setDraftErr(null); setStep("review");
     return true;
   };
@@ -567,6 +590,74 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     } catch (e) { setDraftErr(t("อ่านไฟล์ไม่สำเร็จ: ", "Could not read file: ") + (e as Error).message); }
     finally { if (fileRef.current) fileRef.current.value = ""; }
   };
+  const aiInput = (): AiMassPlanInput => ({
+    brand_id: brandId, start: planStart, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, pieces: Object.fromEntries(asked.map((x) => [x.id, x.freq])), share, links: linked, platforms: chosen.map((p) => p.code),
+    sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), product_roles: Object.fromEntries(products.flatMap((x) => (x.role ? [[x.id, x.role]] : []))), trend_ids: chosenTrends.map((x) => x.id as string),
+    pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
+  });
+
+  // ── AI หาไอเดียรายวัน: ทั้งช่วง (เฉพาะโพสต์ที่ยังไม่มีไอเดีย) หรือเฉพาะวัน · ไม่ลงปฏิทิน ──
+  const [ideaBusy, setIdeaBusy] = useState(false);
+  const [ideaAsk, setIdeaAsk] = useState<{ slots: DaySlot[]; input: AiMassPlanInput & { asks: IdeaAsk[]; taken: string[] } } | null>(null);   // ป๊อปขอ prompt
+  const ideaCost = useAiCostNotice("ai.mass_plan");
+  const planKey = useRef(""); planKey.current = brandId;
+  const noIdea = slots.filter((s) => !slotDone(s.plan) && !optionsOf(ideas, s.key).length);
+  const askSlots = noIdea.slice(0, IDEA_MAX_SLOTS);
+  const poolCount = ideaPool(ideas, slots).length;
+  const ideaInput = (want: DaySlot[]) => {
+    const keys = new Set(want.map((s) => s.key));
+    const asks = want.map((s): IdeaAsk => ({
+      key: s.key, date: s.date, label: (units.find((u) => u.id === s.unit)?.ids ?? []).map((id) => findPiece(pieceTypes, id)).filter((x): x is NonNullable<typeof x> => !!x).map((x) => `${labelOf(x.platform)} ${x.name}`).join(" + "),
+      products: s.plan?.products ?? [], note: s.plan?.note ?? "", avoid: optionsOf(ideas, s.key).map((x) => x.title),
+    }));
+    return { ...aiInput(), fixed: [], asks, taken: [...new Set([...slots.filter((s) => !keys.has(s.key)).map((s) => s.plan?.title.trim() ?? ""), ...ideas.ideas.map((x) => x.title)])].filter(Boolean) };
+  };
+  const takeIdeas = (want: DaySlot[], r: MassIdeaAnswer) => {
+    setIdeas((cur) => addIdeas(cur, want, r.ideas, () => crypto.randomUUID().slice(0, 13)));
+    if (r.missing) pushToast("warning", t(`ยังไม่ได้ไอเดียอีก ${r.missing} โพสต์ — กดอีกครั้ง ระบบทำต่อเฉพาะที่ขาด`, `${r.missing} posts still need ideas — press again to continue`));
+    r.warnings.forEach((w) => pushToast("warning", w));
+    return t(`ได้ไอเดียใหม่ ${r.ideas.length} แบบ — กดวันในปฏิทินเพื่อเลือก`, `${r.ideas.length} new ideas — click a day to choose`);
+  };
+  const askIdeas = async (want: DaySlot[], viaPrompt: boolean) => {
+    if (ideaBusy || !want.length || !validateSetup()) return;
+    const input = ideaInput(want);
+    if (viaPrompt) { setIdeaAsk({ slots: want, input }); return; }
+    setIdeaBusy(true);
+    try {
+      const r = await aiMassIdeas(input);
+      if (planKey.current !== brandId) return;   // เปลี่ยนแบรนด์ระหว่างรอ = ไม่เอาไอเดียของแบรนด์เดิมมาปน
+      const msg = takeIdeas(want, r);
+      if (!r.calls || !(await ideaCost.notify(r.calls, msg))) pushToast("success", msg);
+    } catch (e) { pushToast("error", (e as Error).message); }
+    finally { setIdeaBusy(false); }
+  };
+  const desk = useMediaQuery("(min-width: 1024px)");
+  const dayOpen = step === "setup" && planOk && !!openDay && openDay >= planStart && openDay <= end ? openDay : null;
+  const setupRef = useRef<HTMLDivElement>(null);
+  const scrollBack = useRef<{ el: HTMLElement; top: number } | null>(null);
+  const showDay = (d: string) => {
+    if (!dayOpen && desk) {   // จำตำแหน่งเลื่อนของช่องตั้งค่า ปิดแผงแล้วกลับที่เดิม
+      let el = setupRef.current?.parentElement ?? null;
+      while (el && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+      scrollBack.current = el ? { el, top: el.scrollTop } : null;
+    }
+    setOpenDay((cur) => (cur === d && desk ? null : d));
+  };
+  useEffect(() => { if (!dayOpen && scrollBack.current) { const s = scrollBack.current; scrollBack.current = null; s.el.scrollTop = s.top; } }, [dayOpen]);
+  useEscLayer(!!dayOpen && desk, () => setOpenDay(null));
+  const dayProps: MassDayDetailProps | null = dayOpen ? {
+    date: dayOpen, slots, units, ideas, onIdeas: setIdeas, skipped: skipDays.has(dayOpen), onRestoreDay: () => toggleSkip([dayOpen], false),
+    special: specialDays.find((d) => d.date === dayOpen)?.label, existing: existing.filter((x) => x.date === dayOpen).map((x) => x.title), labelOf, products, canPickSku: canPickSku && !!brandId,
+    onPickSku: (key) => { setSkuSlot(key); setSkuOpen(true); }, aiReady, busy: ideaBusy, onAsk: (want, viaPrompt) => void askIdeas(want, viaPrompt),
+  } : null;
+  const stepDay = (n: number) => { if (dayOpen) { const d = addDaysKey(dayOpen, n); if (d >= planStart && d <= end) setOpenDay(d); } };
+  const dayNav = dayOpen && (
+    <span className="inline-flex gap-1">
+      <button type="button" onClick={() => stepDay(-1)} disabled={dayOpen <= planStart} aria-label={t("วันก่อนหน้า", "Previous day")} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:chevron-left" /></button>
+      <button type="button" onClick={() => stepDay(1)} disabled={dayOpen >= end} aria-label={t("วันถัดไป", "Next day")} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:chevron-right" /></button>
+    </span>
+  );
+
   const runAi = async () => {
     if (!validateSetup()) return;
     if (planTotal > MASS_AI_MAX_ROWS) {
@@ -576,11 +667,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     rememberIfAsked();
     setAiBusy(true); setSetupErr(null);
     try {
-      const r = await aiMassPlan({
-        brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, pieces: Object.fromEntries(asked.map((x) => [x.id, x.freq])), share, links: linked, platforms: chosen.map((p) => p.code),
-        sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), product_roles: Object.fromEntries(products.flatMap((x) => (x.role ? [[x.id, x.role]] : []))), trend_ids: chosenTrends.map((x) => x.id as string),
-        pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
-      });
+      const r = await aiMassPlan({ ...aiInput(), fixed: fixed.map(({ images: _i, links: _l, ...f }) => { void _i; void _l; return f; }) });
       setAiNote({ model: r.model, warnings: r.warnings });
       if (!review(r.rows)) setStep("draft");
     } catch (e) { setSetupErr((e as Error).message); }
@@ -649,7 +736,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
           brief: massPostBrief(p, labelOf, pieceTypes),
           post_type: joinPostTypes([...new Set(p.captions.map((c) => { const x = findPiece(pieceTypes, c.piece); return x ? piecePostType(x.kind) : null; }).filter((x): x is string => !!x))]),
           recurring: p.recurring,
-          parent_sku_ids: p.productIds,
+          parent_sku_ids: p.productIds, ref_image_keys: p.refImages ?? [], ref_links: p.refLinks ?? [],
           // ประเภทที่เลือก → รูปแบบโพสต์จริง · ไม่ได้เลือกประเภท = ค่าประจำของแบรนด์
           platform_formats: Object.fromEntries(p.captions.flatMap((c) => { const x = findPiece(pieceTypes, c.piece); const v = x ? pieceFormat(x) : fmt[c.platform]; return v ? [[c.platform, v]] : []; })),
           captions: p.captions.map((c) => ({ platform: c.platform, caption: c.caption, hashtags: c.hashtags })),
@@ -706,14 +793,14 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const finished = step === "done" && !posts.length && !!result?.created;
   const snap = useMemo(() => {
     const data: MassDraftData = {
-      v: 1, step: draftStep, start, end, pieces, share, links, skip: [...skipSel].sort(), skipMode, recurOff: [...recurOff], pillars: [...selPillars], campaign, extra,
+      v: 1, step: draftStep, start, end, pieces, share, links, ideas, skip: [...skipSel].sort(), skipMode, recurOff: [...recurOff], pillars: [...selPillars], campaign, extra,
       products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors,
     };
     const live = posts.filter((p) => !p.blocked);
     return { name: draftTitle.trim() || autoName, brand_id: brandId || null, data, post_count: live.length, ready_count: live.filter((p) => photosReady(p, pieceTypes)).length, status: finished ? "done" as const : "open" as const };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStep, start, end, pieces, share, links, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
-  const draft = useMassDraft(snap, posts.length > 0);
+  }, [draftStep, start, end, pieces, share, links, ideas, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
+  const draft = useMassDraft(snap, posts.length > 0 || hasIdeas);
   useEffect(() => { if (open) listMassDrafts().then((l) => setOpenDrafts(l.filter((r) => !r.deleted_at && r.status === "open").length)).catch(() => {}); }, [open, draftsOpen, draft.id]);
   const openDraft = async (id: string) => {
     if (draft.id && draft.pending && draft.state !== "conflict" && !(await draft.save())) { pushToast("error", t("ดราฟต์ปัจจุบันยังเซฟไม่ได้ — ลองใหม่ก่อนเปิดแผนอื่น", "The current draft isn't saved — retry first")); return; }
@@ -722,7 +809,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       if (!d) throw new Error(t("ดราฟต์นี้อ่านไม่ได้", "This draft can't be read"));
       const b = full.brand_id && brands.some((x) => x.id === full.brand_id) ? full.brand_id : brandId;
       const had = items.filter((c) => c.brand_id === b && !c.is_template && c.status !== "cancelled" && c.scheduled_at).map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] }));
-      setBrandId(b); setStart(d.start); setEnd(d.end); setPieces(d.pieces); setShare(d.share); setLinks(d.links); setSkipSel(new Set(d.skip)); setSkipMode(d.skipMode); setRecurOff(new Set(d.recurOff));
+      setBrandId(b); setStart(d.start); setEnd(d.end); setPieces(d.pieces); setShare(d.share); setLinks(d.links); setIdeas(d.ideas); setOpenDay(null); setSkipSel(new Set(d.skip)); setSkipMode(d.skipMode); setRecurOff(new Set(d.recurOff));
       setSelPillars(new Set(d.pillars)); setCampaign(d.campaign); setExtra(d.extra); setProducts(d.products); setTrendSlots(d.trendSlots); setNewSlots(d.newSlots); setPaste(d.paste); setSheetPhotos(d.sheetPhotos); setRowErrors(d.rowErrors);
       setPosts(d.posts.map((p) => checkPost(p, { ...checkCtx, existing: had, skipDays: new Set(d.skip) })));   // ตรวจวันชน/วันผ่านใหม่กับปฏิทินวันนี้
       setDraftTitle(full.name); setResult(null); setBatch([]); setAiNote(null); setDraftErr(null); setSetupErr(null); setPhotoErr(null);
@@ -732,10 +819,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   };
   const saveDraft = async () => { if (await draft.save()) pushToast("success", t("เซฟดราฟต์แล้ว — เปิดต่อได้จากปุ่ม แผนที่ทำค้าง", "Draft saved — reopen it from Plans in progress")); };
   /** ปิดหน้า: มีดราฟต์อยู่แล้ว = เซฟของล่าสุดให้ก่อน */
-  const close = () => { if (draft.pending && (draft.id || posts.length) && draft.state !== "conflict" && draft.state !== "not_ready") void draft.save().then((ok) => { if (!ok) pushToast("error", t("เซฟดราฟต์ล่าสุดไม่สำเร็จ", "The latest draft changes weren't saved")); }); onClose(); };
+  const close = () => { if (draft.pending && (draft.id || posts.length || hasIdeas) && draft.state !== "conflict" && draft.state !== "not_ready") void draft.save().then((ok) => { if (!ok) pushToast("error", t("เซฟดราฟต์ล่าสุดไม่สำเร็จ", "The latest draft changes weren't saved")); }); onClose(); };
 
   const draftSafe = !!draft.id && draft.state !== "conflict" && draft.state !== "error" && draft.state !== "not_ready";
-  const dirty = (step === "photos" && photos.dirty) || (step !== "photos" && !draftSafe && (posts.length > 0 || (step !== "done" && paste.trim() !== "")));
+  const dirty = (step === "photos" && photos.dirty) || (step !== "photos" && !draftSafe && (posts.length > 0 || hasIdeas || (step !== "done" && paste.trim() !== "")));
 
   // ── ตารางตรวจ (MiniTable กลาง: ค้นหา/เรียง/ติ๊ก) ──
   const columns: MiniColumn<MassPost>[] = [
@@ -755,7 +842,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
           <input value={p.title} onChange={(e) => updatePost(p.key, { title: e.target.value }, true)} className="h-8 w-full rounded border border-slate-200 px-2 text-sm font-medium" aria-label={t("หัวข้อ", "Title")} />
           <div className="mt-1 text-xs text-slate-500 truncate">
             {p.pillarId ? pillars.find((x) => x.id === p.pillarId)?.name : <span className="text-slate-400">{t("ไม่ระบุแนว", "No pillar")}</span>}
-            {p.productIds.length > 0 && <span className="text-emerald-700"> · {t("สินค้า", "Products")}: {p.productIds.map((id) => products.find((x) => x.id === id)?.code ?? "").filter(Boolean).join(", ")}</span>}
+            {p.productIds.length > 0 && <span className="text-emerald-700"> · {t("สินค้า", "Products")}: {p.productIds.map((id) => allProducts.find((x) => x.id === id)?.code ?? "").filter(Boolean).join(", ")}</span>}
             {p.trend && <span className="text-amber-700"> · <Icon name="hot" /> {p.trend}</span>}
             {briefFromCaptions(p.captions, labelOf) && <span className="text-slate-400"> · {briefFromCaptions(p.captions, labelOf)?.replace(/\n/g, " · ")}</span>}
           </div>
@@ -848,9 +935,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
           className={`h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg ${aiReady ? "text-slate-700 border border-slate-200 hover:bg-slate-50" : "text-white bg-violet-600 hover:bg-violet-700"}`}>
           <Icon name="list" /> {t("ขอ prompt ไปถาม AI เอง (ฟรี)", "Get prompt for your own AI (free)")}
         </button>
+        {aiReady && chosen.length > 0 && <AiPriceTag k="ai.mass_plan" times={1 + chosen.length} />}
         {aiReady && <button onClick={runAi} disabled={aiBusy}
           className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">
-          <Icon name="ai" /> {aiBusy ? t("AI กำลังวางแผน…", "AI is planning…") : t("ให้ AI ในระบบร่างเลย", "Let AI draft it")}
+          <Icon value="i:robot" /> {aiBusy ? t("AI กำลังวางแผน…", "AI is planning…") : t("ให้ AI ในระบบร่างเลย", "Let AI draft it")}
         </button>}
       </>}
       {step === "draft" && <>
@@ -915,7 +1003,16 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         {step === "photos" && photos.body}
         {step === "setup" && (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-          <div className="min-w-0 space-y-4">
+          {dayProps && desk && (
+            <div className="min-w-0 space-y-3">
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setOpenDay(null)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="back" /> {t("กลับไปตั้งค่าแผน", "Back to plan settings")}</button>
+                <h3 className="min-w-0 flex-1 truncate text-base font-semibold text-slate-800">{dayTitle(dayProps.date)}</h3>{dayNav}
+              </div>
+              <MassDayDetail {...dayProps} />
+            </div>
+          )}
+          <div ref={setupRef} className={`min-w-0 space-y-4 ${dayProps && desk ? "hidden" : ""}`}>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-500">{t("แบรนด์", "Brand")}</span>
@@ -953,7 +1050,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   <span className="text-xs font-medium text-slate-600">{t("วันที่ไม่ลง", "Days to skip")}</span>
                   <span className="text-[11px] text-slate-500">{skipDays.size
                     ? t(`ข้าม ${skipDays.size} วัน · เหลือลงได้ ${openCount} วัน`, `${skipDays.size} skipped · ${openCount} days left`)
-                    : t("กดวันในปฏิทินภาพรวมเพื่อข้าม", "Click days in the preview calendar to skip them")}</span>
+                    : desk ? t("คลิกขวาที่วันในปฏิทินภาพรวม แล้วเลือกไม่ลง", "Right-click a day in the preview calendar, then Skip") : t("กดค้างที่วันในปฏิทินภาพรวม แล้วเลือกไม่ลง", "Long-press a day in the preview calendar, then Skip")}</span>
                   <div className="ml-auto flex flex-wrap items-center gap-1.5">
                     <button type="button" onClick={() => overviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 lg:hidden">{t("เลือกในปฏิทิน", "Pick on calendar")}</button>
                     <button type="button" onClick={() => void skipHolidays()} disabled={holBusy} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">{holBusy ? t("กำลังโหลด…", "Loading…") : t("ข้ามวันหยุดบริษัท", "Skip company holidays")}</button>
@@ -1176,7 +1273,22 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             {setupErr && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{setupErr}</div>}
           </div>
           <div ref={overviewRef} className="min-w-0 scroll-mt-2 lg:sticky lg:top-0 lg:self-start">
-            <MassPlanOverview units={units} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip}
+            {chosen.length > 0 && planOk && (
+              <div className="mb-2 space-y-1.5 rounded-xl border border-violet-200 bg-violet-50/50 p-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => void askIdeas(askSlots, !aiReady)} disabled={ideaBusy || !askSlots.length}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50">
+                    <Icon value="i:robot" /> {ideaBusy ? t("AI กำลังหาไอเดีย…", "AI is finding ideas…") : !askSlots.length ? t("มีไอเดียครบแล้ว", "Every post has ideas") : aiReady ? t(`ให้ AI หาไอเดีย ${askSlots.length} โพสต์`, `AI ideas for ${askSlots.length} posts`) : t("ขอ prompt หาไอเดีย (ฟรี)", "Get an idea prompt (free)")}
+                  </button>
+                  {aiReady && askSlots.length > 0 && <AiPriceTag k="ai.mass_plan" times={Math.ceil(askSlots.length / IDEA_BATCH)} />}
+                  {aiReady && askSlots.length > 0 && <button type="button" onClick={() => void askIdeas(askSlots, true)} disabled={ideaBusy} className="h-8 px-1 text-xs text-violet-700 hover:underline disabled:opacity-50">{t("หรือขอ prompt ฟรี", "or a free prompt")}</button>}
+                </div>
+                <div className="text-[11px] text-slate-600">{ideaBusy ? t("อ่านยอดขาย ของค้าง เทรนด์ วันสำคัญ และโพสต์เดิม แล้วคิดให้โพสต์ละ 3 แบบ · ราว 1 นาที", "Reading sales, slow stock, trends, key dates and past posts — 3 ideas per post, about a minute")
+                  : hasIdeas ? <>{t(`เลือกเรื่องแล้ว ${slots.filter((s) => slotDone(s.plan)).length}/${slots.length} โพสต์`, `${slots.filter((s) => slotDone(s.plan)).length}/${slots.length} posts chosen`)}{poolCount > 0 && <> · {t(`ไอเดียที่ยังไม่ใช้ ${poolCount}`, `${poolCount} unused ideas`)} <button type="button" className="text-violet-700 hover:underline" onClick={() => { const before = ideas; setIdeas(clearUnused); toastApi.undo(t(`ล้างไอเดียที่ไม่ใช้ ${poolCount} อันแล้ว`, `Cleared ${poolCount} unused ideas`), () => setIdeas((cur) => restoreIdeas(cur, before))); }}>{t("ล้างที่ไม่ใช้", "Clear unused")}</button></>}</>
+                  : t("AI ดูสินค้าขายดี ของค้าง เทรนด์ วันสำคัญ แล้วเสนอโพสต์ละ 3 แบบ เรากดวันเพื่อเลือกเอง", "The AI checks best sellers, slow stock, trends and key dates, then offers 3 ideas per post for you to choose")}{noIdea.length > IDEA_MAX_SLOTS && <> · {t(`ครั้งละไม่เกิน ${IDEA_MAX_SLOTS} โพสต์ กดซ้ำเพื่อทำต่อ`, `up to ${IDEA_MAX_SLOTS} posts per press`)}</>}</div>
+              </div>
+            )}
+            <MassPlanOverview units={units} slots={slots} ideas={ideas} openDay={dayOpen} onOpenDay={showDay} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip}
               plats={chosen.map((p) => ({ code: p.code, label: p.label, count: platCount(p.code) }))}
               existingDates={existing.map((x) => x.date).filter((d): d is string => !!d)} specialDays={specialDays} production={production} />
           </div>
@@ -1342,7 +1454,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             </div>
             {reviewView === "photos" && <MassPhotoBoard posts={posts} types={pieceTypes} labelOf={labelOf} up={photoUp} onPatch={updatePost} onPiece={setPiece} onRemove={removePost} />}
             {reviewView === "calendar" && (
-              <MassReviewBoard types={pieceTypes} up={photoUp} onPiece={setPiece} onRemove={removePost} posts={posts} pillars={pillars} products={products} labelOf={labelOf}
+              <MassReviewBoard types={pieceTypes} up={photoUp} onPiece={setPiece} onRemove={removePost} posts={posts} pillars={pillars} products={allProducts} labelOf={labelOf}
                 trends={(chosenTrends.length ? chosenTrends : trendOptions).map((r) => ({ title: r.title.trim(), summary: r.summary ?? null }))}
                 onPatch={(key, patch, recheck) => updatePost(key, patch, recheck)} skipDays={skipDays} onMoveOffSkip={moveOffSkip}
                 onPickProducts={(key) => { setSkuTarget(key); setSkuOpen(true); }} />
@@ -1430,15 +1542,34 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       </ERPModal>
       {draftsOpen && <MassDraftsModal onClose={() => setDraftsOpen(false)} onOpen={(id) => void openDraft(id)} currentId={draft.id} brandName={(id) => brands.find((b) => b.id === id)?.name ?? ""}
         onRemoved={(id) => { if (id === draft.id) draft.attach(null); }} onRenamed={(r) => { if (r.id === draft.id) { setDraftTitle(r.name); draft.rebase(r.rev); } }} />}
+      {dayProps && !desk && (
+        <ERPModal open onClose={() => setOpenDay(null)} size="lg" title={dayTitle(dayProps.date)}
+          footer={<div className="flex w-full items-center gap-2"><button type="button" onClick={() => setOpenDay(null)} className="h-10 flex-1 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white">{t("กลับปฏิทิน", "Back to calendar")}</button>{dayNav}</div>}>
+          <MassDayDetail {...dayProps} />
+        </ERPModal>
+      )}
+      {ideaAsk && (
+        <AiPromptDialog ai={aiPrompt} open title={t("ขอ prompt หาไอเดีย", "Idea prompt")} onClose={() => setIdeaAsk(null)}
+          description={t("ฟรี — คัดลอกไปถาม ChatGPT / Gemini แล้ววางคำตอบกลับ ไอเดียจะเข้าแต่ละวันให้เลือก", "Free — copy it to ChatGPT / Gemini, paste the answer back, and the ideas land on each day")}
+          load={async () => ({ prompt: wrapPrompt(await massIdeasPrompt(ideaAsk.input)) })}
+          onText={async (text) => { try { pushToast("success", takeIdeas(ideaAsk.slots, await aiMassIdeas(ideaAsk.input, text))); } catch (e) { return (e as Error).message; } }} />
+      )}
       {skuOpen && (
-        <MarketingSkuPickerModal open onClose={() => { setSkuOpen(false); setSkuTarget(null); }}
-          title={t("เลือกสินค้าที่จะดันช่วงนี้", "Pick products to push")}
+        <MarketingSkuPickerModal open onClose={() => { setSkuOpen(false); setSkuTarget(null); setSkuSlot(null); }}
+          title={skuSlot ? t("เลือกสินค้าของโพสต์นี้", "Pick products for this post") : t("เลือกสินค้าที่จะดันช่วงนี้", "Pick products to push")}
           description={t("ติ๊กได้หลายรุ่น (จำข้ามแท็บ/ข้ามหน้า) แล้วกดยืนยันทีเดียว · AI จะวางโพสต์ให้ครอบคลุมรุ่นที่เลือก", "Tick models, then confirm once · the AI spreads posts across them")}
-          load={loadCatalog} takenIds={products.map((x) => x.id)} startBrandId={brandId || null}
+          load={loadCatalog} takenIds={(skuSlot ? slots.find((s) => s.key === skuSlot)?.plan?.products ?? [] : products).map((x) => x.id)} startBrandId={brandId || null}
           taken={{ badge: t("เลือกแล้ว", "Picked"), short: t("เลือกแล้ว", "Picked"), hide: t("ซ่อนที่เลือกแล้ว", "Hide picked"), row: t("✓ เลือกแล้ว", "✓ Picked") }}
           warn={{ label: /out\s*of\s*stock/i, note: t("รุ่นนี้ติดป้าย Out Of Stock — ยังเลือกได้ แต่อาจไม่ควรดัน", "Marked Out Of Stock") }}
           confirmText={(n) => (n ? t(`ใช้ ${n} รุ่นนี้`, `Use ${n} models`) : t("เลือกรุ่น", "Pick models"))}
           onConfirm={async (ids) => {
+            const slot = skuSlot ? slots.find((s) => s.key === skuSlot) : null;
+            if (slot) {
+              const add: IdeaProduct[] = fromCatalog(ids).map(({ id, code, name }) => ({ id, code, name })), cur = slot.plan?.products ?? [];
+              if (cur.length + add.length > SLOT_MAX_PRODUCTS) pushToast("warning", t(`เลือกได้ไม่เกิน ${SLOT_MAX_PRODUCTS} รุ่นต่อโพสต์ — ตัดส่วนเกินออก`, `Max ${SLOT_MAX_PRODUCTS} models per post — extra ones dropped`));
+              setIdeas((m) => patchSlot(m, slot, { products: [...cur, ...add].slice(0, SLOT_MAX_PRODUCTS) })); setSkuSlot(null);
+              return;
+            }
             await addProducts(ids);
             if (skuTarget) setPosts((list) => list.map((p) => (p.key === skuTarget ? { ...p, productIds: [...new Set([...p.productIds, ...ids])] } : p)));
             setSkuTarget(null);

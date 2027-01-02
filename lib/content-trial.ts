@@ -15,10 +15,11 @@ import { captionOptionsFormat } from "@/lib/ai-caption-prompt";
 import { isRealDate } from "@/lib/marketing/mass-plan";
 import { PIECE_TYPE_RULES, RECIPE_RULES, askedPieces, cleanLinks, cleanPieceFreqs, normalizePieceTypes, normalizeRecipes, type MassRecipe, type PieceType } from "@/lib/marketing/mass-pieces";
 import { applyDraftAction, listDrafts, type MassDraftFull } from "@/lib/marketing/mass-drafts";
+import { cleanAsks, cleanFixed, cleanRefs, type IdeaProduct } from "@/lib/marketing/mass-ideas";
 import { applyUiListAction } from "@/lib/ui-config-list";
 import { applyOverrides, type PromoRole } from "@/lib/marketing/promo-picks";
 import { sanitizeBlocks } from "@/lib/storefront-blocks";
-import { SAMPLE_TAGS, sampleCaption, sampleIdeas, sampleMassRows, sampleSeeds } from "@/lib/content-trial-samples";
+import { SAMPLE_TAGS, sampleCaption, sampleDayIdeas, sampleIdeas, sampleMassRows, sampleSeeds } from "@/lib/content-trial-samples";
 import { TRIAL_MAX_ITEMS, TRIAL_PREFIX, isTrialId, type TrialAttachment, type TrialItem, type TrialJob, type TrialState, type TrialStep, type TrialStorefront } from "@/lib/content-trial-core";
 export * from "@/lib/content-trial-core";
 
@@ -117,6 +118,7 @@ class Handler {
         case RECIPES: return method === "POST" ? this.recipes(body) : this.blocked();
         case PROMO: return method === "POST" ? this.promoRoles(body) : this.blocked();
         case "/api/ai/mass-plan": return this.aiPlan(body);
+        case "/api/ai/mass-ideas": return this.dayIdeas(body);
         case "/api/ai/plan-ideas": return this.ideas(body);
         case "/api/ai/caption-options": return this.captionOptions(body);
         case "/api/ai/caption-draft": return this.captionDraft(body);
@@ -455,7 +457,7 @@ class Handler {
       const why = !title ? "ไม่มีหัวข้อ" : !isRealDate(date) ? "วันที่ไม่ถูกต้อง" : date < today ? "วันที่ผ่านมาแล้ว" : !caps.length ? "ไม่มีแพลตฟอร์ม" : have.has(key({ scheduled_at: at, title })) ? "มีโพสต์หัวข้อนี้ในวันนี้แล้ว" : rk && this.occOf(rk) ? "รอบนี้มีคนลงโพสต์หรือสร้างงานไปแล้ว" : null;
       if (why) { skipped.push({ title, date, reason: why }); continue; }
       have.add(key({ scheduled_at: at, title }));
-      const it = this.make({ title, brand_id: body.brand_id, scheduled_at: at, status: "draft", pillar_id: p.pillar_id ?? null, brief: p.brief ?? null, platform_formats: p.platform_formats ?? {}, post_type: p.post_type ?? null, platforms: [...new Set(caps.map((c) => str(c.platform)))], captions: caps });
+      const it = this.make({ title, brand_id: body.brand_id, scheduled_at: at, status: "draft", pillar_id: p.pillar_id ?? null, brief: p.brief ?? null, ref_image_keys: cleanRefs(p.ref_image_keys, p.ref_links).images, ref_links: cleanRefs(p.ref_image_keys, p.ref_links).links, platform_formats: p.platform_formats ?? {}, post_type: p.post_type ?? null, platforms: [...new Set(caps.map((c) => str(c.platform)))], captions: caps });
       await this.labels(it, { products: strs(p.parent_sku_ids).map((x) => ({ parent_sku_id: x, sku_id: null })) });
       if (rk) this.st.occ[rk] = it.id;
       made.push(it); if (p.ref) refs.push({ ref: p.ref, id: it.id });
@@ -463,10 +465,20 @@ class Handler {
     if (made.length) this.st.steps.plan = true;
     return ok({ data: { created: made.length, ids: made.map((x) => x.id), refs, content_nos: made.map((x) => x.content_no), skipped, caption_error: null, product_error: null, product_links: made.reduce((n, x) => n + arr(x.products).length, 0) } }, true);
   }
-  private async aiPlan(body: Row): Promise<TrialAnswer> {
+  private async pickedProducts(body: Row): Promise<IdeaProduct[]> {
     const ids = strs(body.product_ids).slice(0, 30);
     const rows = ids.length ? arr((await this.deps.get(`/api/pickers/parent-skus?ids=${ids.join(",")}&limit=100`))?.data) as Row[] : [];
-    const r = sampleMassRows(body, { productCodes: rows.map((x) => str(x.code)).filter(Boolean), photos: strs(body.photo_keys).length, pieces: askedPieces(this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES)), cleanPieceFreqs(body.pieces)), links: cleanLinks(body.links) });
+    return rows.map((x) => ({ id: str(x.id), code: str(x.code), name: str(x.name) })).filter((x) => x.code);
+  }
+  /** ไอเดียรายวันตัวอย่าง ฿0 · prompt_only / answer ไม่เสียเงินและไม่บันทึก = ใช้ของจริง */
+  private async dayIdeas(body: Row): Promise<TrialAnswer> {
+    if (body.prompt_only === true || typeof body.answer === "string") return { pass: true };
+    const asks = cleanAsks(body.asks, str(body.start), str(body.end));
+    if (!asks.length) return this.no("ยังไม่มีโพสต์ให้คิดไอเดีย — ตั้งจำนวนที่จะลงก่อน", "No posts to think about yet — set the counts first", 400);
+    return ok({ ideas: sampleDayIdeas(asks, strs(body.taken), await this.pickedProducts(body)), missing: 0, calls: 0, model: "", warnings: [this.t("ไอเดียตัวอย่างจากระบบ ไม่ได้เรียก AI จริง (฿0)", "Sample ideas — no real AI call (฿0)")] });
+  }
+  private async aiPlan(body: Row): Promise<TrialAnswer> {
+    const r = sampleMassRows(body, { productCodes: (await this.pickedProducts(body)).map((x) => x.code), fixed: cleanFixed(body.fixed, str(body.start), str(body.end), () => true), photos: strs(body.photo_keys).length, pieces: askedPieces(this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES)), cleanPieceFreqs(body.pieces)), links: cleanLinks(body.links) });
     if ("error" in r) return { status: 400, body: { error: r.error } };
     return ok({ rows: r.rows, posts: r.posts, model: this.t("ตัวอย่างจากระบบ ฿0", "System sample ฿0"), warnings: r.warnings });
   }

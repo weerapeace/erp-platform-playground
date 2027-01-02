@@ -189,6 +189,9 @@ export function productionRange(counts: number[], share: boolean): { min: number
   return { min: share && counts.length > 1 ? Math.max(0, ...counts) : sum, max: sum };
 }
 
+/** โพสต์ที่ทีมกำหนดไว้แล้วจากรายละเอียดของวัน (lib/marketing/mass-ideas) — ร่างจริงต้องมีครบ · title ว่าง = ให้ AI ตั้งจากไอเดีย */
+export type FixedPost = { date: string; pieces: string[]; title: string; idea: string; products: { id: string; code: string; name: string }[]; images?: string[]; links?: { url: string; label?: string }[] };
+
 export type MassPlanBrief = {
   brandName: string; start: string; end: string;
   /** ความถี่ต่อแพลตฟอร์ม (คีย์ = code) · ไม่มี = ค่าตั้งต้นของแพลตฟอร์มนั้น */
@@ -199,6 +202,8 @@ export type MassPlanBrief = {
   share?: boolean;
   /** ประเภทที่เชื่อมเป็นโพสต์เดียวกัน (lib/marketing/mass-links) — มี = ใช้แทน share: ที่เชื่อม = ใบเดียวกัน ที่เหลือ = คนละเรื่อง */
   links?: string[][];
+  /** โพสต์ที่ทีมเลือกไอเดียไว้แล้ว */
+  fixed?: FixedPost[];
   platforms: MassPlatform[]; pillars: string[]; campaign: string;
   specialDays: SpecialDay[];
   /** วันที่ไม่ลงโพสต์ (YYYY-MM-DD ในช่วง) */
@@ -325,6 +330,11 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
   if (b.products?.length) {
     lines.push("สินค้าที่จะดันช่วงนี้ (ทีมเลือกจาก SKU การตลาด — กระจายให้ทั่ว ทุกโพสต์ควรพูดถึงอย่างน้อย 1 ตัว):",
       ...b.products.map((x) => `- รหัส ${x.code}: ${x.name}${x.label ? ` · ${x.label}` : ""}${x.intro ? ` · ${x.intro}` : ""}${x.role && PROMO_ROLE_META[x.role].ai ? ` · ${PROMO_ROLE_META[x.role].ai}` : ""}`));
+  }
+  const fixed = (b.fixed ?? []).flatMap((f) => { const mine = (b.pieces ?? []).filter((x) => f.pieces.includes(x.id) && plats.some((p) => p.code === x.platform)); return mine.length ? [{ f, mine }] : []; });
+  if (fixed.length) {
+    lines.push("โพสต์ที่ทีมเลือกไว้แล้ว (ต้องมีครบทุกข้อ ตรงวัน ตรงประเภท ใช้หัวข้อตามนี้เป๊ะ และเขียนแคปชั่นจากไอเดียนี้ · นับรวมในจำนวนด้านบน ไม่ใช่เพิ่ม):",
+      ...fixed.map(({ f, mine }) => `- ${thaiDateLabel(f.date)} · ${mine.map((x) => `${plats.find((p) => p.code === x.platform)?.label ?? x.platform} ${x.name}`).join(" + ")} · หัวข้อ: ${f.title || "(ตั้งให้จากไอเดีย)"}${f.idea ? ` · ไอเดีย: ${f.idea.replace(/\s*\n\s*/g, " / ")}` : ""}${f.products.length ? ` · สินค้า: ${f.products.map((p) => `${p.code} ${p.name}`).join(", ")}` : ""}`));
   }
   if (specialDays.length) lines.push(`วันสำคัญในช่วงนี้ (วางโพสต์ให้รับกัน): ${specialDays.map((d) => `${thaiDateLabel(d.date)} ${d.label}`).join(" · ")}`);
   if (b.recommendedTimes?.trim()) lines.push(`เวลาโพสต์ที่ใช้ประจำ: ${b.recommendedTimes.trim()}`);
@@ -532,6 +542,10 @@ export type MassPost = {
   productIds: string[];
   /** รูปที่แนบต่อโพสต์ (R2 key) — แนบเข้าคอนเทนต์หลังลงปฏิทิน */
   photos?: MassPhoto[];
+  /** ไอเดียที่เลือก/เขียนไว้ตอนวางแผน → บรีฟของคอนเทนต์ */
+  ideaNote?: string;
+  /** รูป/ลิงก์อ้างอิง (ไม่ใช่รูปที่จะลง) → ช่อง Ref ของคอนเทนต์ */
+  refImages?: string[]; refLinks?: { url: string; label?: string }[];
   /** มาจากเทมเพลตประจำ (รอบวันไหน) — ลงแล้วรอบนั้นกลายเป็นโพสต์จริง ไม่ขึ้นซ้ำ */
   recurring?: { id: string; date: string };
   /** ช่องว่างที่เว้นไว้ให้เทรนด์ (T1) — เลือกเทรนด์ใส่ทีหลังได้ในคลิกเดียว (T2) */
@@ -818,6 +832,8 @@ export type MassCreatePost = {
   platform_formats?: Record<string, string>;
   /** ประเภทคอนเทนต์ (คั่นจุลภาค) จากประเภทชิ้นงาน */
   post_type?: string | null;
+  /** รูป/ลิงก์อ้างอิงของบรีฟ */
+  ref_image_keys?: string[]; ref_links?: { url: string; label?: string }[];
   /** รอบของเทมเพลตประจำที่ใบนี้มาแทน */
   recurring?: { id: string; date: string };
   captions: { platform: string; caption: string; hashtags: string }[];
@@ -838,9 +854,9 @@ export function briefFromCaptions(captions: MassCaption[], label: (code: string)
 }
 
 /** บรีฟที่ลงคอนเทนต์ = เทรนด์ที่ใช้ (ถ้ามี) + ไอเดียรูป/คลิป */
-export function massPostBrief(p: Pick<MassPost, "trend" | "captions">, label: (code: string) => string, types: PieceType[] = []): string | null {
+export function massPostBrief(p: Pick<MassPost, "trend" | "captions" | "ideaNote">, label: (code: string) => string, types: PieceType[] = []): string | null {
   const pieces = p.captions.map((c) => { const x = findPiece(types, c.piece); return x ? `${label(c.platform)} ${x.name}${x.ratios ? ` (${x.ratios})` : ""}` : ""; }).filter(Boolean);
-  const parts = [pieces.length ? `ชิ้นงาน: ${pieces.join(" · ")}` : "", p.trend.trim() ? `เทรนด์: ${p.trend.trim()}` : "", briefFromCaptions(p.captions, label) ?? ""].filter(Boolean);
+  const parts = [pieces.length ? `ชิ้นงาน: ${pieces.join(" · ")}` : "", p.trend.trim() ? `เทรนด์: ${p.trend.trim()}` : "", p.ideaNote?.trim() ? `ไอเดีย: ${p.ideaNote.trim()}` : "", briefFromCaptions(p.captions, label) ?? ""].filter(Boolean);
   return parts.length ? parts.join("\n") : null;
 }
 
