@@ -41,7 +41,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const brandId = sp.get("brand_id") ?? "";
   let q = admin.from("erp_creative_content")
-    .select("id, content_no, title, post_type, job_type, platforms, platform_images, scheduled_at, due_date, brand_id, brand:brands!brand_id(name), campaign:erp_creative_campaigns!campaign_id(name)")
+    .select("id, content_no, title, post_type, job_type, platforms, platform_images, ref_image_keys, scheduled_at, due_date, brand_id, brand:brands!brand_id(name), campaign:erp_creative_campaigns!campaign_id(name)")
     .eq("is_active", true).not("is_template", "is", true).neq("status", "cancelled").or(NOT_PROPOSAL_OR)
     .or(`platforms.ov.{${Object.keys(PLAN_SHOP).join(",")}},job_type.eq.shop_banner`)
     .order("created_at", { ascending: false }).limit(200);
@@ -86,7 +86,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       brand_id: (r.brand_id as string) ?? null, brand_label: one(r.brand as { name?: string } | null)?.name ?? null, campaign_label: one(r.campaign as { name?: string } | null)?.name ?? null,
       date: (r.scheduled_at as string) ?? (r.due_date as string) ?? null,
       shops: planShops(r.platforms),
-      images: [...order, ...mine.filter((k) => !order.includes(k))].slice(0, 20), shop_images: shopImages,
+      images: [...order, ...mine.filter((k) => !order.includes(k))].slice(0, 20), ref_images: keysOf(r.ref_image_keys).slice(0, 12), shop_images: shopImages,
       products: (prodMap.get(id) ?? []).flatMap((p) => {
         const pid = p.parent_sku_id ? String(p.parent_sku_id) : "";
         if (!pid || seen.has(pid)) return [];

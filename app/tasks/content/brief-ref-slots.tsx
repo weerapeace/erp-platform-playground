@@ -14,29 +14,16 @@ import { useToast, type ToastVariant } from "@/components/toast";
 import { PlatformIcon } from "@/components/platform-icon";
 import { moveItem, useDragReorder } from "@/components/sortable-list";
 import { REF_PROVIDER_META, refProvider } from "@/lib/content-album-refs";
-import { fetchSocialInfo } from "@/components/canvas-sketch/social-embed-frame";
 import { parseTaskLinkUrl } from "@/lib/record-tasks";
 import { MAX_PLAN_REF_IMAGES, MAX_PLAN_REF_LINKS } from "@/lib/content-plan-refs";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { getLinkPreview } from "../data";
+import { hostOf, previewOf } from "./ref-preview-cache";
 
 const RefLinkPreview = dynamic(() => import("./ref-link-preview"), { ssr: false });
 
 export const MAX_BRIEF_REFS = 6;
 export type BriefRefLink = { url: string; label?: string };
 
-// ข้อมูลตัวอย่างของลิงก์ (หัวข้อ + รูป OG) — จำไว้ทั้งหน้า ไม่ยิงซ้ำทุกครั้งที่เปิดป๊อป
-const previewCache = new Map<string, Promise<{ title: string | null; image: string | null }>>();
-const previewOf = (url: string) => {
-  let p = previewCache.get(url);
-  if (!p) {
-    p = getLinkPreview(url).then((r) => ({ title: r.title === hostOf(url) || r.title === new URL(url).hostname ? null : r.title, image: r.image })).catch(() => ({ title: null, image: null }))
-      // Pinterest บางครั้งไม่ให้รูปหน้าเว็บ → ใช้รูปจากข้อมูลพิน (ตัวเดียวกับกระดาน)
-      .then(async (r) => (r.image || refProvider(url) !== "pinterest" ? r : { ...r, image: (await fetchSocialInfo(url))?.image ?? null }));
-    previewCache.set(url, p); }
-  return p;
-};
-const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } };
 const isTyping = (el: Element | null) => !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable);
 
 /** ช่อง Ref รูป + ลิงก์ (รวมกันไม่เกิน max) — ควบคุมจากข้างนอก: onImages/onLinks ได้รายการใหม่ทั้งชุด */

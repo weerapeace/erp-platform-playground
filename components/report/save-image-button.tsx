@@ -9,12 +9,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { htmlDocToImageBlob, imageFileName } from "@/lib/html-to-png";
 import { canCopyImage, copyBlobToClipboard, downloadBlob } from "@/lib/image-clipboard";
 import { shortcutKey } from "@/lib/shortcut-key";
 
-export function SaveImageButton({ html, fileName, pageWidthPx = 794, scale, className, label = "บันทึก JPG" }: {
+export function SaveImageButton({ html, fileName, pageWidthPx = 794, scale, className, label }: {
   html: string | null | undefined;
   fileName: string;
   /** ความกว้างกระดาษบนจอ (px) — A4 ตั้ง 794 · A4 แนวนอน 1123 · A5 559 */
@@ -24,6 +25,7 @@ export function SaveImageButton({ html, fileName, pageWidthPx = 794, scale, clas
   className?: string;
   label?: string;
 }) {
+  const t = useT();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const run = async () => {
@@ -32,17 +34,17 @@ export function SaveImageButton({ html, fileName, pageWidthPx = 794, scale, clas
     try {
       const blob = await htmlDocToImageBlob(html, { width: pageWidthPx, scale, type: "image/jpeg", quality: 0.92 });
       downloadBlob(blob, imageFileName(fileName));
-      toast.success("บันทึกรูป JPG แล้ว — ดูในโฟลเดอร์ดาวน์โหลด");
+      toast.success(t("บันทึกรูป JPG แล้ว — ดูในโฟลเดอร์ดาวน์โหลด", "JPG saved — see your Downloads folder"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "สร้างรูปไม่สำเร็จ ลองใหม่อีกครั้ง");
+      toast.error(e instanceof Error ? e.message : t("สร้างรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't make the image, please try again"));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <button type="button" onClick={() => void run()} disabled={!html || busy} title="บันทึกใบนี้เป็นรูป JPG (หน้าตาเหมือนพรีวิว)"
+    <button type="button" onClick={() => void run()} disabled={!html || busy} title={t("บันทึกใบนี้เป็นรูป JPG (หน้าตาเหมือนพรีวิว)", "Save as a JPG (looks like the preview)")}
       className={className ?? "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"}>
-      <Icon name="image" /> {busy ? "กำลังสร้างรูป…" : label}
+      <Icon name="image" /> {busy ? t("กำลังสร้างรูป…", "Making image…") : label ?? t("บันทึก JPG", "Save JPG")}
     </button>
   );
 }

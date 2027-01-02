@@ -6,7 +6,7 @@
  *  • บล็อกจำที่มาไว้ใน plan_content_id → ใช้บอก "ใช้ในหน้าร้านแล้ว" โดยไม่ต้องมีคอลัมน์เพิ่ม
  * ใช้ที่: /api/storefront-designs/plan-items · components/storefront-designer/plan-library · เทสต์ lib/__tests__/storefront-plan.test.ts
  */
-import { newBlock, type StorefrontBlock, type StorefrontPlatform, type StorefrontProduct } from "@/lib/storefront-blocks";
+import { blockDef, blockImages, newBlock, type StorefrontBlock, type StorefrontPlatform, type StorefrontProduct } from "@/lib/storefront-blocks";
 
 /** รหัสช่องทางในแผน → ร้านในตัวแต่ง */
 export const PLAN_SHOP: Record<string, StorefrontPlatform> = { shopee: "shopee", lazada: "lazada", tiktok_shop: "tiktok" };
@@ -22,6 +22,8 @@ export type StorefrontPlanItem = {
   date: string | null;
   shops: StorefrontPlatform[];
   images: string[];
+  /** รูปอ้างอิงของบรีฟ — โชว์ในหน้าร้านจำลองเท่านั้น ไม่ใส่ลงบล็อก/ไม่ติดไปกับชุดโหลดรูป */
+  ref_images: string[];
   /** รูปที่เลือกแยกรายร้าน */
   shop_images: Partial<Record<StorefrontPlatform, string[]>>;
   products: StorefrontProduct[];
@@ -64,4 +66,41 @@ export function planUsage(designs: { id: string; name: string | null; name_en?: 
     for (const id of ids) (out.get(id) ?? out.set(id, []).get(id)!).push({ design_id: d.id, name: d.name ?? "", name_en: d.name_en ?? null, status: d.status ?? "draft" });
   }
   return out;
+}
+
+/** รูปที่ยืมจากแผนมาโชว์ในช่องที่ยังว่าง · real = แผนมีรูปจริงแล้วแต่ยังไม่ได้ใส่บล็อก */
+export type BlockFallback = { keys: string[]; real: boolean; plan_id: string; title: string };
+/**
+ * บล็อกรูปที่ยังว่าง → รูปจากแผน (โชว์ให้เห็นภาพ ไม่บันทึก) — เจ้าของเลือก 2027-01-02 ข้อ 5
+ *  1. บล็อกที่ผูกแผนไว้ = แผนนั้น  2. บล็อกที่ไม่ผูก = แผนในช่วงเดียวกัน ชนิดบล็อกเดียวกัน ที่ยังไม่มีบล็อกไหนใช้ (เรียงตามวัน ใบละบล็อก)
+ */
+export function planFallbacks(blocks: StorefrontBlock[], plans: StorefrontPlanItem[], platform: StorefrontPlatform, period: { from: string; to: string }): Map<string, BlockFallback> {
+  const out = new Map<string, BlockFallback>();
+  const pics = (p: StorefrontPlanItem) => { const own = p.shop_images[platform] ?? []; return own.length ? own : p.images; };
+  const make = (p: StorefrontPlanItem, multi: boolean): BlockFallback | null => {
+    const real = pics(p); const keys = real.length ? real : p.ref_images;
+    return keys.length ? { keys: multi ? keys : keys.slice(0, 1), real: real.length > 0, plan_id: p.id, title: p.title } : null;
+  };
+  const linked = new Set(blocks.flatMap((b) => (b.plan_content_id ? [b.plan_content_id] : [])));
+  const free = plans.filter((p) => { const d = (p.date ?? "").slice(0, 10); return !linked.has(p.id) && p.shops.includes(platform) && !!d && d >= period.from && d <= period.to; })
+    .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  for (const b of blocks) {
+    const def = blockDef(b.kind);
+    if (!def?.needs.images || !def.platforms[platform] || blockImages(b, platform).length) continue;
+    const multi = def.needs.images === "multi";
+    if (b.plan_content_id) {
+      const p = plans.find((x) => x.id === b.plan_content_id); const f = p && make(p, multi);
+      if (f) out.set(b.id, f);
+      continue;
+    }
+    const i = free.findIndex((p) => planBlockKind(p) === b.kind && !!make(p, multi));
+    if (i >= 0) out.set(b.id, make(free.splice(i, 1)[0], multi)!);
+  }
+  return out;
+}
+
+/** ช่วงของหน้าร้านเวอร์ชันนี้: แคมเปญที่ผูก · ไม่มี = ทั้งเดือนของวันที่ออกแบบ */
+export function storefrontPeriod(designDate: string, campaign?: { start?: string | null; end?: string | null } | null): { from: string; to: string } {
+  const d = designDate.slice(0, 7);
+  return { from: (campaign?.start || `${d}-01`).slice(0, 10), to: (campaign?.end || campaign?.start || `${d}-31`).slice(0, 10) };
 }

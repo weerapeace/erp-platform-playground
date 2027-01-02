@@ -31,7 +31,7 @@ import {
   STOREFRONT_PLATFORMS, PLATFORM_LABEL, blockDef, newBlock, quotaOverflows, quotaUse, storefrontStatusLabel,
   type StorefrontBlock, type StorefrontBlockDef, type StorefrontPlatform,
 } from "@/lib/storefront-blocks";
-import { blockFromPlan, type StorefrontPlanItem } from "@/lib/storefront-plan";
+import { blockFromPlan, planFallbacks, storefrontPeriod, type StorefrontPlanItem } from "@/lib/storefront-plan";
 import { PlanLibrary } from "./plan-library";
 import { getStorefront, listStorefrontPlans, updateStorefront, type StorefrontDesign, type StorefrontHistoryItem } from "./api";
 import { BlockLibrary } from "./block-library";
@@ -109,6 +109,11 @@ export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
     catch (e) { if (no === planReq.current) setPlanErr((e as Error).message); }
   }, [planBrand]);
   useEffect(() => { void loadPlans(); }, [loadPlans]);
+
+  // ช่องรูปที่ยังว่าง → ยืมรูปจากแผนมาโชว์ (ไม่บันทึก)
+  const camp = meta?.campaign_id ? campaigns.find((c) => c.id === meta.campaign_id) : null;
+  const designDate = meta?.design_date ?? "";
+  const borrowed = useMemo(() => planFallbacks(blocks, plans ?? [], platform, storefrontPeriod(designDate, camp ? { start: camp.start_date, end: camp.end_date } : null)), [blocks, plans, platform, designDate, camp]);
 
   const dirty = !!meta && JSON.stringify({ blocks, meta }) !== savedJson;
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
@@ -339,7 +344,8 @@ export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
                 <div key={b.id} {...previewDrag.rowProps(i)} {...(readOnly ? {} : previewDrag.holdProps(i))}
                   onClick={() => { setSelId(b.id); setRightTab("detail"); }}
                   className={`relative cursor-pointer rounded-lg ring-offset-1 transition-shadow ${b.id === selId ? "ring-2 ring-violet-500" : "hover:ring-2 hover:ring-violet-200"} ${previewDrag.rowCls(i)}`}>
-                  <BlockPreview block={b} platform={platform} campaignEnd={campaignEnd} />
+                  <BlockPreview block={b} platform={platform} campaignEnd={campaignEnd} fallback={borrowed.get(b.id)}
+                    onUseImage={readOnly ? undefined : (f) => { setBlocks(blocks.map((x) => (x.id === b.id ? { ...x, images: { ...x.images, all: f.keys }, plan_content_id: f.plan_id } : x))); toast.undo(t("ใส่รูปจากแผนแล้ว", "Added the plan's image"), () => doUndo()); }} />
                 </div>
               ))}
             </div>

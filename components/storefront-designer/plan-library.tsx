@@ -50,10 +50,12 @@ export function PlanLibrary({ items, error, onRetry, blocks, designId, onAdd, on
         const def = blockDef(planBlockKind(x));
         const here = blocks.find((b) => b.plan_content_id === x.id);
         const others = x.used_in.filter((u) => u.design_id !== designId);
-        const src = r2ImageUrl(x.images[0] ?? Object.values(x.shop_images)[0]?.[0] ?? x.products[0]?.image_key ?? null, 80);
+        const real = x.images[0] ?? Object.values(x.shop_images)[0]?.[0];
+        const isRef = !real && !!x.ref_images[0];
+        const src = r2ImageUrl(real ?? x.ref_images[0] ?? x.products[0]?.image_key ?? null, 80);
         return (
           <div key={x.id} className="flex items-start gap-2 rounded-md border border-slate-100 p-1.5 hover:border-violet-200">
-            {src ? <img src={src} alt="" className="h-10 w-10 shrink-0 rounded object-cover" /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-slate-100 text-slate-300"><Icon value="i:photo" /></span>}
+            {src ? <img src={src} alt="" title={isRef ? t("รูปอ้างอิง ยังไม่มีรูปจริง", "Reference — no real image yet") : undefined} className={`h-10 w-10 shrink-0 rounded object-cover ${isRef ? "border border-dashed border-amber-400 opacity-80" : ""}`} /> : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-slate-100 text-slate-300"><Icon value="i:photo" /></span>}
             <div className="min-w-0 flex-1">
               <a href={planHref(x.id)} target="_blank" rel="noreferrer" title={`${x.title} — ${t("เปิดแผนนี้ (แท็บใหม่)", "Open this plan (new tab)")}`}
                 className="block truncate text-[12px] font-medium text-slate-800 hover:text-violet-700 hover:underline">{x.title || x.content_no}</a>

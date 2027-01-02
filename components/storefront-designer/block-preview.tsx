@@ -11,6 +11,7 @@ import { VideoSegmentPlayer } from "@/components/video-segment";
 import { parseShotLink } from "@/lib/video-shot";
 import { Icon } from "@/components/icon";
 import { r2ImageUrl } from "@/lib/r2-image";
+import type { BlockFallback } from "@/lib/storefront-plan";
 import { blockDef, blockImages, suggestAlt, slotName, type StorefrontBlock, type StorefrontPlatform } from "@/lib/storefront-blocks";
 
 const Img = ({ k, w = 600, className = "" }: { k: string | null | undefined; w?: number; className?: string }) => {
@@ -117,14 +118,20 @@ function VideoBox({ url, cover }: { url?: string; cover?: string | null }) {
   );
 }
 
-export function BlockPreview({ block, platform, campaignEnd }: { block: StorefrontBlock; platform: StorefrontPlatform; campaignEnd?: string | null }) {
+export function BlockPreview({ block, platform, campaignEnd, fallback, onUseImage }: { block: StorefrontBlock; platform: StorefrontPlatform; campaignEnd?: string | null;
+  /** รูปยืมจากแผน เมื่อบล็อกยังไม่มีรูป (lib/storefront-plan planFallbacks) — โชว์อย่างเดียว ไม่บันทึก */
+  fallback?: BlockFallback | null;
+  /** แผนมีรูปจริงแล้ว → ปุ่ม "ใส่รูปนี้" */
+  onUseImage?: (f: BlockFallback) => void }) {
   const t = useT();
   const def = blockDef(block.kind);
   if (!def) return null;
   const slot = def.platforms[platform];
   const title = t(block.title || "", block.title_en || block.title || "");
   const text = t(block.text || "", block.text_en || block.text || "");
-  const imgs = blockImages(block, platform);
+  const own = blockImages(block, platform);
+  const borrowed = !own.length && slot ? fallback ?? null : null;
+  const imgs = borrowed ? borrowed.keys : own;
   const prods = block.products ?? [];
   const labels = (block.captions ?? []).map((c) => t(c.th || "", c.en || c.th || ""));
 
@@ -251,7 +258,19 @@ export function BlockPreview({ block, platform, campaignEnd }: { block: Storefro
     <div className="overflow-hidden rounded-lg bg-white">
       {head}
       {smartTag}
-      {body}
+      {borrowed ? (
+        <div className="relative">
+          <div className={borrowed.real ? "" : "opacity-80"}>{body}</div>
+          <span className="pointer-events-none absolute inset-0 rounded border-2 border-dashed border-amber-400" />
+          <span title={borrowed.title} className="pointer-events-none absolute left-1.5 top-1.5 max-w-[85%] truncate rounded bg-amber-100 px-1.5 text-[10px] leading-5 text-amber-800">
+            {borrowed.real ? t("รูปจริงจากแผน ยังไม่ได้ใส่", "Real image from the plan, not added yet") : t("อ้างอิง", "Reference")} · {borrowed.title}
+          </span>
+          {borrowed.real && onUseImage && (
+            <button type="button" data-no-hold-drag onClick={(e) => { e.stopPropagation(); onUseImage(borrowed); }}
+              className="absolute bottom-1.5 right-1.5 h-7 rounded-lg bg-violet-600 px-2.5 text-[11px] font-medium text-white shadow hover:bg-violet-700"><Icon value="i:plus" className="mr-1" />{t("ใส่รูปนี้", "Use this image")}</button>
+          )}
+        </div>
+      ) : body}
       {text && !["text", "announcement"].includes(def.kind) && <div className="px-2 pb-2 text-[11px] text-slate-500">{text}</div>}
     </div>
   );

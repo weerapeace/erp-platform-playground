@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { blockFromPlan, isStorefrontPlan, planBlockKind, planShops, planUsage, type StorefrontPlanItem } from "@/lib/storefront-plan";
+import { blockFromPlan, isStorefrontPlan, planBlockKind, planFallbacks, planShops, planUsage, storefrontPeriod, type StorefrontPlanItem } from "@/lib/storefront-plan";
 import { sanitizeBlocks } from "@/lib/storefront-blocks";
 import { previewCut } from "@/lib/wip-board";
 
 const item = (p: Partial<StorefrontPlanItem> = {}): StorefrontPlanItem => ({
   id: "c1", content_no: "CN-1", title: "แบนเนอร์ 1.1", post_type: "image", job_type: null, brand_id: null, brand_label: null, campaign_label: null, date: null,
-  shops: ["shopee"], images: [], shop_images: {}, products: [], video_url: null, used_in: [], ...p,
+  shops: ["shopee"], images: [], ref_images: [], shop_images: {}, products: [], video_url: null, used_in: [], ...p,
 });
 
 describe("แผนคอนเทนต์ → บล็อกหน้าร้าน", () => {
@@ -40,5 +40,27 @@ describe("ย่อช่องงาน", () => {
     expect(previewCut([1, 2, 3], 2)).toEqual({ shown: [1, 2], hidden: 1 });
     expect(previewCut([1, 2], 2).hidden).toBe(0);
     expect(previewCut([1, 2, 3], Infinity).shown).toHaveLength(3);
+  });
+});
+
+describe("รูปจากแผนในช่องที่ยังว่าง", () => {
+  const jan = storefrontPeriod("2027-01-15");
+  const img = (id: string, p = {}) => ({ id, kind: "single_image", ...p });
+  it("บล็อกที่ผูกแผน: มีรูปจริงใช้รูปจริง ไม่มีใช้อ้างอิง · มีรูปแล้วไม่ยุ่ง", () => {
+    const plans = [item({ id: "c1", ref_images: ["r"] }), item({ id: "c2", images: ["real"], ref_images: ["r2"] })];
+    const m = planFallbacks([img("a", { plan_content_id: "c1" }), img("b", { plan_content_id: "c2" }), img("c", { images: { all: ["x"] }, plan_content_id: "c1" })], plans, "shopee", jan);
+    expect(m.get("a")).toMatchObject({ keys: ["r"], real: false });
+    expect(m.get("b")).toMatchObject({ keys: ["real"], real: true });
+    expect(m.has("c")).toBe(false);
+  });
+  it("บล็อกไม่ผูก: ใช้แผนในช่วงเดียวกัน ร้านเดียวกัน ใบละบล็อก ตามวัน", () => {
+    const plans = [item({ id: "late", date: "2027-01-20", ref_images: ["l"] }), item({ id: "early", date: "2027-01-02", ref_images: ["e"] }),
+      item({ id: "feb", date: "2027-02-02", ref_images: ["f"] }), item({ id: "lz", date: "2027-01-01", shops: ["lazada"], ref_images: ["z"] })];
+    const m = planFallbacks([img("a"), img("b"), img("c")], plans, "shopee", jan);
+    expect([m.get("a")?.plan_id, m.get("b")?.plan_id, m.has("c")]).toEqual(["early", "late", false]);
+  });
+  it("ช่วง = แคมเปญก่อน ไม่มีใช้ทั้งเดือน", () => {
+    expect(jan).toEqual({ from: "2027-01-01", to: "2027-01-31" });
+    expect(storefrontPeriod("2027-01-15", { start: "2027-01-25", end: "2027-02-05" })).toEqual({ from: "2027-01-25", to: "2027-02-05" });
   });
 });

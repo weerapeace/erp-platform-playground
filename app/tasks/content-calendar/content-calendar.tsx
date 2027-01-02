@@ -65,6 +65,10 @@ import { parsePostIntent, POST_INTENT_EVENT, type PostIntent, type PostIntentEve
 // 🧭 แผนในปฏิทิน (เจ้าของเลือก 2026-12-14): การ์ดแผน/ข้อเสนอ AI · คลิกขวา/กดค้าง · เปลี่ยนเป็นของจริงคลิกเดียว · เลือกหลายใบ
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { useUserPref } from "@/lib/use-user-pref";
+import { Choice } from "@/components/choice";
+import { swapDates, swapLock } from "@/lib/content-visual";
+import { PictureDay } from "./visual/picture-day";
+const InstagramGrid = dynamic(() => import("./visual/instagram-grid").then((m) => m.InstagramGrid), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-xl bg-slate-50" /> }) as typeof import("./visual/instagram-grid").InstagramGrid;
 import { useMediaQuery } from "@/lib/use-media-query";
 import { BrandMark } from "@/components/brand-mark";
 import { ScrollTabs } from "@/components/scroll-tabs";
@@ -129,6 +133,7 @@ type CalEntry = {
   planReason?: string | null;                 // เหตุผลที่ AI เสนอ (การ์ดชมพู)
   brief?: string | null;                      // บรีฟแบบข้อความย่อ (แผน — โชว์บรรทัดเล็กใต้ชื่อ + ในคำอธิบาย)
   refKeys?: string[];                         // รูปอ้างอิงของบรีฟ (r2_key) — รูปเล็กบนการ์ดแผน
+  refUrl?: string | null;                     // ลิงก์อ้างอิงแรก (โหมดดูรูป — ใช้เมื่อไม่มีรูปอ้างอิง)
   jobType?: string | null;                    // ประเภทงาน (lib/content-job-types) — จุดสีบนการ์ด + ตัวกรอง
 };
 const isPlanish = (e: CalEntry) => !!e.planKind && e.planKind !== "real";
@@ -459,6 +464,9 @@ export function ContentCalendarView() {
   // แสดงแผน (การ์ดแผน/ข้อเสนอ AI/รอบเทมเพลต) — จำต่อคน ตามไปทุกเครื่อง
   const [showPlans, setShowPlans] = useUserPref<boolean>("content_calendar_show_plans", true, (v) => (typeof v === "boolean" ? v : null));
   const ctx = useContextMenu();
+  // 🖼 มุมมองปฏิทิน: ข้อความ / รูป / Instagram (เจ้าของเลือก 2027-01-02 แบบ A) — จำต่อคน
+  const [viewPref, setView] = useUserPref<"text" | "picture" | "instagram">("content_calendar_view", "text", (v) => (v === "text" || v === "picture" || v === "instagram" ? v : null));
+  const view = mode === "content" ? viewPref : "text";
   const enterTrialMode = useEnterTrial();
   const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null; view?: boolean } | null>(null);
   const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
@@ -525,7 +533,7 @@ export function ContentCalendarView() {
           fileCount: c.file_count ?? c.image_count ?? 0, formats: c.platform_formats ?? {},
           albumId: c.album_id ?? null,
           planKind, planReason: c.plan_reason ?? null,
-          brief: c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim().slice(0, 200) || null : null, refKeys: c.ref_image_keys ?? [], jobType: c.job_type ?? null,
+          brief: c.brief ? noteToText(c.brief).replace(/\s+/g, " ").trim().slice(0, 200) || null : null, refKeys: c.ref_image_keys ?? [], refUrl: c.ref_links?.[0]?.url ?? null, jobType: c.job_type ?? null,
           // แผน/ข้อเสนอ: ป้ายสถานะ = ชนิดการ์ด (ไม่ใช่ "ร่าง")
           ...(planKind !== "real" ? { statusLabel: tr(PLAN_CARD_LABEL[planKind].th, PLAN_CARD_LABEL[planKind].en), statusCls: PLAN_CARD_CLS[planKind] } : {}),
         };
@@ -740,6 +748,31 @@ export function ContentCalendarView() {
       finally { void tasksSWR.revalidate(true); }
     }
   }, [planSwr, tasks, tasksSWR, pushToast, toast, t]);
+
+  // 🔁 สลับวันเวลาของ 2 โพสต์ (โหมด Instagram) — พลาดกลางทาง = คืนใบแรก · ย้อนกลับ = คืนทั้งคู่
+  const swapping = useRef(false);
+  const swapPosts = useCallback(async (a: CalEntry, b: CalEntry) => {
+    const lock = swapLock(a) ?? swapLock(b);
+    if (lock) { pushToast("error", lock === "posted" ? t("โพสต์ที่ลงแล้วสลับวันไม่ได้", "Posts that are already live can't be swapped") : t("โพสต์นี้ตั้งเวลาโพสต์อัตโนมัติไว้แล้ว ยกเลิกคิวก่อนถึงจะสลับวันได้", "This post is queued to auto-post — cancel the queue before swapping")); return; }
+    const cur = planSwr.data;
+    const moves = swapDates(cur, a.id, b.id);
+    if (!moves || swapping.current) return;
+    swapping.current = true;
+    const write = async (key: "to" | "from") => {
+      const back = key === "to" ? "from" : "to";
+      await updateContent(moves[0].id, { scheduled_at: moves[0][key] });
+      try { await updateContent(moves[1].id, { scheduled_at: moves[1][key] }); }
+      catch (e) { await updateContent(moves[0].id, { scheduled_at: moves[0][back] }).catch(() => {}); throw e; }
+    };
+    planSwr.mutate(cur.map((c) => { const m = moves.find((x) => x.id === c.id); return m ? { ...c, scheduled_at: m.to } : c; }));
+    try {
+      await write("to");
+      toast.undo(t("สลับวันของ 2 โพสต์แล้ว", "Swapped the two posts' dates"),
+        async () => { try { await write("from"); } catch (e) { pushToast("error", (e as Error).message); } void planSwr.revalidate(); },
+        { label: t("ย้อนกลับ", "Undo") });
+    } catch (e) { planSwr.mutate(cur); pushToast("error", (e as Error).message); }
+    finally { swapping.current = false; void planSwr.revalidate(); }
+  }, [planSwr, pushToast, toast, t]);
 
   // ปุ่ม ✕ บนการ์ดค้าง — เคลียร์งานเก่า: ยืนยันในการ์ดก่อน · คอนเทนต์ = สถานะ "ยกเลิก" · งาน = เดินสถานะไป "ยกเลิก" ผ่านของกลาง applyTaskTransition
   const [cancelAsk, setCancelAsk] = useState<string | null>(null);
@@ -1026,6 +1059,12 @@ export function ContentCalendarView() {
   };
 
   const trialBrand = brandOf(brandFilter !== "all" ? brandFilter : null) ?? brands[0] ?? null;
+  // 🖼 โหมดรูป: ช่องวันเป็นรูป (คลิก/ลาก/คลิกขวา ชุดเดียวกับการ์ดข้อความ)
+  const pictureDay = (key: string, list: CalEntry[], o: { cap?: number; phone?: boolean }) => (
+    <PictureDay list={list} {...o} brandColor={brandColor} bind={(e) => ctx.bind(() => cardMenu(e), { title: e.title }) as Record<string, unknown>}
+      canDrag={(e) => !readOnly(e) && e.planKind !== "recurring" && (canEditPlan || !isPlanish(e))} onDragStart={(e) => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+      onOpen={clickEntry} onMore={() => setDayPick(key)} isSelected={(e) => planSel.has(e.id)} cls={trialCls} />
+  );
   const trialBar = trial.on ? <TrialBar work={trial.work} storageFull={trial.storageFull} brand={trialBrand ? { id: trialBrand.id, name: trialBrand.name, color: trialBrand.color } : null} /> : null;
   const modeBtn = (m: CalMode) => `h-8 px-3 rounded-md text-sm font-medium transition inline-flex items-center gap-1.5 ${mode === m ? "bg-white text-violet-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`;
   const modeSwitch = (
@@ -1401,10 +1440,19 @@ export function ContentCalendarView() {
         {/* แถบเดือน + สรุป */}
         <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
           <div className="flex flex-wrap items-center gap-2">
+            {mode === "content" && (
+              <Choice use="one" value={viewPref} onChange={setView} options={[
+                { key: "text", label: "ข้อความ", label_en: "Text", icon: "i:list" },
+                { key: "picture", label: "รูป", label_en: "Pictures", icon: "i:photo" },
+                { key: "instagram", label: "Instagram", icon: "i:layout-grid" },
+              ]} />
+            )}
+            {view !== "instagram" && <>
             <button onClick={() => setOffset((o) => o - 1)} aria-label={t("เดือนก่อน", "Previous month")} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">‹</button>
             <h2 className="text-lg font-semibold text-slate-800 min-w-[150px] text-center">{monthName}</h2>
             <button onClick={() => setOffset((o) => o + 1)} aria-label={t("เดือนถัดไป", "Next month")} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">›</button>
-            {mode === "content" && (
+            </>}
+            {mode === "content" && view !== "instagram" && (
               <button onClick={toggleStory} title={t("โหมด Story: แถบเล็กใต้ทุกวันบอกว่าทำ Story ของวันนั้นแล้วหรือยัง (กด ＋ สร้าง Story ลงวันนั้นได้เลย)", "Story mode: a strip under each day shows whether a Story exists")}
                 className={`h-9 px-3 rounded-lg border text-sm font-medium inline-flex items-center gap-1.5 ${storyMode ? "bg-pink-600 border-pink-600 text-white shadow-sm" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
                 <Icon value="i:book-2" />Story{storyMode && <span className={`text-[11px] tabular-nums ${storyDaysInMonth >= days ? "text-white/90" : "text-white/80"}`}>{storyDaysInMonth}/{days} {t("วัน", "days")}</span>}
@@ -1416,12 +1464,12 @@ export function ContentCalendarView() {
                 <Icon value={showPlans ? "i:eye" : "i:eye-off"} />{t("แสดงแผน", "Show plans")}
               </button>
             )}
-            {offset !== 0 && <button onClick={() => setOffset(0)} className="h-9 px-3 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50">{t("วันนี้", "Today")}</button>}
+            {offset !== 0 && view !== "instagram" && <button onClick={() => setOffset(0)} className="h-9 px-3 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50">{t("วันนี้", "Today")}</button>}
           </div>
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100 text-xs"><Icon value={L.icon} />{t("เดือนนี้", "This month")} {scheduledThisMonth}</span>
+          {view !== "instagram" && <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100 text-xs"><Icon value={L.icon} />{t("เดือนนี้", "This month")} {scheduledThisMonth}</span>}
         </div>
         {/* 📌 แผนโปรโมทของเดือนที่ดูอยู่ — กดเปิดแผน */}
-        {mode === "content" && <PlanStrip ym={ym} brandId={brandFilter === "all" ? null : brandFilter} brands={brands} />}
+        {mode === "content" && view !== "instagram" && <PlanStrip ym={ym} brandId={brandFilter === "all" ? null : brandFilter} brands={brands} />}
         {/* เลือกหลายแผน (โหมดเลือกกลาง) → เปลี่ยนเป็นของจริง / รับข้อเสนอ / ลบ ทีเดียว (เจ้าของเลือก 2026-12-14 ข้อ B) */}
         {mode === "content" && planSm.mode && (
           <div className="mb-3 space-y-1.5">
@@ -1437,6 +1485,10 @@ export function ContentCalendarView() {
         <div className="flex gap-4 items-start flex-col lg:flex-row">
           {/* ตารางปฏิทิน */}
           <div className="flex-1 min-w-0 w-full order-1 lg:order-2 bg-white rounded-xl border border-slate-200 shadow-sm p-3 sm:p-4">
+            {view === "instagram" ? (
+              <InstagramGrid entries={filtered} brands={brands} brandId={brandFilter === "all" ? null : brandFilter} onBrand={(id) => setBrandFilter(id ?? "all")}
+                canMove={(e) => canEditPlan && !readOnly(e) && !swapLock(e)} onSwap={(a, b) => { if (readOnly(b)) return; void swapPosts(a, b); }} onOpen={clickEntry} />
+            ) : (<>
             {/* 📱 มือถือ (จอแคบ) — รายการตามวัน (เฉพาะวันที่มีของ) แทนตาราง 7 ช่องที่แคบจนอ่านไม่ออก · กดหัววัน = เพิ่มลงวันนั้น */}
             <div className="sm:hidden divide-y divide-slate-100">
               {(() => {
@@ -1447,7 +1499,7 @@ export function ContentCalendarView() {
                     <button type="button" onClick={() => setDayPick(key)} {...ctx.bind(() => dayMenu(key))} className={`mb-1 text-xs font-semibold ${key === todayKey ? "text-violet-700" : "text-slate-500"}`}>
                       {weekdays[(first + Number(key.slice(8, 10)) - 1) % 7]} {Number(key.slice(8, 10))}{key === todayKey ? ` · ${t("วันนี้", "Today")}` : ""} <span className="text-slate-300">＋</span>
                     </button>
-                    <div className="space-y-1">{(byDay[key] ?? []).map((e) => <Chip key={e.id} e={e} />)}</div>
+                    {view === "picture" ? pictureDay(key, byDay[key] ?? [], { phone: true }) : <div className="space-y-1">{(byDay[key] ?? []).map((e) => <Chip key={e.id} e={e} />)}</div>}
                   </div>
                 ));
               })()}
@@ -1477,10 +1529,10 @@ export function ContentCalendarView() {
                       </span>
                       <span className="opacity-0 group-hover:opacity-100 text-slate-300 hover:text-violet-600 text-sm leading-none" title={L.addTip}>＋</span>
                     </div>
-                    <div className="space-y-1">
+                    {view === "picture" ? pictureDay(key, list, { cap: 4 }) : <div className="space-y-1">
                       {list.slice(0, cap).map((e) => <Chip key={e.id} e={e} big={focus} />)}
                       {list.length > cap && <button type="button" onClick={(ev) => { ev.stopPropagation(); setDayPick(key); }} className="w-full rounded px-0.5 text-left text-[10px] text-violet-600 hover:bg-violet-50 hover:underline">+{list.length - cap} {t("อื่น ๆ", "more")}</button>}
-                    </div>
+                    </div>}
                     {/* 📖 แถบ Story ของวัน: มีแล้ว = จุดสีแบรนด์ (✓ ถ้าโพสต์แล้ว) · ยังไม่มี = ปุ่ม ＋ สร้าง Story ลงวันนี้ · วันที่ผ่านมาแล้วและไม่มี = ขีดแดงจาง */}
                     {mode === "content" && storyMode && (() => {
                       const st = storyByDay[key] ?? [];
@@ -1526,6 +1578,7 @@ export function ContentCalendarView() {
                 <span className="text-slate-400">{t("คลิกขวา (มือถือกดค้าง) ที่วัน/การ์ด = เมนู · Ctrl+คลิกแผน = เลือกหลายใบ", "Right-click (long-press on phones) a day/card for the menu · Ctrl+click plans to multi-select")}</span>
               </div>
             )}
+            </>)}
           </div>
 
           <div className="w-full lg:w-[272px] shrink-0 space-y-3 order-2 lg:order-1 lg:sticky lg:top-4">
