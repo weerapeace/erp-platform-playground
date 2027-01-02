@@ -1,6 +1,7 @@
 "use client";
 
 /** 🔤 แท็บ "คลังคำเด่น": สร้างพร้อมป์ → วาดใน ChatGPT / Gemini ของเราเอง → วางรูปกลับ → คนตรวจคำสะกด → ทีมหยิบใช้ (เป็นรูป แก้คำไม่ได้) */
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
@@ -19,6 +20,7 @@ import { SavedGrid, urlOf, type LetteringApi } from "./saved-grid";
 import { saveFile } from "./type-tab";
 import { sendLettering, useSafeUndo } from "./use-letterings";
 
+const LetterSetToLettering = dynamic(() => import("../letter-to-lettering").then((m) => m.LetterSetToLettering), { ssr: false });
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const IN = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-800 focus:border-violet-500 focus:outline-none";
 const STYLE_EN: Record<string, string> = { gold: "Glossy gold", neon: "Neon", "3d": "3D", script: "Elegant script", editorial: "Magazine", y2k: "Y2K" };
@@ -33,6 +35,7 @@ export function HeroTab({ api, trash }: { api: LetteringApi; trash: boolean }) {
   const [check, setCheck] = useState<Lettering | null>(null);
   const [back, setBack] = useState<"red" | "cream">("cream");
   const [edit, setEdit] = useState<{ line1: string; line2: string } | null>(null);
+  const [letters, setLetters] = useState(false);
   const stage = useRef<HTMLCanvasElement>(null);
   const rows = api.rows.filter((x) => x.kind === "ai"), wait = rows.filter((x) => !x.checked_at), ready = rows.filter((x) => x.checked_at);
   const cur = rows.find((x) => x.id === active) ?? wait[0] ?? ready[0] ?? null;
@@ -85,6 +88,7 @@ export function HeroTab({ api, trash }: { api: LetteringApi; trash: boolean }) {
         <div className="order-2 space-y-3 lg:order-1">
           {api.can.edit && <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
             <div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold text-slate-700">{t("เพิ่มคำเด่น", "Add hero words")}</h2><span className="ml-auto text-[12px] text-slate-500">{t("ฟรี ใช้ ChatGPT หรือ Gemini ของเราเอง", "Free, with your own ChatGPT or Gemini")}</span></div>
+            <button type="button" className={BTN} onClick={() => setLetters(true)}><Icon name="typography" /> {t("พิมพ์จากชุดตัวอักษร A–Z", "Type with an A–Z letter set")}</button>
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[12px] text-slate-500">{t("บรรทัด 1", "Line 1")}<input className={IN} maxLength={LINE_MAX} value={line1} onChange={(e) => setLine1(e.target.value)} placeholder="Happy" /></label>
               <label className="text-[12px] text-slate-500">{t("บรรทัด 2", "Line 2")}<input className={IN} maxLength={LINE_MAX} value={line2} onChange={(e) => setLine2(e.target.value)} placeholder="New Year" /></label>
@@ -113,6 +117,10 @@ export function HeroTab({ api, trash }: { api: LetteringApi; trash: boolean }) {
           <p className="text-center text-[12px] text-slate-500">{t("คำเด่นเป็นรูป แก้คำในรูปไม่ได้ ถ้าสะกดผิดให้ลบ แล้วให้ ChatGPT หรือ Gemini วาดใหม่", "Hero words are pictures. If the spelling is wrong, delete it and draw again")}</p>
         </div>
       </div>
+      {letters && <LetterSetToLettering onClose={() => setLetters(false)} onSaved={async (x) => {
+        setLetters(false); await api.reload(); setActive(x.id);
+        undo(t("เก็บคำแล้ว รอตรวจคำสะกด", "Saved, waiting for a spelling check"), async () => { await studioWrite(urlOf(x), "DELETE"); await api.reload(); });
+      }} />}
       <ConfirmDialog open={!!check} onClose={() => setCheck(null)} title={t("สะกดถูกทุกตัวไหม", "Is every letter spelled correctly?")} confirmText={t("สะกดถูก ให้ทีมใช้", "Correct, let the team use it")}
         message={check && <span className="block space-y-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}

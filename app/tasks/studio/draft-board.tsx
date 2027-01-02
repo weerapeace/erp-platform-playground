@@ -43,12 +43,17 @@ import { ExportMenu, type ExportItem } from "./export-menu";
 import { Popover } from "@/components/popover";
 import type { PaletteColor } from "@/lib/creative-studio-palette";
 import { uploadedOf, useBrandFonts } from "./use-type";
+import { resizeWord, type WordSpec } from "@/lib/letter-set";
+import { drawWord, storeWord, storedSet, type DrawnWord } from "./word-render";
+import type { NamedSet } from "./letter-ui";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 
 const CardDesigner = dynamic(() => import("@/components/card-designer").then((m) => m.CardDesigner), {
   ssr: false, loading: () => <LoadingState label={tr("กำลังเปิดผืนผ้าใบ…", "Opening canvas…")} />,
 });
+
+const WordModal = dynamic(() => import("./letter-ui").then((m) => m.WordModal), { ssr: false });
 
 /** ชื่อสถานะ/การเรียงภาษาอังกฤษ (ข้อมูลกลางมีแต่ภาษาไทย) */
 const STATUS_EN: Record<string, string> = { draft: "Draft", review: "In review", approved: "Approved", changes: "Changes requested" };
@@ -85,6 +90,8 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const [renameOpen, setRenameOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const [phoneEdit, setPhoneEdit] = useState(false);
+  /** คำจากชุดตัวอักษร A–Z (el = แก้คำเดิม · ไม่มี = วางคำใหม่) */
+  const [wordBox, setWordBox] = useState<{ api: CardDesignerAddApi; el?: CardEl } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   /** รอบ 5: ฟอนต์แบรนด์ (ทะเบียนฟอนต์) — ใช้บนผืนผ้าใบ + เช็กสิทธิ์ก่อนส่งออก */
   const fontsApi = useBrandFonts();
@@ -337,8 +344,29 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
 
   // ── ข้อ 4: ช่องเสริมในแท็บ "เพิ่ม" ──
   const readOf = refsApi.refs.find((r) => r.id === draft?.from_ref_id)?.ai_result ?? null;
+  const wordSets = (): NamedSet[] => {
+    const out: NamedSet[] = [], add = (key: string, name: string, set: NamedSet["set"] | null | undefined) => { if (set && !out.some((x) => x.set.src === set.src)) out.push({ key, name, set }); };
+    add("el", t("ชุดของคำนี้", "This word's set"), wordBox?.el?.word);
+    if (draft) for (const d of Object.values(docsOf(draft))) for (const e of d.els) if (e.word) add(e.word.src, t(`ชุดของคำ "${e.word.text}"`, `Set of "${e.word.text}"`), e.word);
+    return out;
+  };
+  const placeWord = async (spec: WordSpec, drawn: DrawnWord, scale: number) => {
+    if (!wordBox) return;
+    const { api: a, el } = wordBox, word = await storedSet(spec), src = await storeWord(drawn), name = t("คำ: ", "Word: ") + spec.text.replace(/\s+/g, " ").trim();
+    if (el?.word) {
+      const old = await drawWord(el.word), k = old ? Math.min(el.w / old.w, el.h / old.h) : 1;
+      const box = resizeWord(el, old && k > 0 ? el.w / k : drawn.w, drawn, scale, a.doc);
+      a.commit({ ...a.doc, els: a.doc.els.map((x) => (x.id === el.id ? { ...x, ...box, src, word, name } : x)) });
+    } else {
+      const n = newImageEl(a.doc, src, drawn.w / drawn.h);
+      a.add([{ ...n, ...resizeWord(n, n.w, { w: n.w, h: n.h }, scale * 2, a.doc), word, name }]);   // คำ = หัวข้อ ใหญ่กว่ารูปทั่วไป (~70% ของผืนงาน)
+    }
+    setWordBox(null);
+  };
+  const wordModal = wordBox && <WordModal sets={wordSets()} initial={wordBox.el?.word} brandId={project.brand_id} sizable onSave={placeWord} onClose={() => setWordBox(null)}
+    refImages={refsApi.refs.filter((r) => r.r2_key).slice(0, 8).map((r) => img(r.r2_key, 800))} />;
   const addSlot = (a: CardDesignerAddApi) => (
-    <AddSlot api={a} products={project.products} refs={refsApi.refs.map((r) => ({ id: r.id, key: r.r2_key, title: r.title }))} palette={readOf?.palette ?? []} />
+    <AddSlot api={a} onWord={() => setWordBox({ api: a })} products={project.products} refs={refsApi.refs.map((r) => ({ id: r.id, key: r.r2_key, title: r.title }))} palette={readOf?.palette ?? []} />
   );
 
   if (api.loading) return <LoadingState variant="cards" rows={3} />;
@@ -463,6 +491,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   );
 
   // ── มือถือ ──
+  const phoneApi = (d: CardDoc): CardDesignerAddApi => ({ doc: d, add: (els) => setDoc({ ...d, els: [...d.els, ...els] }), commit: setDoc });
   if (phone) {
     return (
       <div className="space-y-3">
@@ -483,8 +512,11 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           {can.edit && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> {t("แก้ข้อความ / รูป", "Edit text / images")}</button>}
           {can.edit && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setCopyOpen(true)}><Icon name="sparkles" /> {t("AI เขียนข้อความ", "AI copy")}</button>}
           {can.edit && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setToneOpen(true)}><Icon name="palette" /> {t("โทนสี", "Colours")}</button>}
+          {can.edit && doc && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setWordBox({ api: phoneApi(doc) })}><Icon name="typography" /> {t("พิมพ์คำ A–Z", "Type A–Z word")}</button>}
           <ExportMenu items={exportItems} block />
         </div>
+        {can.edit && doc && doc.els.some((e) => e.word && !e.locked) && <div className="flex flex-wrap gap-1.5">{doc.els.filter((e) => e.word && !e.locked).map((e) => (
+          <button key={e.id} type="button" className={`${btn} h-10 max-w-full`} onClick={() => setWordBox({ api: phoneApi(doc), el: e })}><Icon name="edit" /> <span className="truncate">{t("แก้คำ", "Edit")} “{e.word!.text.replace(/\s+/g, " ").trim()}”</span></button>))}</div>}
         {/* ข้อเสนอ A: ปุ่มหลักติดขอบล่างจอ กดด้วยนิ้วโป้งง่าย (บันทึก · ส่งตรวจ/อนุมัติ · เมนู ⋯) */}
         {draft && (dirty || statusButtons || moreMenu) && (
           <div className="sticky bottom-0 z-20 -mx-3 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white/95 px-3 pt-2 backdrop-blur" style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}>
@@ -494,6 +526,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           </div>
         )}
         {newModal}
+        {wordModal}
         {draft && doc && (
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
         )}
@@ -563,12 +596,13 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         {draft && size && doc && (
           can.edit
             ? <CardDesigner key={`${draft.id}:${size.key}`} value={doc} onChange={setDoc} height={560} lockSize plain uploadFolder="studio" uploadedFonts={uploadedFonts}
-                unit={{ per: studioScale(size), label: "px" }} sizeNote={t(`ขนาด ${sizeLabel(size)} px · เพิ่ม/ลดขนาดที่ปุ่ม "+ ขนาด"`, `Size ${sizeLabel(size)} px · add/remove sizes with "+ Size"`)} addSlot={addSlot} safeArea={size.safe ?? null} focus={focus} />
+                unit={{ per: studioScale(size), label: "px" }} sizeNote={t(`ขนาด ${sizeLabel(size)} px · เพิ่ม/ลดขนาดที่ปุ่ม "+ ขนาด"`, `Size ${sizeLabel(size)} px · add/remove sizes with "+ Size"`)} addSlot={addSlot} elAction={(e) => (e.word ? { label: t("แก้คำ", "Edit the word"), run: (a) => setWordBox({ api: a, el: e }) } : null)} safeArea={size.safe ?? null} focus={focus} />
             : <div className="rounded-xl bg-slate-100 p-3"><CardPreview doc={doc} className="mx-auto" maxHeight={560} safeArea={size.safe ?? null} /></div>
         )}
       </section>
 
       {newModal}
+      {wordModal}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
       {draft && psOpen && <PsModal open onClose={() => { setPsOpen(false); setPsPalette(null); }} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} palette={psPalette} />}
@@ -611,8 +645,8 @@ async function toJpg(png: Blob, bg: string): Promise<Blob> {
 }
 
 // ── ข้อ 4: รูปสินค้า · รูปตัวอย่าง · คลังกลาง · สีจากรูปตัวอย่าง ──
-function AddSlot({ api, products, refs, palette }: {
-  api: CardDesignerAddApi; products: StudioListRow["products"]; refs: { id: string; key: string | null; title: string | null }[]; palette: { hex: string; name: string }[];
+function AddSlot({ api, onWord, products, refs, palette }: {
+  api: CardDesignerAddApi; /** พิมพ์คำจากชุดตัวอักษร */ onWord: () => void; products: StudioListRow["products"]; refs: { id: string; key: string | null; title: string | null }[]; palette: { hex: string; name: string }[];
 }) {
   const t = useT();
   const [picker, setPicker] = useState(false);
@@ -649,7 +683,10 @@ function AddSlot({ api, products, refs, palette }: {
           {palette.map((c) => <button key={c.hex} type="button" title={`${c.name} ${c.hex}`} onClick={() => api.commit({ ...api.doc, bg: { ...api.doc.bg, color: c.hex } })} className="h-6 w-6 rounded border border-slate-300" style={{ background: c.hex }} />)}
         </div>
       </div>}
-      <button type="button" onClick={() => setPicker(true)} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon name="library" /> {t("เลือกจากคลังรูปกลาง", "Choose from image library")}</button>
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => setPicker(true)} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon name="library" /> {t("เลือกจากคลังรูปกลาง", "Choose from image library")}</button>
+        <button type="button" onClick={onWord} className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon name="typography" /> {t("พิมพ์คำจากชุดตัวอักษร", "Type with a letter set")}</button>
+      </div>
       <AssetPicker open={picker} onClose={() => setPicker(false)} typeFilter="image" multiple title={t("เลือกรูปใส่แบบร่าง", "Choose images for the draft")} favoriteKey="studio-draft"
         onSelect={(assets) => { setPicker(false); for (const a of assets.slice(0, 6)) if (a.r2_key) void place(a.r2_key); }} />
     </div>

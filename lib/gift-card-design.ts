@@ -14,6 +14,7 @@ import { sheetGrid, type GiftCardConfig } from "@/lib/website-gift-cards";
 import { VECTOR_KEY_RE, cleanColorMap, vectorUrl } from "@/lib/svg-recolor";
 import { cleanPhotoLook, fxDefsSvg, renderLook, type PhotoLook } from "@/lib/photo-fx";
 import { buildStack, type StackNode } from "@/lib/card-stack";
+import { cleanWord, type WordSpec } from "@/lib/letter-set";
 
 // ─── ชนิด ───
 
@@ -78,6 +79,8 @@ export interface CardEl {
   src?: string;
   fit?: "contain" | "cover";
   flipX?: boolean;
+  /** 🔤 ชิ้นนี้คือคำที่พิมพ์จากชุดตัวอักษร (lib/letter-set) → แก้คำแล้ววาดรูปใหม่ได้ */
+  word?: WordSpec;
   /** เอียง (องศา · −60..60) แนวนอน / แนวตั้ง — ทุกชนิดชิ้น (รอบ 1 ข้อ 16 · เจ้าของเลือกข้อเสนอ 6) */
   skewX?: number;
   skewY?: number;
@@ -423,6 +426,8 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
     base.src = src;
     base.fit = r.fit === "cover" ? "cover" : "contain";
     if (r.flipX === true) base.flipX = true;
+    const word = r.word ? cleanWord(r.word) : null;
+    if (word) base.word = word;
     if (typeof r.vec === "string" && VECTOR_KEY_RE.test(r.vec)) {
       base.vec = r.vec;
       const rc = cleanColorMap(r.recolor);

@@ -16,6 +16,7 @@ import { COPY_SETS_PROMPT_DEFAULT, STUDIO_COPY_SETS_KEY } from "@/lib/creative-s
 import { STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
 import { DL_SIDE_KEY, SIDE_PROMPT_DEFAULT } from "@/lib/design-library-ai";
 import { COPY_PROMPT_VARS, PROMPT_BG_DEFAULT, PROMPT_BG_KEY, PROMPT_REAL_DEFAULT, PROMPT_REAL_KEY, PROMPT_SHEET_DEFAULT, PROMPT_SHEET_KEY } from "@/lib/promo-video/create-prompts";
+import { LETTER_SHEET_KEY, LETTER_SHEET_PROMPT_DEFAULT } from "@/lib/letter-sheet-prompt";
 import { CARD_FLAT_VARS, CARD_FOLD_VARS, CARD_PROMPT_DEFAULTS, CARD_PROMPT_KEYS } from "@/lib/gift-card-ai-prompt";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
@@ -127,6 +128,13 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     templateNote: "ผู้ใช้คัดลอกไปวางใน Gemini / ChatGPT ของตัวเอง แล้ววางรูปกลับ · แผ่นสติกเกอร์ระบบแยกชิ้นให้เอง (พื้นขาวล้วนจะแยกได้ดีสุด)",
     templateNoteEn: "Users paste it into their own Gemini / ChatGPT, then drop the image back · sticker sheets are split into pieces automatically (plain white backgrounds split best)",
   })),
+  // ── Creative Studio → พิมพ์คำจากชุดตัวอักษร → เพิ่มชุดจากรูป (คัดลอกอย่างเดียว · วางแผ่นกลับ → อ่านเป็นตัว ๆ)
+  {
+    key: LETTER_SHEET_KEY, th: "Studio — แผ่นตัวอักษร A–Z", en: "Studio — letter sheet A–Z", result: "image", defaultPrompt: LETTER_SHEET_PROMPT_DEFAULT, vars: [], apps: ["chatgpt", "gemini"], copyOnly: true,
+    where: "Creative Studio → แบบร่าง → พิมพ์คำจากชุดตัวอักษร → เพิ่มชุดจากรูป",
+    templateNote: "ผู้ใช้คัดลอกไปวางใน ChatGPT / Gemini ของตัวเอง พร้อมรูปที่ชอบ แล้ววางแผ่นกลับ · ลำดับตัวในพร้อมป์ห้ามเปลี่ยน ระบบอ่านตามลำดับนี้",
+    templateNoteEn: "Users paste it into their own ChatGPT / Gemini with a picture they like, then drop the sheet back · keep the letter order, the system reads in that order",
+  },
   // ── คลังหนังสือ
   {
     key: "ai.book_photo", th: "โยนรูปให้ AI — อ่านชื่อหนังสือจากรูป", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],

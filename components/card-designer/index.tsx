@@ -100,7 +100,7 @@ let lastSample: { on: boolean; len: CardSampleLen } = { on: false, len: "short" 
 /** ช่องเสริมในแท็บ "เพิ่ม" — ใส่ชิ้นผ่านตัวนี้ = ลงประวัติย้อนได้ (Ctrl+Z) */
 export type CardDesignerAddApi = { doc: CardDoc; add: (els: CardEl[]) => void; commit: (next: CardDoc) => void };
 
-export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460, fold = null, lockSize = false, faceNote, unit, sizeNote, plain = false, uploadFolder = "gift-cards", addSlot, safeArea = null, focus = null }: {
+export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460, fold = null, lockSize = false, faceNote, unit, sizeNote, plain = false, uploadFolder = "gift-cards", addSlot, elAction, safeArea = null, focus = null }: {
   value: CardDoc;
   onChange: (next: CardDoc) => void;
   uploadedFonts?: UploadedFont[];
@@ -122,6 +122,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   uploadFolder?: string;
   /** ช่องเสริมบนสุดของแท็บ "เพิ่ม" (เช่น รูปสินค้าของโปรเจกต์ · สีจากรูปตัวอย่าง) */
   addSlot?: (api: CardDesignerAddApi) => ReactNode;
+  /** คำสั่งพิเศษของชิ้น (เช่น แก้คำจากชุดตัวอักษร) — ดับเบิลคลิก หรือบนสุดของเมนูคลิกขวา */
+  elAction?: (e: CardEl) => { label: string; run: (api: CardDesignerAddApi) => void } | null;
   /** Creative Studio รอบ 6: เขตที่ปุ่มแอปบัง (สัดส่วน 0–1 ของแต่ละด้าน) → แถบแดงจางบนจอ (ไม่ติดตอนส่งออก) */
   safeArea?: { t: number; r: number; b: number; l: number } | null;
   /** Creative Studio รอบ 6: เลือกชิ้นนี้ให้ (ปุ่ม "ไปที่ชิ้นนั้น" ในผลตรวจ) · n เปลี่ยน = เลือกซ้ำ */
@@ -808,15 +810,17 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 
   // ── ส่วนหน้าจอ ──
   const sizeKey = CARD_SIZES.find((s) => s.w === doc.w && s.h === doc.h)?.key ?? "custom";
+  /** ให้หน้าที่ใช้ตัวออกแบบใส่/แก้ชิ้นได้ (ปุ่มเพิ่ม · คำสั่งพิเศษของชิ้น) */
+  const addApi = (): CardDesignerAddApi => ({ doc, add: (els) => {
+    const room = CARD_MAX_ELS - docRef.current.els.length;
+    if (room <= 0) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้น`, `Up to ${CARD_MAX_ELS} elements`)); return; }
+    const list = els.slice(0, room);
+    commit({ ...docRef.current, els: [...docRef.current.els, ...list] });
+    if (list.length) { setSel(list[list.length - 1].id); setTab("edit"); }
+  }, commit: (next) => commit(next) });
   const addPanel = (
     <div className="space-y-3">
-      {addSlot?.({ doc, add: (els) => {
-        const room = CARD_MAX_ELS - docRef.current.els.length;
-        if (room <= 0) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้น`, `Up to ${CARD_MAX_ELS} elements`)); return; }
-        const list = els.slice(0, room);
-        commit({ ...docRef.current, els: [...docRef.current.els, ...list] });
-        if (list.length) { setSel(list[list.length - 1].id); setTab("edit"); }
-      }, commit: (next) => commit(next) })}
+      {addSlot?.(addApi())}
       <div className="grid grid-cols-2 gap-1.5">
         <button type="button" className={btn()} onClick={() => { const el = newTextEl(docRef.current); addEl(el); setTimeout(() => startEditNew(el), 0); }}><Icon value="i:typography" /> {t("ข้อความ", "Text")}</button>
         <button type="button" className={btn()} disabled={uploading} onClick={() => pickUpload("el")}><Icon value="i:upload" /> {uploading ? t("กำลังอัป…", "Uploading…") : t("รูป PNG", "PNG image")}</button>
@@ -1063,6 +1067,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       { key: "bottom", label: t("ไปล่างสุด", "Send to back"), icon: "i:chevron-down", onSelect: () => move(e.id, "bottom") },
       { type: "divider", key: "d2" },
     ];
+    const special = target.length === 1 && !e.locked ? elAction?.(e) : null;
+    if (special) items.unshift({ key: "special", label: special.label, icon: "i:edit", onSelect: () => special.run(addApi()) }, { type: "divider", key: "d0" });
     if (target.length >= 2) items.push({ key: "group", label: t("จัดกลุ่ม", "Group"), icon: "i:folder-plus", shortcut: "G", onSelect: () => layers.group(target) });
     if (grouped) items.push({ key: "ungroup", label: t("แยกกลุ่ม", "Ungroup"), icon: "i:folder-open", shortcut: "U", onSelect: () => layers.ungroup(target) });
     items.push({ key: "hide", label: hidden ? t("แสดง", "Show") : t("ซ่อน", "Hide"), icon: hidden ? "i:eye" : "i:eye-off", shortcut: "H", onSelect: () => layers.toggleFlag(target, "hidden") });
@@ -1136,7 +1142,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             <div className="absolute inset-0 overflow-hidden">
               <CardLayers doc={doc} k={k} bgPointer={false} plainId={plainId} renderEl={(e) => editing?.id !== e.id && (
                 <div key={e.id} {...elMenu(e)} onPointerDown={(ev) => { elMenu(e).onPointerDown(ev); onElDown(ev, e); }}
-                  onDoubleClick={() => { if (e.group && enteredGroup !== e.group) { enterGroupAt(e); setTab("edit"); } else if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
+                  onDoubleClick={() => { if (e.group && enteredGroup !== e.group) { enterGroupAt(e); setTab("edit"); } else if (!e.locked && elAction?.(e)) elAction(e)!.run(addApi()); else if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
                   title={e.group && enteredGroup !== e.group ? t("ชิ้นในกลุ่ม — ลากย้ายทั้งกลุ่ม · ดับเบิลคลิกเพื่อแก้ทีละชิ้น", "Grouped — drag moves the whole group · double-click to edit one piece") : e.kind === "text" && !e.locked ? t("ดับเบิลคลิกเพื่อพิมพ์บนการ์ด", "Double-click to type on the card") : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
                   <ElView e={e} k={k} sample={sampleView(e, sample)} plainLook={plainId === e.id} />
                 </div>

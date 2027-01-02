@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { useFileDrop } from "@/components/file-drop";
 import { copyImageToClipboard, copyTextWithImage, downloadImageAsJpg, shareTextWithImages } from "@/lib/image-clipboard";
@@ -93,7 +94,7 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
   onText?: (text: string, usedPrompt: string) => void | string | Promise<void | string>;
   phone?: boolean; busy?: boolean;
 }) {
-  const toast = useToast();
+  const t = useT(), toast = useToast();
   const btn = promptButton(ai.serviceKey);
   const [edit, setEdit] = useState(false);
   const [text, setText] = useState(prompt);
@@ -108,19 +109,19 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
     if (typeof r === "string" && r) setPasteErr(r);
   };
   const copyRetry = async () => {
-    try { await copyTextWithImage(PROMPT_RETRY_HINT, null); toast.info("คัดลอกแล้ว — วางในแชตเดิมของ AI แล้วกดส่ง"); }
-    catch { toast.error("คัดลอกไม่สำเร็จ"); }
+    try { await copyTextWithImage(PROMPT_RETRY_HINT, null); toast.info(t("คัดลอกแล้ว — วางในแชตเดิมของ AI แล้วกดส่ง", "Copied. Paste it into the same AI chat and send")); }
+    catch { toast.error(t("คัดลอกไม่สำเร็จ", "Couldn't copy")); }
   };
   const fileRef = useRef<HTMLInputElement>(null);
-  const drop = useFileDrop((files) => void onFiles?.(files, text), { accept: "image/", disabled: busy, onReject: () => toast.error("วางได้เฉพาะรูป") });
+  const drop = useFileDrop((files) => void onFiles?.(files, text), { accept: "image/", disabled: busy, onReject: () => toast.error(t("วางได้เฉพาะรูป", "Images only")) });
 
   const flash = (k: number | "text") => { setCopied(k); setTimeout(() => setCopied((c) => (c === k ? null : c)), 1600); };
   const copy = async (imgIdx: number | null) => {
     try {
       const got = await copyTextWithImage(text, imgIdx == null ? null : images[imgIdx] ?? null);
       flash(imgIdx ?? "text");
-      if (imgIdx != null && got === "text") toast.info("คัดลอกได้แค่ข้อความ — แนบรูปเองในแอป AI");
-    } catch { toast.error("คัดลอกไม่สำเร็จ — เลือกข้อความในกล่อง แล้วกด Ctrl+C"); setEdit(true); }
+      if (imgIdx != null && got === "text") toast.info(t("คัดลอกได้แค่ข้อความ — แนบรูปเองในแอป AI", "Only the text was copied. Attach the picture yourself in the AI app"));
+    } catch { toast.error(t("คัดลอกไม่สำเร็จ — เลือกข้อความในกล่อง แล้วกด Ctrl+C", "Couldn't copy. Select the text in the box and press Ctrl+C")); setEdit(true); }
   };
   // รูปอย่างเดียว (ChatGPT ไม่รับรูปที่มาพร้อมข้อความในคลิปบอร์ดเดียวกัน) · คัดลอกไม่ได้ = ดาวน์โหลดไฟล์ให้ลากไปวาง
   const copyImage = async (i: number) => {
@@ -129,10 +130,10 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
     try {
       await copyImageToClipboard(url);
       flash(i);
-      toast.info("คัดลอกรูปแล้ว — วาง (Ctrl+V) ในแชต AI แล้วกลับมากด \"คัดลอกข้อความ\"");
+      toast.info(t("คัดลอกรูปแล้ว — วาง (Ctrl+V) ในแชต AI แล้วกลับมากด \"คัดลอกข้อความ\"", "Picture copied. Paste it (Ctrl+V) in the AI chat, then come back and press \"Copy text\""));
     } catch {
-      try { await downloadImageAsJpg(url, `image-${i + 1}`); flash(i); toast.info("คัดลอกรูปไม่ได้ — ดาวน์โหลดไฟล์ให้แล้ว ลากไฟล์ไปวางในแชต AI"); }
-      catch { toast.error("เตรียมรูปไม่สำเร็จ — แนบรูปเองในแอป AI"); }
+      try { await downloadImageAsJpg(url, `image-${i + 1}`); flash(i); toast.info(t("คัดลอกรูปไม่ได้ — ดาวน์โหลดไฟล์ให้แล้ว ลากไฟล์ไปวางในแชต AI", "Couldn't copy the picture, so the file was downloaded. Drag it into the AI chat")); }
+      catch { toast.error(t("เตรียมรูปไม่สำเร็จ — แนบรูปเองในแอป AI", "Couldn't prepare the picture. Attach it yourself in the AI app")); }
     }
   };
   const share = async () => {
@@ -143,7 +144,7 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
     try {
       const s = await call<SavedPrompt>("/api/ai-prompts", "POST", { service_key: ai.serviceKey, body: text, title: text.split("\n").find((l) => l.trim())?.slice(0, 60) });
       ai.setSaved((list) => [s, ...list]);
-      toast.undo("เก็บ prompt นี้ไว้แล้ว", async () => {
+      toast.undo(t("เก็บ prompt นี้ไว้แล้ว", "Prompt saved"), async () => {
         try { await call(`/api/ai-prompts/${s.id}`, "DELETE"); ai.setSaved((list) => list.filter((x) => x.id !== s.id)); }
         catch (e) { toast.error((e as Error).message); }
       });
@@ -153,14 +154,14 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
     try {
       await call(`/api/ai-prompts/${s.id}`, "DELETE");
       ai.setSaved((list) => list.filter((x) => x.id !== s.id));
-      toast.undo("ลบ prompt ที่เก็บไว้แล้ว", async () => {
+      toast.undo(t("ลบ prompt ที่เก็บไว้แล้ว", "Saved prompt deleted"), async () => {
         try { const back = await call<SavedPrompt>(`/api/ai-prompts/${s.id}`, "PATCH", { restore: true }); ai.setSaved((list) => [back, ...list]); }
         catch (e) { toast.error((e as Error).message); }
       });
     } catch (e) { toast.error((e as Error).message); }
   };
   const renameSaved = async (s: SavedPrompt) => {
-    const title = window.prompt("ตั้งชื่อ prompt นี้", s.title ?? "");
+    const title = window.prompt(t("ตั้งชื่อ prompt นี้", "Name this prompt"), s.title ?? "");
     if (title == null) return;
     try { const n = await call<SavedPrompt>(`/api/ai-prompts/${s.id}`, "PATCH", { title }); ai.setSaved((list) => list.map((x) => (x.id === s.id ? n : x))); }
     catch (e) { toast.error((e as Error).message); }
@@ -179,35 +180,35 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
 
   return (
     <div className="space-y-2">
-      {step(1, phone ? "ส่ง prompt + รูป ไปแอป AI" : "คัดลอก prompt + รูป", (
+      {step(1, phone ? t("ส่ง prompt + รูป ไปแอป AI", "Send the prompt + picture to an AI app") : t("คัดลอก prompt + รูป", "Copy the prompt + picture"), (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-1.5">
-            {phone && <button type="button" onClick={() => void share()} className={`${small} w-full justify-center`}><Icon name="share" />แชร์ prompt{images.length ? ` + รูป ${images.length}` : ""} → แอป AI</button>}
+            {phone && <button type="button" onClick={() => void share()} className={`${small} w-full justify-center`}><Icon name="share" />{t("แชร์ prompt", "Share prompt")}{images.length ? t(` + รูป ${images.length}`, ` + ${images.length} picture(s)`) : ""} → {t("แอป AI", "AI app")}</button>}
             {!phone && images.map((_, i) => (
-              <button key={i} type="button" onClick={() => void copyImage(i)} className={small}><Icon name={done(i) ? "check" : "photo"} />{images.length > 1 ? `คัดลอกรูป ${i + 1}` : "① คัดลอกรูป"}</button>
+              <button key={i} type="button" onClick={() => void copyImage(i)} className={small}><Icon name={done(i) ? "check" : "photo"} />{images.length > 1 ? t(`คัดลอกรูป ${i + 1}`, `Copy picture ${i + 1}`) : t("① คัดลอกรูป", "① Copy picture")}</button>
             ))}
-            <button type="button" onClick={() => void copy(null)} className={small}><Icon name={done("text") ? "check" : "copy"} />{images.length && !phone ? "② คัดลอกข้อความ" : "คัดลอก prompt"}</button>
-            <button type="button" onClick={() => setEdit((v) => !v)} className={small}><Icon name="pencil" />{edit ? "ซ่อน prompt" : "ดู/แก้ prompt"}</button>
+            <button type="button" onClick={() => void copy(null)} className={small}><Icon name={done("text") ? "check" : "copy"} />{images.length && !phone ? t("② คัดลอกข้อความ", "② Copy text") : t("คัดลอก prompt", "Copy prompt")}</button>
+            <button type="button" onClick={() => setEdit((v) => !v)} className={small}><Icon name="pencil" />{edit ? t("ซ่อน prompt", "Hide prompt") : t("ดู/แก้ prompt", "View/edit prompt")}</button>
           </div>
-          {!phone && images.length > 0 && <p className="text-[11px] text-slate-500">แอป AI วางได้ทีละอย่าง: กดคัดลอกรูป → วางในแชต → กลับมากดคัดลอกข้อความ → วาง แล้วกดส่ง</p>}
+          {!phone && images.length > 0 && <p className="text-[11px] text-slate-500">{t("แอป AI วางได้ทีละอย่าง: กดคัดลอกรูป → วางในแชต → กลับมากดคัดลอกข้อความ → วาง แล้วกดส่ง", "AI apps take one paste at a time: copy the picture → paste it in the chat → come back, copy the text → paste, then send")}</p>}
           {edit && (
             <div className="space-y-1.5">
               <textarea value={text} onChange={(e) => { touched.current = true; setText(e.target.value); }} rows={phone ? 6 : 7}
-                className="w-full rounded-md border border-slate-300 p-2 font-mono text-[12px] leading-5 text-slate-700" aria-label="prompt ที่จะคัดลอก" />
+                className="w-full rounded-md border border-slate-300 p-2 font-mono text-[12px] leading-5 text-slate-700" aria-label={t("prompt ที่จะคัดลอก", "Prompt to copy")} />
               <div className="flex flex-wrap items-center gap-1.5">
-                <button type="button" onClick={() => void star()} className={small}><Icon name="star" />เก็บ prompt นี้</button>
-                {touched.current && text !== prompt && <button type="button" onClick={resetText} className={small}><Icon name="arrow-back-up" />กลับเป็นค่าตั้งต้น</button>}
-                {ai.isCustom && <span className="text-[11px] text-slate-500">ใช้ prompt กลางที่แอดมินแก้ไว้</span>}
+                <button type="button" onClick={() => void star()} className={small}><Icon name="star" />{t("เก็บ prompt นี้", "Save this prompt")}</button>
+                {touched.current && text !== prompt && <button type="button" onClick={resetText} className={small}><Icon name="arrow-back-up" />{t("กลับเป็นค่าตั้งต้น", "Back to default")}</button>}
+                {ai.isCustom && <span className="text-[11px] text-slate-500">{t("ใช้ prompt กลางที่แอดมินแก้ไว้", "Using the shared prompt set by an admin")}</span>}
               </div>
               {ai.saved.length > 0 && (
                 <div className="rounded-md border border-slate-200">
-                  <div className="border-b border-slate-100 px-2 py-1 text-[11px] text-slate-500">prompt ที่เก็บไว้ ({ai.saved.length})</div>
+                  <div className="border-b border-slate-100 px-2 py-1 text-[11px] text-slate-500">{t("prompt ที่เก็บไว้", "Saved prompts")} ({ai.saved.length})</div>
                   <ul className="max-h-40 overflow-auto">
                     {ai.saved.map((s) => (
                       <li key={s.id} className="flex items-center gap-1 px-2 py-1 text-[12px] hover:bg-slate-50">
                         <button type="button" onClick={() => useSaved(s)} className="min-w-0 flex-1 truncate text-left text-slate-700" title={s.body}>{s.title || s.body.slice(0, 60)}</button>
-                        <button type="button" onClick={() => void renameSaved(s)} className="rounded p-1 text-slate-400 hover:text-slate-700" aria-label="เปลี่ยนชื่อ"><Icon name="pencil" /></button>
-                        <button type="button" onClick={() => void removeSaved(s)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label="ลบ"><Icon name="trash" /></button>
+                        <button type="button" onClick={() => void renameSaved(s)} className="rounded p-1 text-slate-400 hover:text-slate-700" aria-label={t("เปลี่ยนชื่อ", "Rename")}><Icon name="pencil" /></button>
+                        <button type="button" onClick={() => void removeSaved(s)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label={t("ลบ", "Delete")}><Icon name="trash" /></button>
                       </li>
                     ))}
                   </ul>
@@ -217,37 +218,37 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
           )}
         </div>
       ))}
-      {step(2, "เปิดแอปแล้ววาง (Ctrl+V)", (
+      {step(2, t("เปิดแอปแล้ววาง (Ctrl+V)", "Open the app and paste (Ctrl+V)"), (
         <div className="flex flex-wrap gap-1.5">
           {(btn?.apps ?? ["chatgpt", "gemini"]).map((a) => (
-            <a key={a} href={AI_APPS[a].url} target="_blank" rel="noopener noreferrer" className={small}>เปิด {AI_APPS[a].th} <Icon name="external-link" /></a>
+            <a key={a} href={AI_APPS[a].url} target="_blank" rel="noopener noreferrer" className={small}>{t("เปิด", "Open")} {AI_APPS[a].th} <Icon name="external-link" /></a>
           ))}
         </div>
       ))}
-      {step(3, result === "image" ? "เอารูปที่ได้กลับมา" : "วางคำตอบกลับมา", result === "image" ? (
+      {step(3, result === "image" ? t("เอารูปที่ได้กลับมา", "Bring the picture back") : t("วางคำตอบกลับมา", "Paste the answer back"), result === "image" ? (
         <div {...drop.guard}>
           <div {...drop.zone("result")} tabIndex={0}
             className={`rounded-lg border border-dashed px-3 py-4 text-center text-[12px] text-slate-500 ${drop.over === "result" ? "border-violet-400 bg-violet-50" : "border-slate-300"}`}>
-            {phone ? "บันทึกรูปจากแอป แล้วกดเลือกรูป" : "ลากรูปมาวาง หรือชี้ตรงนี้แล้วกด Ctrl+V"}
-            <div className="mt-2"><button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className={small}><Icon name="photo" />{busy ? "กำลังบันทึก…" : "เลือกรูปผลลัพธ์"}</button></div>
+            {phone ? t("บันทึกรูปจากแอป แล้วกดเลือกรูป", "Save the picture from the app, then choose it here") : t("ลากรูปมาวาง หรือชี้ตรงนี้แล้วกด Ctrl+V", "Drop the picture here, or point here and press Ctrl+V")}
+            <div className="mt-2"><button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className={small}><Icon name="photo" />{busy ? t("กำลังบันทึก…", "Saving…") : t("เลือกรูปผลลัพธ์", "Choose the result")}</button></div>
             <input ref={fileRef} type="file" accept="image/png,image/webp,image/jpeg" multiple hidden
               onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void onFiles?.(fs, text); }} />
           </div>
         </div>
       ) : (
         <div className="space-y-1.5">
-          <textarea value={pasted} onChange={(e) => { setPasted(e.target.value); setPasteErr(null); }} rows={4} placeholder="วางคำตอบจาก ChatGPT / Gemini ตรงนี้"
+          <textarea value={pasted} onChange={(e) => { setPasted(e.target.value); setPasteErr(null); }} rows={4} placeholder={t("วางคำตอบจาก ChatGPT / Gemini ตรงนี้", "Paste the answer from ChatGPT / Gemini here")}
             className={`w-full rounded-md border p-2 text-[13px] ${pasteErr ? "border-rose-300" : "border-slate-300"}`} />
           {pasteErr && (
             <div role="alert" className="rounded-md bg-rose-50 px-2.5 py-2 text-[12px] text-rose-700">
-              <div><Icon name="warning" /> อ่านคำตอบไม่ได้: {pasteErr}</div>
+              <div><Icon name="warning" /> {t("อ่านคำตอบไม่ได้", "Couldn't read the answer")}: {pasteErr}</div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                <button type="button" onClick={() => void copyRetry()} className={small}><Icon name="copy" />คัดลอกคำขอให้ AI ตอบใหม่</button>
-                <button type="button" onClick={() => void copy(null)} className={small}><Icon name="copy" />คัดลอก prompt ใหม่ทั้งหมด</button>
+                <button type="button" onClick={() => void copyRetry()} className={small}><Icon name="copy" />{t("คัดลอกคำขอให้ AI ตอบใหม่", "Copy a request to answer again")}</button>
+                <button type="button" onClick={() => void copy(null)} className={small}><Icon name="copy" />{t("คัดลอก prompt ใหม่ทั้งหมด", "Copy the whole prompt again")}</button>
               </div>
             </div>
           )}
-          <button type="button" disabled={busy || !pasted.trim()} onClick={() => void submitText()} className={small}><Icon name="check" />{busy ? "กำลังใส่…" : "ใช้คำตอบนี้"}</button>
+          <button type="button" disabled={busy || !pasted.trim()} onClick={() => void submitText()} className={small}><Icon name="check" />{busy ? t("กำลังใส่…", "Applying…") : t("ใช้คำตอบนี้", "Use this answer")}</button>
         </div>
       ))}
     </div>

@@ -78,6 +78,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   studio_themes:                 E("creative", "ธีมประจำ (แบรนด์/เทศกาล)"),
   studio_psd_jobs:               E("creative", "งานใส่รูปลงเทมเพลต Photoshop"),
   studio_letterings:             E("creative", "ตัวหนังสือแต่งแบนเนอร์"),
+  studio_letter_sets:            E("creative", "ชุดตัวอักษร A–Z Creative Studio"),
   studio_type_items:             E("creative", "ตัวหนังสือศิลป์ Creative Studio"),   // ลิงก์โปรเจกต์อยู่ใน metadata.project_id
   ai_prompts:                    E("settings", "prompt กลาง / prompt ที่เก็บไว้ (โหมด prompt)"),
   file:                          E("files", "ไฟล์ที่อัปโหลด"),
