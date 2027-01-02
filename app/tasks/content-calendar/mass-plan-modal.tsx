@@ -19,6 +19,8 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { Choice } from "@/components/choice";
+import { Popover } from "@/components/popover";
+import type { ContextMenuItem } from "@/components/context-menu";
 import { PlatformIcon } from "@/components/platform-icon";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
 import { labelName } from "@/lib/marketing/sku-list";
@@ -62,8 +64,8 @@ import { platformMeta, type PlatformOpt } from "../use-options";
 import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
 import { useMassPlanPhotos } from "./mass-plan-photos";
 import { MassPlanOverview, type OverviewUnit } from "./mass-plan-overview";
+import { RecurringPlanPanel } from "./recurring-plan-panel";
 import { MassDayDetail, dayTitle, type MassDayDetailProps } from "./mass-day-detail";
-import { useEscLayer } from "@/components/modal/esc-layer";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { MassReviewBoard, useMassPhotoUpload } from "./mass-plan-review-board";
 import { MassPiecePicker, MassRecipeBar, usePieceTypes } from "./mass-pieces";
@@ -88,7 +90,11 @@ const LEVEL_CLS: Record<"error" | "warn" | "info" | "ok", string> = {
 };
 const LEVEL_ICON: Record<"error" | "warn" | "ok", string> = { error: "cancel", warn: "warning", ok: "done" };
 const inputCls = "h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-violet-400 focus:outline-none";
+const gearCls = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-violet-700";
 const chipCls = (on: boolean) => `inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-sm border transition ${on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"}`;
+
+/** แบรนด์เริ่มต้นเมื่อปฏิทินดูทุกแบรนด์ (เจ้าของสั่ง 2027-01-03) · ไม่เจอชื่อนี้ = แบรนด์แรก */
+const firstBrand = (brands: BrandOption[]) => (brands.find((b) => /^louis\s*montini$/i.test(b.name.trim())) ?? brands[0])?.id ?? "";
 
 export function MassPlanModal({ open, onClose, brands, platforms, pset, items, defaultBrandId, defaultMonth, onCreated, startFromPhotos, photoFiles, photoDate, initial }: {
   open: boolean;
@@ -164,7 +170,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     return { start: r.start < today ? today : r.start, end: r.end };
   };
   const [step, setStep] = useState<Step>(startFromPhotos ? "photos" : "setup");
-  const [brandId, setBrandId] = useState<string>(defaultBrandId ?? brands[0]?.id ?? "");
+  const [brandId, setBrandId] = useState<string>(defaultBrandId ?? firstBrand(brands));
   const [start, setStart] = useState(() => initRange().start);
   const [end, setEnd] = useState(() => initRange().end);
   // จำนวนต่อประเภทชิ้นงาน (id → ความถี่) เริ่มว่าง — ช่องทางที่ลง = ช่องทางที่มีอย่างน้อย 1 ประเภท
@@ -257,6 +263,9 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   // แนวคอนเทนต์: เพิ่มเองได้ · แก้/ลบ/ชื่ออังกฤษ ในป๊อปกลาง LabelManagerModal (ป้ายการตลาดชนิด pillar · ใช้ร่วมทุกแบรนด์)
   const [pillarMgr, setPillarMgr] = useState(false);
   const [newPillar, setNewPillar] = useState<string | null>(null);
+  const pillarOn = pillars.filter((p) => selPillars.has(p.name));
+  const pillarText = !pillarOn.length ? t("ไม่ระบุแนว", "No style set") : pillarOn.length === pillars.length ? t(`ใช้ทุกแนว (${pillars.length})`, `All styles (${pillars.length})`)
+    : `${pillarOn.slice(0, 2).map((p) => t(p.name, p.name_en || p.name)).join(", ")}${pillarOn.length > 2 ? ` +${pillarOn.length - 2}` : ""}`;
   const [moreOpen, setMoreOpen] = useState(false);
   // ข้อมูลจริงที่ AI อ่านก่อนวางแผน (P1–P6 + ความจำ AI) — ใช้ทั้งปุ่มขอ prompt และ AI ในระบบ
   const [srcSel, setSrcSel] = useState<Set<MassContextSource>>(() => new Set(MASS_CONTEXT_SOURCES));
@@ -286,7 +295,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     else if (kind === "2w") { setStart(today); setEnd(addDaysKey(today, 13)); }
     else { const [y, m] = today.slice(0, 7).split("-").map(Number); const ym = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`; const r = monthRange(ym); setStart(r.start); setEnd(r.end); }
   };
-  useEffect(() => { if (!brandId && brands[0]) setBrandId(defaultBrandId ?? brands[0].id); }, [brands, brandId, defaultBrandId]);
+  useEffect(() => { if (!brandId && brands[0]) setBrandId(defaultBrandId ?? firstBrand(brands)); }, [brands, brandId, defaultBrandId]);
 
   useEffect(() => {
     if (!open || !brandId) return;
@@ -360,7 +369,6 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [skipSel, setSkipSel] = useState<Set<string>>(new Set());
   const [skipMode, setSkipMode] = useState<MassSkipMode>("move");
   const [holBusy, setHolBusy] = useState(false);
-  const overviewRef = useRef<HTMLDivElement>(null);
   const planStart = start < today ? today : start;
   const planOk = rangeOk && planStart <= end;
   const skipDays = useMemo(() => new Set(planOk ? [...skipSel].filter((d) => d >= planStart && d <= end).sort() : []), [skipSel, planStart, end, planOk]);
@@ -391,9 +399,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     } catch (e) { pushToast("error", t("โหลดวันหยุดบริษัทไม่สำเร็จ: ", "Couldn't load company holidays: ") + (e as Error).message); }
     finally { setHolBusy(false); }
   };
+  // กล่อง "วันที่ไม่ลง" เอาออกแล้ว (เจ้าของสั่ง 2027-01-03) — คำสั่งทั้งหมดอยู่ในเมนูคลิกขวาของปฏิทิน
+  const skipMenu: ContextMenuItem[] = [
+    { type: "section", key: "skip-s", label: skipDays.size ? t(`ข้าม ${skipDays.size} วัน · เหลือลงได้ ${openCount} วัน`, `${skipDays.size} skipped · ${openCount} days left`) : t("วันที่ไม่ลง", "Days to skip") },
+    { key: "holidays", label: t("ข้ามวันหยุดบริษัท", "Skip company holidays"), disabled: holBusy, onSelect: () => void skipHolidays() },
+    ...(skipDays.size ? [
+      { type: "toggle", key: "move", label: t("ย้ายโพสต์ของวันที่ข้ามไปวันอื่น", "Move skipped days' posts to other days"), on: skipMode === "move", onSelect: () => setSkipMode(skipMode === "move" ? "drop" : "move") } as ContextMenuItem,
+      { key: "clear", label: t("กลับมาลงทุกวันที่ข้าม", "Post on all skipped days again"), onSelect: () => toggleSkip([...skipDays], false) },
+    ] : []),
+  ];
   // ── แบนเนอร์ประจำ: รอบจากเทมเพลตประจำในช่วงนี้ (ข้อเสนอ 3) ──
   const [recur, setRecur] = useState<{ key: string; rules: PlanRule[]; occ: PlanOccurrence[]; failed: boolean } | null>(null);
   const [recurOff, setRecurOff] = useState<Set<string>>(new Set());
+  const [recurMgr, setRecurMgr] = useState(false);   // ป๊อปจัดการเทมเพลตประจำ
+  const [recurVer, setRecurVer] = useState(0);       // แก้เทมเพลตแล้ว = โหลดรอบใหม่
   const recurKey = planOk && step === "setup" ? `${planStart}|${end}` : null;
   useEffect(() => {
     if (!recurKey) return;
@@ -402,7 +421,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     listPlanRecurring({ from, to }).then((r) => { if (alive) setRecur({ key: recurKey, rules: r.rules, occ: r.occurrences, failed: false }); })
       .catch(() => { if (alive) setRecur({ key: recurKey, rules: [], occ: [], failed: true }); });
     return () => { alive = false; };
-  }, [recurKey]);
+  }, [recurKey, recurVer]);
   const recurRows = useMemo(() => {
     if (!recur || recur.key !== `${planStart}|${end}`) return [];
     const types = activePieces(pieceTypes);
@@ -631,20 +650,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     } catch (e) { pushToast("error", (e as Error).message); }
     finally { setIdeaBusy(false); }
   };
-  const desk = useMediaQuery("(min-width: 1024px)");
+  const desk = useMediaQuery("(min-width: 1024px)");   // ใช้เลือกคำแนะนำ คลิกขวา/กดค้าง
   const dayOpen = step === "setup" && planOk && !!openDay && openDay >= planStart && openDay <= end ? openDay : null;
-  const setupRef = useRef<HTMLDivElement>(null);
-  const scrollBack = useRef<{ el: HTMLElement; top: number } | null>(null);
-  const showDay = (d: string) => {
-    if (!dayOpen && desk) {   // จำตำแหน่งเลื่อนของช่องตั้งค่า ปิดแผงแล้วกลับที่เดิม
-      let el = setupRef.current?.parentElement ?? null;
-      while (el && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
-      scrollBack.current = el ? { el, top: el.scrollTop } : null;
-    }
-    setOpenDay((cur) => (cur === d && desk ? null : d));
-  };
-  useEffect(() => { if (!dayOpen && scrollBack.current) { const s = scrollBack.current; scrollBack.current = null; s.el.scrollTop = s.top; } }, [dayOpen]);
-  useEscLayer(!!dayOpen && desk, () => setOpenDay(null));
   const dayProps: MassDayDetailProps | null = dayOpen ? {
     date: dayOpen, slots, units, ideas, onIdeas: setIdeas, skipped: skipDays.has(dayOpen), onRestoreDay: () => toggleSkip([dayOpen], false),
     special: specialDays.find((d) => d.date === dayOpen)?.label, existing: existing.filter((x) => x.date === dayOpen).map((x) => x.title), labelOf, products, canPickSku: canPickSku && !!brandId,
@@ -1003,16 +1010,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
         {step === "photos" && photos.body}
         {step === "setup" && (
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-          {dayProps && desk && (
-            <div className="min-w-0 space-y-3">
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setOpenDay(null)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="back" /> {t("กลับไปตั้งค่าแผน", "Back to plan settings")}</button>
-                <h3 className="min-w-0 flex-1 truncate text-base font-semibold text-slate-800">{dayTitle(dayProps.date)}</h3>{dayNav}
-              </div>
-              <MassDayDetail {...dayProps} />
-            </div>
-          )}
-          <div ref={setupRef} className={`min-w-0 space-y-4 ${dayProps && desk ? "hidden" : ""}`}>
+          <div className="min-w-0 space-y-4">
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
               <label className="block">
                 <span className="mb-1 block text-xs text-slate-500">{t("แบรนด์", "Brand")}</span>
@@ -1044,37 +1042,6 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 </button>
               )}
             </div>
-            {planOk && (
-              <div className="rounded-xl border border-slate-200 p-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-medium text-slate-600">{t("วันที่ไม่ลง", "Days to skip")}</span>
-                  <span className="text-[11px] text-slate-500">{skipDays.size
-                    ? t(`ข้าม ${skipDays.size} วัน · เหลือลงได้ ${openCount} วัน`, `${skipDays.size} skipped · ${openCount} days left`)
-                    : desk ? t("คลิกขวาที่วันในปฏิทินภาพรวม แล้วเลือกไม่ลง", "Right-click a day in the preview calendar, then Skip") : t("กดค้างที่วันในปฏิทินภาพรวม แล้วเลือกไม่ลง", "Long-press a day in the preview calendar, then Skip")}</span>
-                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                    <button type="button" onClick={() => overviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 lg:hidden">{t("เลือกในปฏิทิน", "Pick on calendar")}</button>
-                    <button type="button" onClick={() => void skipHolidays()} disabled={holBusy} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">{holBusy ? t("กำลังโหลด…", "Loading…") : t("ข้ามวันหยุดบริษัท", "Skip company holidays")}</button>
-                    {skipDays.size > 0 && <button type="button" onClick={() => toggleSkip([...skipDays], false)} className="h-7 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">{t("ล้าง", "Clear")}</button>}
-                  </div>
-                </div>
-                {skipDays.size > 0 && (
-                  <div className="mt-2 space-y-2">
-                    <div className="flex flex-wrap gap-1">
-                      {[...skipDays].slice(0, 14).map((d) => (
-                        <button key={d} type="button" onClick={() => toggleSkip([d], false)} title={t("เอากลับมาลง", "Post on this day again")}
-                          className="h-6 rounded-md border border-rose-200 bg-rose-50 px-1.5 text-[11px] text-rose-700 hover:bg-rose-100">{wd()[weekdayOf(d)]} {Number(d.slice(8))}/{Number(d.slice(5, 7))} ×</button>
-                      ))}
-                      {skipDays.size > 14 && <span className="self-center text-[11px] text-slate-500">{t(`+อีก ${skipDays.size - 14} วัน`, `+${skipDays.size - 14} more`)}</span>}
-                    </div>
-                    <Choice use="one" label={t("โพสต์ของวันที่ข้าม", "Posts from skipped days")} value={skipMode} onChange={setSkipMode}
-                      options={[
-                        { key: "move", label: "ย้ายไปวันอื่น", label_en: "Move to other days", title: t("จำนวนโพสต์รวมเท่าเดิม", "Same total posts") },
-                        { key: "drop", label: "ตัดทิ้ง", label_en: "Drop them", title: t("จำนวนโพสต์ลดลงตามวันที่ข้าม", "Fewer posts") },
-                      ]} />
-                  </div>
-                )}
-              </div>
-            )}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-600">{t("จะลงอะไร ที่ไหน กี่ชิ้น", "What to post, where, how many")}</span>
@@ -1122,7 +1089,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             {planOk && (recurRows.length > 0 || recur?.failed) && (
               <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-2.5">
                 <div className="mb-1 flex flex-wrap items-center gap-2 text-xs"><span className="font-medium text-slate-700">{t("แบนเนอร์ประจำในช่วงนี้", "Regular banners in this range")}</span>
-                  <span className="text-[11px] text-slate-500">{t("จากเทมเพลตประจำ · เข้าแผนให้เอง", "From recurring templates · added automatically")}</span></div>
+                  <span className="text-[11px] text-slate-500">{t("จากเทมเพลตประจำ · เข้าแผนให้เอง", "From recurring templates · added automatically")}</span>
+                  <button type="button" onClick={() => setRecurMgr(true)} title={t("จัดการเทมเพลตประจำ", "Manage recurring templates")} aria-label={t("จัดการเทมเพลตประจำ", "Manage recurring templates")} className={`ml-auto ${gearCls}`}><Icon name="settings" /></button></div>
                 {recur?.failed ? <div className="text-xs text-amber-800">{t("โหลดเทมเพลตประจำไม่สำเร็จ — แผนจะยังไม่มีแบนเนอร์ประจำ", "Couldn't load recurring templates — they won't be in the plan")}</div> : (
                   <div className="space-y-1">{recurRows.map((o) => {
                     const off = skipDays.has(o.campaign_date);
@@ -1139,32 +1107,40 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               </div>
             )}
             <div>
-              <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-slate-600">{t("แนวคอนเทนต์", "Content styles")}</span>
-                {canRemember && <button type="button" onClick={() => setPillarMgr(true)} className="ml-auto h-7 px-2 inline-flex items-center gap-1 text-[11px] text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon name="settings" /> {t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")}</button>}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {pillars.map((p) => {
-                  const on = selPillars.has(p.name);
-                  return (
-                    <button key={p.id} type="button" className={chipCls(on)}
-                      onClick={() => setSelPillars((s0) => { const n = new Set(s0); if (n.has(p.name)) n.delete(p.name); else n.add(p.name); return n; })}>
-                      {on && <Icon name="done" />} {t(p.name, p.name_en || p.name)}
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-xs font-medium text-slate-600">{t("แนวคอนเทนต์", "Content styles")}</span>
+                {/* บรรทัดเดียวเสมอ ไม่ว่ามีกี่แนว (เจ้าของขอให้โล่ง 2027-01-03) — เลือก/เพิ่มในแผงเล็ก */}
+                <div className="min-w-0">
+                  <Popover width={288} panelClassName="w-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg" trigger={(toggle, on) => (
+                    <button type="button" onClick={toggle} aria-expanded={on} title={pillarText} className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:border-violet-300">
+                      <span className="truncate">{pillarText}</span><Icon value="i:chevron-down" className="shrink-0 text-slate-400" />
                     </button>
-                  );
-                })}
-                {canRemember && (newPillar == null ? (
-                  <button type="button" onClick={() => setNewPillar("")} className="h-8 px-3 rounded-full border border-dashed border-violet-300 text-sm text-violet-700 hover:bg-violet-50">＋ {t("เพิ่มแนว", "Add style")}</button>
-                ) : (
-                  <span className="inline-flex items-center gap-1">
-                    <input autoFocus value={newPillar} maxLength={60} onChange={(e) => setNewPillar(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addPillar(); } if (e.key === "Escape") setNewPillar(null); }}
-                      placeholder={t("เช่น แกะกล่อง", "e.g. Unboxing")} className="h-8 w-36 rounded-full border border-violet-300 px-3 text-sm focus:outline-none" />
-                    <button type="button" onClick={() => void addPillar()} disabled={!newPillar.trim()} className="h-8 px-3 rounded-full bg-violet-600 text-sm text-white disabled:opacity-50">{t("เพิ่ม", "Add")}</button>
-                    <button type="button" onClick={() => setNewPillar(null)} className="h-8 px-2 text-sm text-slate-500">{t("ยกเลิก", "Cancel")}</button>
-                  </span>
-                ))}
-                {!pillars.length && !canRemember && <span className="text-xs text-slate-400">{t("ยังไม่มีแนวคอนเทนต์", "No styles yet")}</span>}
+                  )}>{() => (
+                    <div>
+                      {pillars.length > 1 && (
+                        <button type="button" onClick={() => setSelPillars(new Set(pillarOn.length === pillars.length ? [] : pillars.map((p) => p.name)))} className="h-8 w-full rounded-lg px-2 text-left text-xs text-violet-700 hover:bg-violet-50">{pillarOn.length === pillars.length ? t("เอาออกทั้งหมด", "Clear all") : t("เลือกทั้งหมด", "Select all")}</button>
+                      )}
+                      <div className="max-h-64 overflow-y-auto">
+                        {pillars.map((p) => (
+                          <label key={p.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-slate-700 hover:bg-slate-50">
+                            <input type="checkbox" checked={selPillars.has(p.name)} className="h-4 w-4 accent-violet-600"
+                              onChange={() => setSelPillars((s0) => { const n = new Set(s0); if (n.has(p.name)) n.delete(p.name); else n.add(p.name); return n; })} />
+                            <span className="min-w-0 truncate">{t(p.name, p.name_en || p.name)}</span>
+                          </label>
+                        ))}
+                        {!pillars.length && <div className="px-2 py-2 text-xs text-slate-500">{t("ยังไม่มีแนวคอนเทนต์", "No styles yet")}</div>}
+                      </div>
+                      {canRemember && (
+                        <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-1.5">
+                          <input value={newPillar ?? ""} maxLength={60} onChange={(e) => setNewPillar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addPillar(); } }}
+                            aria-label={t("เพิ่มแนว", "Add style")} placeholder={t("เพิ่มแนว เช่น แกะกล่อง", "Add a style, e.g. Unboxing")} className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm focus:border-violet-400 focus:outline-none" />
+                          <button type="button" onClick={() => void addPillar()} disabled={!newPillar?.trim()} className="h-8 shrink-0 rounded-lg bg-violet-600 px-3 text-sm text-white disabled:opacity-50">{t("เพิ่ม", "Add")}</button>
+                        </div>
+                      )}
+                    </div>
+                  )}</Popover>
+                </div>
+                {canRemember && <button type="button" onClick={() => setPillarMgr(true)} title={t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")} aria-label={t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")} className={gearCls}><Icon name="settings" /></button>}
               </div>
             </div>
             <label className="block">
@@ -1272,7 +1248,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             )}
             {setupErr && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{setupErr}</div>}
           </div>
-          <div ref={overviewRef} className="min-w-0 scroll-mt-2 lg:sticky lg:top-0 lg:self-start">
+          <div className="min-w-0 lg:sticky lg:top-0 lg:self-start">
             {chosen.length > 0 && planOk && (
               <div className="mb-2 space-y-1.5 rounded-xl border border-violet-200 bg-violet-50/50 p-2.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1288,7 +1264,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   : t("AI ดูสินค้าขายดี ของค้าง เทรนด์ วันสำคัญ แล้วเสนอโพสต์ละ 3 แบบ เรากดวันเพื่อเลือกเอง", "The AI checks best sellers, slow stock, trends and key dates, then offers 3 ideas per post for you to choose")}{noIdea.length > IDEA_MAX_SLOTS && <> · {t(`ครั้งละไม่เกิน ${IDEA_MAX_SLOTS} โพสต์ กดซ้ำเพื่อทำต่อ`, `up to ${IDEA_MAX_SLOTS} posts per press`)}</>}</div>
               </div>
             )}
-            <MassPlanOverview units={units} slots={slots} ideas={ideas} openDay={dayOpen} onOpenDay={showDay} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip}
+            <MassPlanOverview units={units} slots={slots} ideas={ideas} openDay={dayOpen} onOpenDay={setOpenDay} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip} skipMenu={skipMenu}
               plats={chosen.map((p) => ({ code: p.code, label: p.label, count: platCount(p.code) }))}
               existingDates={existing.map((x) => x.date).filter((d): d is string => !!d)} specialDays={specialDays} production={production} />
           </div>
@@ -1542,7 +1518,12 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       </ERPModal>
       {draftsOpen && <MassDraftsModal onClose={() => setDraftsOpen(false)} onOpen={(id) => void openDraft(id)} currentId={draft.id} brandName={(id) => brands.find((b) => b.id === id)?.name ?? ""}
         onRemoved={(id) => { if (id === draft.id) draft.attach(null); }} onRenamed={(r) => { if (r.id === draft.id) { setDraftTitle(r.name); draft.rebase(r.rev); } }} />}
-      {dayProps && !desk && (
+      {recurMgr && (
+        <ERPModal open onClose={() => setRecurMgr(false)} size="xl" title={t("เทมเพลตประจำ", "Recurring templates")}>
+          <RecurringPlanPanel embedded canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} platforms={massPlatforms.map((p) => ({ key: p.code, label: p.label }))} onChanged={() => setRecurVer((n) => n + 1)} />
+        </ERPModal>
+      )}
+      {dayProps && (
         <ERPModal open onClose={() => setOpenDay(null)} size="lg" title={dayTitle(dayProps.date)}
           footer={<div className="flex w-full items-center gap-2"><button type="button" onClick={() => setOpenDay(null)} className="h-10 flex-1 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white">{t("กลับปฏิทิน", "Back to calendar")}</button>{dayNav}</div>}>
           <MassDayDetail {...dayProps} />

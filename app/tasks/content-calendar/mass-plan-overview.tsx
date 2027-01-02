@@ -22,13 +22,14 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { PIECE_KINDS, PIECE_KIND_LOOK, type PieceKind } from "@/lib/marketing/mass-pieces";
 import { optionsOf, slotDone, type DaySlot, type MassIdeas } from "@/lib/marketing/mass-ideas";
 import { platformMeta } from "../use-options";
+import { KindMark } from "./mass-kind-mark";
 
 export type OverviewPlat = { code: string; label: string; count: number };
 
 /** ชิ้นงาน 1 แบบที่ทีมทำ (เชื่อมหลายช่องทาง = ชิ้นเดียว) */
 export type OverviewUnit = { id: string; kind: PieceKind; platforms: string[]; count: number };
 
-export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays, slots, ideas, openDay, onOpenDay }: {
+export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays, skipMenu, slots, ideas, openDay, onOpenDay }: {
   start: string; end: string;
   units: OverviewUnit[];
   plats: OverviewPlat[];
@@ -40,6 +41,8 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
   skipDays: ReadonlySet<string>;
   /** ข้าม/เอากลับ วันเหล่านี้ (skip = true ข้าม) */
   onToggleDays: (days: string[], skip: boolean) => void;
+  /** คำสั่งเรื่องวันที่ไม่ลงของทั้งแผน (วันหยุดบริษัท · ย้าย/ตัดโพสต์ · ล้าง) ต่อท้ายเมนูคลิกขวา */
+  skipMenu: ContextMenuItem[];
   /** โพสต์ไหนตกวันไหน (spreadSlots) */
   slots: DaySlot[];
   ideas: MassIdeas;
@@ -92,7 +95,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
   /** เมนูคลิกขวาของหัววัน */
   const weekdayMenu = (i: number, list: string[]): ContextMenuItem[] => {
     const on = allSkipped(list);
-    return [{ key: "weekday", label: on ? t(`กลับมาลงทุกวัน${WD_FULL[i]}`, `Post on ${WD_FULL[i]}s again`) : t(`ไม่ลงทุกวัน${WD_FULL[i]} (${list.length} วัน)`, `Skip every ${WD_FULL[i]} (${list.length} days)`), onSelect: () => onToggleDays(list, !on) }];
+    return [{ key: "weekday", label: on ? t(`กลับมาลงทุกวัน${WD_FULL[i]}`, `Post on ${WD_FULL[i]}s again`) : t(`ไม่ลงทุกวัน${WD_FULL[i]} (${list.length} วัน)`, `Skip every ${WD_FULL[i]} (${list.length} days)`), onSelect: () => onToggleDays(list, !on) }, ...skipMenu];
   };
   /** เมนูคลิกขวาของวัน */
   const dayMenu = (key: string): ContextMenuItem[] => {
@@ -110,6 +113,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
       ...(same.length > 1 ? [row("weekday", same, `ทุกวัน${WD_FULL[wdOf(key)]} (${same.length} วัน)`, `every ${WD_FULL[wdOf(key)]} (${same.length} days)`)] : []),
       ...(week.length > 1 ? [row("week", week, `ทั้งสัปดาห์ของวันนี้ (${dm(week[0])}–${dm(week[week.length - 1])})`, `this whole week (${dm(week[0])}–${dm(week[week.length - 1])})`)] : []),
       ...(rest.length > 1 ? [row("rest", rest, `ตั้งแต่วันนี้ถึงสิ้นช่วง (${rest.length} วัน)`, `from this day to the end (${rest.length} days)`)] : []),
+      ...skipMenu,
     ];
   };
 
@@ -165,7 +169,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
                         {off && <span className="text-[10px] leading-tight text-rose-600">{t("ไม่ลง", "Skip")}</span>}
                         {c.list.slice(0, c.list.length > 3 ? 2 : 3).map(({ s, u }) => (
                           <span key={s.key} className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded px-0.5 py-px text-[11px] ${PIECE_KIND_LOOK[u.kind].cls}`}>
-                            <Icon value={PIECE_KIND_LOOK[u.kind].icon} />
+                            <KindMark kind={u.kind} />
                             {u.platforms.map((code) => <PlatformIcon key={code} code={code} iconKey={platformMeta(code)?.icon_key ?? null} size={11} title={false} />)}
                           </span>
                         ))}
@@ -178,7 +182,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
           </div>
           {kinds.length > 0 && (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600">
-              {kinds.map((k) => <span key={k.value} className="inline-flex items-center gap-1"><span aria-hidden className={`inline-flex rounded p-0.5 ${PIECE_KIND_LOOK[k.value].cls}`}><Icon value={PIECE_KIND_LOOK[k.value].icon} /></span>{t(k.label, k.label_en)}</span>)}
+              {kinds.map((k) => <span key={k.value} className="inline-flex items-center gap-1"><KindMark kind={k.value} />{t(k.label, k.label_en)}</span>)}
             </div>
           )}
           {/* แผ่นเมนูมือถืออยู่ชั้นนอกสุด — ไม่โดนกรอบเลื่อน/sticky ของป๊อปบัง */}

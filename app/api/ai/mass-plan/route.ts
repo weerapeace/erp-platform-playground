@@ -23,10 +23,10 @@ import { writeAudit } from "@/lib/audit";
 import { normalizeHashtags, openAiKey, productDetailModel } from "@/lib/ai-caption";
 import { aiChat } from "@/lib/paid-services-server";
 import { loadMassBrief } from "@/lib/marketing/mass-brief-server";
-import { applyFixed } from "@/lib/marketing/mass-ideas";
+import { applyFixed, fillEmptyDays } from "@/lib/marketing/mass-ideas";
 import { pieceUnits, type PieceUnit } from "@/lib/marketing/mass-links";
 import {
-  briefCount, buildMassPlanContext, countForPlan, isRealDate, moveOffSkipDays, normTime, platformRule, thaiDateLabel,
+  briefCount, buildMassPlanContext, countForPlan, isRealDate, moveOffSkipDays, openDays, normTime, platformRule, thaiDateLabel,
   MASS_AI_MAX_ROWS, parsePhotoRefs, photoRef, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
 
@@ -114,6 +114,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (brief.fixed?.length) plan = applyFixed(plan, brief.fixed, (f): PlanPost => ({
     date: f.date, time: "10:00", title: f.title || f.idea.split("\n")[0].slice(0, 80) || "ไอเดียของทีม", pillar: "", pieces: f.pieces, platforms: platformsOf(f.pieces), idea: f.idea, trend: "", products: [], photos: [],
   }), (x, ids) => ({ ...x, pieces: ids, platforms: platformsOf(ids) }));
+
+  // ไม่ให้มีวันว่างทั้งที่บางวันมีหลายโพสต์ — ไม่แตะที่ทีมเลือกไว้ โพสต์ตามเทรนด์/วันสำคัญ และสตอรี่
+  {
+    const story = (x: PlanPost) => x.pieces.length > 0 && x.pieces.every((id) => pieceById.get(id)?.kind === "story");
+    const keep = new Set([...brief.specialDays.map((d) => d.date)]), chosenKey = new Set((brief.fixed ?? []).map((f) => `${f.date}|${[...f.pieces].sort().join()}`));
+    plan = [...fillEmptyDays(plan.filter((x) => !story(x)), openDays(start < today ? today : start, end, new Set(skipDays)), {
+      movable: (x) => !x.trend && !keep.has(x.date) && !chosenKey.has(`${x.date}|${[...x.pieces].sort().join()}`), kindOf: (x) => x.pieces.join() || x.platforms.join(),
+    }), ...plan.filter(story)];
+  }
 
   // ── จังหวะ 2: เขียนแคปชั่นทีละแพลตฟอร์มพร้อมกัน ──
   const captions = new Map<string, { caption: string; hashtags: string }>();   // `${index}|${code}`

@@ -21,7 +21,8 @@ import { tr } from "@/lib/lang";
 import { useSWRLite, mutateSWR } from "@/lib/swr-lite";
 import { FREQ_MAX, type MassFreq, type MassFreqUnit } from "@/lib/marketing/mass-plan";
 import { commonRatios, linkAllFrom, linkOf, linkPiece, linkTargets, setPieceFreq, unlinkPiece, type PlanPieces } from "@/lib/marketing/mass-links";
-import { DEFAULT_PIECE_TYPES, PIECE_KINDS, PIECE_KIND_LOOK, activePieces, parseRatio, pieceName, ratioTokens, type MassRecipe, type PieceKind, type PieceType } from "@/lib/marketing/mass-pieces";
+import { DEFAULT_PIECE_TYPES, PIECE_KINDS, activePieces, parseRatio, pieceName, ratioTokens, type MassRecipe, type PieceKind, type PieceType } from "@/lib/marketing/mass-pieces";
+import { KindMark } from "./mass-kind-mark";
 import { MASS_RECIPES_SWR, PIECE_TYPES_SWR, listMassRecipes, listPieceTypes, postMassRecipes, postPieceTypes } from "../data";
 import { platformMeta } from "../use-options";
 
@@ -122,7 +123,7 @@ export function MassPiecePicker({ plats, plan, onPlan, countOf, canEdit, noteOf 
               <div key={x.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-2">
                 <div className="min-w-[8rem] flex-1">
                   <div className={`text-sm ${n ? "font-medium text-slate-900" : "text-slate-600"}`}>
-                    <span aria-hidden className={`mr-1.5 inline-flex rounded p-0.5 text-xs ${PIECE_KIND_LOOK[x.kind].cls}`}><Icon value={PIECE_KIND_LOOK[x.kind].icon} /></span>{pieceName(x)}
+                    <span className="mr-1.5"><KindMark kind={x.kind} /></span>{pieceName(x)}
                     {x.regular && <span className="ml-1.5 rounded bg-amber-100 px-1 text-[10px] font-normal text-amber-800">{t("ประจำ", "Regular")}</span>}
                   </div>
                   <div className="text-[11px] text-slate-400">{kindText(x.kind)}{x.ratios && ` · ${x.ratios}`}{f && <span className="text-violet-700"> · {t(`≈ ${countOf(f)} ชิ้น`, `≈ ${countOf(f)}`)}</span>}</div>

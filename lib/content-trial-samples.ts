@@ -8,7 +8,7 @@
  */
 import { MASS_AI_MAX_ROWS, addDaysKey, countForPlan, normFreq, normSkipDays, openDays, type FixedPost, type MassRawRow } from "@/lib/marketing/mass-plan";
 import { activeLinks, pieceUnits } from "@/lib/marketing/mass-links";
-import { IDEAS_PER_SLOT, applyFixed, type IdeaAsk, type IdeaProduct } from "@/lib/marketing/mass-ideas";
+import { IDEAS_PER_SLOT, applyFixed, fillEmptyDays, type IdeaAsk, type IdeaProduct } from "@/lib/marketing/mass-ideas";
 import type { PieceAsk } from "@/lib/marketing/mass-pieces";
 
 type Topic = { title: string; pillar: string; idea: string; body: string };
@@ -104,6 +104,8 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
   const fixed = (opts.fixed ?? []).map((f) => ({ ...f, pieces: f.pieces.filter((id) => byId.has(id)) })).filter((f) => f.pieces.length);
   const unitsOf = (ids: string[]) => ids.map((id) => ({ p: byId.get(id)!.platform, piece: byId.get(id)! }));
   drafts = applyFixed(drafts, fixed, (f) => ({ date: f.date, time: TIMES[0], title: f.title, idea: f.idea, products: [], pieces: f.pieces, units: unitsOf(f.pieces), i: 0 }), (x, ids) => ({ ...x, pieces: ids, units: unitsOf(ids) }));
+  const chosen = new Set(fixed.map((f) => `${f.date}|${f.title}`)), story = (x: Draft) => x.units.length > 0 && x.units.every((u) => u.piece?.kind === "story");
+  drafts = [...fillEmptyDays(drafts.filter((x) => !story(x)), days, { movable: (x) => !chosen.has(`${x.date}|${x.title}`), kindOf: (x) => x.pieces.join() }), ...drafts.filter(story)];
   drafts.forEach(emit);
   rows.sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
   rows.forEach((r, i) => { r.line = i + 1; });

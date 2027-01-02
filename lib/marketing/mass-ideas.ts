@@ -31,13 +31,8 @@ export const SLOT_MAX_REFS = 6;
 const MAX_IDEAS = 800;
 
 // ═══════════════ กระจายโพสต์ลงวัน ═══════════════
-/** กระจาย n โพสต์ลง days วันให้ห่างเท่า ๆ กัน → index วันที่ได้ · phase 0-1 = เหลื่อมวันกันระหว่างแบบ (ไม่กองวันเดียว) */
-export function spread(n: number, days: number, phase: number): number[] {
-  if (n <= 0 || days <= 0) return [];
-  return Array.from({ length: n }, (_, i) => Math.min(days - 1, Math.floor(((i + phase) * days) / n)));
-}
 /** ids = ประเภทชิ้นงานทั้งหมดในหน่วย (เชื่อมกัน = หลายตัว) */
-export type SlotUnit = { id: string; ids: string[]; count: number };
+export type SlotUnit = { id: string; ids: string[]; count: number; kind?: string };
 export type DaySlot = { key: string; unit: string; date: string; plan: SlotPlan | null };
 
 /** ช่องนี้มีอะไรที่ทีมใส่ไว้ไหม */
@@ -45,12 +40,45 @@ export const slotFilled = (p: SlotPlan | null | undefined): boolean => !!p && (!
 /** ช่องนี้รู้แล้วว่าจะทำเรื่องอะไร (เครื่องหมายถูกในปฏิทิน) */
 export const slotDone = (p: SlotPlan | null | undefined): boolean => !!p && (!!p.pick || !!p.title.trim() || !!p.note.trim());
 
+/**
+ * วันของทุกหน่วยพร้อมกัน (เจ้าของสั่ง 2027-01-03: ไม่ให้มีวันว่าง + หลากหลาย): เรียงโพสต์ทุกประเภทตามจังหวะของตัวเอง แล้วแจกวันเท่า ๆ กัน
+ * รวมแล้วมากกว่าจำนวนวัน = ทุกวันมีโพสต์ · วันเดียวไม่ซ้ำประเภทถ้าเลี่ยงได้ · คืน index วันต่อหน่วย
+ */
+export function spreadTogether(counts: number[], days: number): number[][] {
+  const all = counts.flatMap((n, u) => Array.from({ length: days > 0 ? Math.max(0, n) : 0 }, (_, i) => ({ u, pos: ((i + ((0.5 + u * 0.618) % 1)) * days) / n, d: 0 }))).sort((a, b) => a.pos - b.pos || a.u - b.u);
+  all.forEach((x, r) => { x.d = Math.min(days - 1, Math.floor(((r + 0.5) * days) / all.length)); });
+  const has = (d: number, u: number) => all.filter((x) => x.d === d && x.u === u).length;
+  for (const x of all) {
+    if (has(x.d, x.u) < 2) continue;
+    const y = all.filter((z) => z.u !== x.u && z.d !== x.d && !has(z.d, x.u) && !has(x.d, z.u)).sort((a, b) => Math.abs(a.d - x.d) - Math.abs(b.d - x.d))[0];
+    if (y) [x.d, y.d] = [y.d, x.d];
+  }
+  return counts.map((_, u) => all.filter((x) => x.u === u).map((x) => x.d).sort((a, b) => a - b));
+}
+/** วันไหนยังว่าง ดึงโพสต์จากวันใกล้สุดที่มีตั้งแต่ 2 ใบมาใส่ · เลือกใบที่ไม่ซ้ำประเภทกับวันข้างเคียงก่อน · movable = ย้ายได้ไหม (ที่ทีมเลือกไว้ไม่ย้าย) */
+export function fillEmptyDays<T extends { date: string }>(items: T[], open: string[], o: { movable: (x: T) => boolean; kindOf: (x: T) => string }): T[] {
+  const out = [...items], on = (d: string) => out.filter((x) => x.date === d);
+  open.forEach((day, di) => {
+    if (on(day).length) return;
+    const from = open.map((d, i) => ({ d, far: Math.abs(i - di) })).sort((a, b) => a.far - b.far).find(({ d }) => on(d).length > 1 && on(d).some(o.movable));
+    if (!from) return;
+    const near = [open[di - 1], open[di + 1]].filter((d) => d && d !== from.d).flatMap((d) => on(d).map(o.kindOf));
+    const clash = (x: T) => near.filter((k) => k === o.kindOf(x)).length;
+    const pick = on(from.d).filter(o.movable).sort((a, b) => clash(a) - clash(b))[0];
+    out[out.indexOf(pick)] = { ...pick, date: day };
+  });
+  return out;
+}
+
 /** โพสต์ไหนตกวันไหน · open = วันที่ลงได้ · ช่องที่ยึดวันไว้แล้วอยู่ที่เดิม ที่เหลือกระจายเอง */
 export function spreadSlots(units: SlotUnit[], open: string[], plans: SlotPlan[], range: { start: string; end: string }): DaySlot[] {
   const out: DaySlot[] = [], used = new Set(plans.map((p) => p.id)), openSet = new Set(open);
   const at = new Map(open.map((d, i) => [d, i]));
-  units.forEach((u, ui) => {
-    const free = spread(u.count, open.length, (0.5 + ui * 0.618) % 1);
+  // โพสต์กับสตอรี่กระจายแยกชุด — วันที่มีแต่สตอรี่ยังนับว่าไม่มีโพสต์
+  const isStory = (u: SlotUnit) => u.kind === "story", base = new Map<string, number[]>();
+  for (const g of [units.filter((u) => !isStory(u)), units.filter(isStory)]) spreadTogether(g.map((u) => u.count), open.length).forEach((d, i) => base.set(g[i].id, d));
+  units.forEach((u) => {
+    const free = [...(base.get(u.id) ?? [])];
     const take = (date: string) => {   // ใช้ที่ว่างที่ใกล้วันนี้ที่สุด
       const want = at.get(date) ?? open.filter((d) => d < date).length;
       let best = 0;
@@ -62,15 +90,17 @@ export function spreadSlots(units: SlotUnit[], open: string[], plans: SlotPlan[]
     const stay = mine.filter((p) => openSet.has(p.date)), move = mine.filter((p) => !openSet.has(p.date));
     for (const p of stay) { take(p.date); out.push({ key: p.id, unit: u.id, date: p.date, plan: p }); }
     for (const p of move) out.push({ key: p.id, unit: u.id, date: open[take(p.date)], plan: p });
-    for (const i of free) {
-      let k = 0;
-      while (used.has(`${u.id}|${open[i]}|${k}`)) k++;
-      const key = `${u.id}|${open[i]}|${k}`;
-      used.add(key); out.push({ key, unit: u.id, date: open[i], plan: null });
-    }
+    for (const i of free) out.push({ key: "", unit: u.id, date: open[i], plan: null });
   });
+  const story = new Set(units.filter(isStory).map((u) => u.id));
+  const even = [false, true].flatMap((st) => fillEmptyDays(out.filter((x) => story.has(x.unit) === st), open, { movable: (x) => !x.plan, kindOf: (x) => x.unit }));
+  for (const x of even) if (!x.plan) {
+    let k = 0;
+    while (used.has(`${x.unit}|${x.date}|${k}`)) k++;
+    x.key = `${x.unit}|${x.date}|${k}`; used.add(x.key);
+  }
   const rank = new Map(units.map((u, i) => [u.id, i]));
-  return out.sort((a, b) => a.date.localeCompare(b.date) || rank.get(a.unit)! - rank.get(b.unit)! || a.key.localeCompare(b.key));
+  return even.sort((a, b) => a.date.localeCompare(b.date) || rank.get(a.unit)! - rank.get(b.unit)! || a.key.localeCompare(b.key));
 }
 
 // ═══════════════ แก้แผนของช่อง ═══════════════

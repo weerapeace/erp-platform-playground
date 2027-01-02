@@ -1,7 +1,7 @@
 "use client";
 /**
  * รายละเอียดของวันในแผน Mass (เจ้าของเลือก 2027-01-02 แบบ A + ข้อเสนอ 1-5) — เปิดจากกดวันในปฏิทินภาพรวม
- *   คอม = แผงข้างปฏิทิน · มือถือ = ป๊อปเต็มจอ (ERPModal อยู่ที่ mass-plan-modal)
+ *   ป๊อปกลาง ERPModal ทั้งคอมและมือถือ (เจ้าของเปลี่ยนจากแผงข้าง 2027-01-03 · ป๊อปอยู่ที่ mass-plan-modal)
  *   แต่ละโพสต์ของวัน: เลือกไอเดียจาก AI 3 แบบ (มีเหตุผล) · หยิบจากคลัง · เขียนไอเดียเอง · รูป/ลิงก์อ้างอิง (ของกลาง BriefRefSlots) · สินค้าของวันนี้
  *   กติกาทั้งหมด lib/marketing/mass-ideas · ยังไม่ลงปฏิทินจริง เก็บในดราฟต์ของแผน
  */
@@ -14,6 +14,7 @@ import { usePushToast, useToast } from "@/components/toast";
 import { getLang } from "@/lib/lang";
 import { thaiDateLabel, weekdayOf, type MassProduct } from "@/lib/marketing/mass-plan";
 import { PIECE_KINDS, PIECE_KIND_LOOK } from "@/lib/marketing/mass-pieces";
+import { KindMark } from "./mass-kind-mark";
 import { SLOT_MAX_PRODUCTS, ideaPool, optionsOf, patchSlot, pickIdea, removeIdea, restoreIdeas, slotDone, usedIn, type DayIdea, type DaySlot, type IdeaProduct, type MassIdeas, type SlotPlan } from "@/lib/marketing/mass-ideas";
 import { BriefRefSlots } from "../content/brief-ref-slots";
 import { platformMeta } from "../use-options";
@@ -131,7 +132,7 @@ function SlotCard({ s, slots, units, ideas, onIdeas, labelOf, products, canPickS
   return (
     <section className={`space-y-2.5 rounded-xl border p-3 ${slotDone(plan) ? "border-emerald-300" : "border-slate-200"} bg-white`}>
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-        {u && <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${PIECE_KIND_LOOK[u.kind].cls}`}><Icon value={PIECE_KIND_LOOK[u.kind].icon} /> {kind && t(kind.label, kind.label_en)}</span>}
+        {u && <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${PIECE_KIND_LOOK[u.kind].cls}`}><KindMark kind={u.kind} /> {kind && t(kind.label, kind.label_en)}</span>}
         {u?.platforms.map((code, i) => <span key={`${code}${i}`} className="inline-flex items-center gap-1"><PlatformIcon code={code} iconKey={platformMeta(code)?.icon_key ?? null} size={14} />{labelOf(code)}</span>)}
         {slotDone(plan) && <span className="ml-auto text-emerald-700"><Icon name="done" /> {t("เลือกแล้ว", "Chosen")}</span>}
       </div>

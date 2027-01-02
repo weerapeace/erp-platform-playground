@@ -27,7 +27,7 @@ export const PIECE_KINDS: { value: PieceKind; label: string; label_en: string }[
 /** ไอคอน + สีประจำแบบ (ชิปในปฏิทินภาพรวม + รายการประเภท) */
 export const PIECE_KIND_LOOK: Record<PieceKind, { icon: string; cls: string }> = {
   image: { icon: "i:photo", cls: "bg-sky-100 text-sky-800" },
-  album: { icon: "i:copy", cls: "bg-emerald-100 text-emerald-800" },
+  album: { icon: "i:photo", cls: "bg-emerald-100 text-emerald-800" },
   reel: { icon: "i:movie", cls: "bg-orange-100 text-orange-800" },
   video: { icon: "i:movie", cls: "bg-orange-100 text-orange-800" },
   story: { icon: "i:circle-dashed", cls: "bg-violet-100 text-violet-800" },

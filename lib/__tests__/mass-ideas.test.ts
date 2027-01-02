@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   NO_IDEAS, addIdeas, applyFixed, attachFixed, cleanAsks, cleanFixed, cleanIdeas, clearUnused, fixedPosts, ideaPool, ideaPromptLines, optionsOf, patchSlot, pickIdea, readIdeaAnswer, removeIdea, restoreIdeas,
-  slotDone, slotFilled, spreadSlots, usedIn, type MassIdeas, type SlotUnit,
+  slotDone, slotFilled, fillEmptyDays, spreadSlots, spreadTogether, usedIn, type MassIdeas, type SlotUnit,
 } from "@/lib/marketing/mass-ideas";
 import { buildMassPlanContext, massPostBrief, openDays, type FixedPost, type MassPlanBrief, type MassPost } from "@/lib/marketing/mass-plan";
 import { readDraftData } from "@/lib/marketing/mass-drafts";
@@ -20,6 +20,26 @@ describe("โพสต์ตกวันไหน", () => {
     const s = sl(NO_IDEAS);
     expect(s).toHaveLength(10); expect(new Set(s.map((x) => x.key)).size).toBe(10);
     expect(new Set(s.filter((x) => x.unit === "ig_story").map((x) => x.date)).size).toBe(7);
+  });
+  it("โพสต์มากกว่าจำนวนวัน = ไม่มีวันว่าง ไม่กอง และวันเดียวไม่ซ้ำประเภท (เคสจริง 30 วัน 39 โพสต์)", () => {
+    for (const counts of [[9, 17, 13], [13, 13, 13], [30, 4, 5], [4, 9, 9, 9], [31, 1]]) for (const d of [30, 31]) {
+      const per = spreadTogether(counts, d), load = Array.from({ length: d }, (_, i) => per.flat().filter((x) => x === i).length);
+      expect(per.map((x) => x.length)).toEqual(counts); expect(Math.max(...load)).toBeLessThanOrEqual(2);
+      if (per.flat().length >= d) expect(Math.min(...load)).toBe(1);
+      counts.forEach((n, u) => { if (n <= d) expect(new Set(per[u]).size).toBe(n); });
+    }
+  });
+  it("สตอรี่ทุกวันไม่ช่วยบังวันที่ไม่มีโพสต์ · ช่องที่ทีมใส่ไว้กองวันเดียว ที่เหลือย้ายมาเติมวันว่าง", () => {
+    const units: SlotUnit[] = [{ id: "a", ids: ["a"], count: 4 }, { id: "b", ids: ["b"], count: 4 }, { id: "s", ids: ["s"], count: 7, kind: "story" }];
+    const posts = (m: MassIdeas) => new Set(sl(m, units).filter((x) => x.unit !== "s").map((x) => x.date)).size;
+    expect(posts(NO_IDEAS)).toBe(7);
+    const two = [0, 1].reduce((m, i) => patchSlot(m, { key: `z${i}`, unit: "a", date: ALL[0] }, { note: "x" }), NO_IDEAS);
+    expect(posts(two)).toBe(7);
+  });
+  it("เติมวันว่างของร่าง AI: ไม่ย้ายใบที่ล็อก ไม่มีให้ย้าย = ปล่อยว่าง", () => {
+    const x = (date: string, k: string) => ({ date, k }), o = { movable: (y: { k: string }) => y.k !== "ล็อก", kindOf: (y: { k: string }) => y.k };
+    expect(fillEmptyDays([x("1", "ล็อก"), x("1", "ก"), x("3", "ข")], ["1", "2", "3"], o)).toEqual([x("1", "ล็อก"), x("2", "ก"), x("3", "ข")]);
+    expect(fillEmptyDays([x("1", "ก")], ["1", "2"], o)).toEqual([x("1", "ก")]);
   });
   it("วันที่ใส่ไอเดียแล้วไม่ขยับ แม้เพิ่ม/ลดจำนวน เปลี่ยนการเชื่อม หรือข้ามวันอื่น", () => {
     const a = sl(NO_IDEAS).filter((x) => x.unit === "ig_album")[1];
