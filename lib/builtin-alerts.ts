@@ -104,6 +104,7 @@ export const BUILTIN_ALERTS: BuiltinAlert[] = [
   { id: "task_photo", flow: "task", th: "อัปรูปใหม่แต่รายละเอียดยังไม่ครบ", en: "New photo, details not done", channels: [disc("parent_photo")] },
   { id: "task_desc_done", flow: "task", th: "ทำรายละเอียดสินค้าเสร็จ", en: "Product details done", channels: [disc("desc_done")] },
   { id: "task_listed", flow: "task", th: "ลงสินค้าบนแพลตฟอร์มแล้ว", en: "Product listed", channels: [disc("product_posted")] },
+  { id: "task_size_ready", flow: "task", th: "ขนาดเทมเพลตที่ขอไว้พร้อมใช้", en: "Requested template size ready", channels: [bell("คนที่ขอ", "Person who asked", ["studio_size_ready"])] },
   // ── โพสต์คอนเทนต์ ──
   { id: "post_assign", flow: "post", th: "มอบคอนเทนต์/แผนให้คนทำ", en: "Content assigned", channels: [bell("คนที่ถูกมอบ", "Person assigned", ["content_assigned"])] },
   { id: "post_due", flow: "post", th: "ปฏิทิน: ใกล้ถึงวันโพสต์", en: "Calendar: post date coming", channels: [disc("calendar_due")] },

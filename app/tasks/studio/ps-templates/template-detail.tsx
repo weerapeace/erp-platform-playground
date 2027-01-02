@@ -41,6 +41,7 @@ import { matchSlots, setSwatch, swatchGroups } from "@/lib/studio-tpl-swatches";
 import { SwatchList, SwatchSettings } from "./swatch-panel";
 import { fileColor, urlRatio } from "./photo-color";
 import type { ContextMenuItem } from "@/components/context-menu";
+import { missingSizes } from "@/lib/studio-size-requests";
 import { SizeStrip } from "./send-sizes";
 import { PartColorsPick, ThemeCards, TonePick } from "./look-panel";
 import type { TextBoxAt } from "./preview-render";
@@ -52,10 +53,11 @@ import { TemplatePreview } from "./template-preview";
 import { settleTypes, useTypeArt } from "./type-art";
 import { TypePanel, type TypeArt } from "./type-panel";
 import { WordBank } from "./word-bank";
+import type { SizeRequests } from "./use-size-requests";
 import type { TplCan } from "./use-ps-templates";
 
-export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes, onBack, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
-  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; /** เมนูดราฟต์ย่อย */ bar: ReactNode; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
+export function TemplateDetail({ tpl, draft, onDraft, bar, can, asks, projects, themes, onBack, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
+  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; /** เมนูดราฟต์ย่อย */ bar: ReactNode; can: TplCan; /** คำขอขนาดเพิ่ม */ asks?: SizeRequests; projects: StudioListRow[]; themes: StudioTheme[];
   onBack: () => void; onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
 }) {
   const t = useT();
@@ -406,7 +408,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
         ] : [{ key: "info", icon: "i:photo", label: t("แบบ", "Design"), body: <p className="text-sm text-slate-500">{t("คุณมีสิทธิ์ดูอย่างเดียว", "You have view-only access")}</p> }]}
         right={right && can.edit ? { ...right, onClear: () => setSel(null) } : { key: "job", title: t("งานนี้", "This job"), body: jobBody }}
         stage={stage}
-        strip={tpl.sizes.length > 1 ? <SizeStrip art={art} tpl={tpl} draft={draft} photos={urls} theme={theme} active={size.key} picked={picked} onPicked={can.edit && !draft.jobId ? (send) => set({ send }) : undefined} onOpen={openSize} /> : undefined}
+        strip={tpl.sizes.length > 1 || (asks?.canEdit && missingSizes(tpl).length) ? <SizeStrip asks={asks} art={art} tpl={tpl} draft={draft} photos={urls} theme={theme} active={size.key} picked={picked} onPicked={can.edit && !draft.jobId && tpl.sizes.length > 1 ? (send) => set({ send }) : undefined} onOpen={openSize} /> : undefined}
         foot={
         <div className="flex flex-wrap items-center gap-2">
           <a className={BTN} href={psdDownloadHref(size.psd_file_id, `${tpl.code} ${size.key}`)} title={t("โหลดจาก Google Drive มีรูปนางแบบใส่มาให้ดูเป็นตัวอย่าง", "Downloads from Google Drive, with the model photo already in place")}><Icon name="download" /> {t("โหลด PSD", "Download PSD")}{size.psd_bytes ? <span className="text-[11px] text-slate-400">{Math.round(size.psd_bytes / 1048576)} MB</span> : null}</a>

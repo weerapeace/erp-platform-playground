@@ -77,6 +77,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   studio_psd_templates:          E("creative", "เทมเพลต Photoshop"),
   studio_themes:                 E("creative", "ธีมประจำ (แบรนด์/เทศกาล)"),
   studio_psd_jobs:               E("creative", "งานใส่รูปลงเทมเพลต Photoshop"),
+  studio_tpl_size_requests:      E("creative", "คำขอขนาดเพิ่มของเทมเพลต Photoshop"),
   studio_tpl_drafts:             E("creative", "ดราฟต์ย่อยของเทมเพลต Photoshop"),
   studio_letterings:             E("creative", "ตัวหนังสือแต่งแบนเนอร์"),
   studio_letter_sets:            E("creative", "ชุดตัวอักษร A–Z Creative Studio"),

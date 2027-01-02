@@ -30,14 +30,16 @@ import { cutOut, hasAlpha } from "./cut-photo";
 import { bakePhotos, useFxArt } from "./fx-art";
 import { FxSection } from "./fx-section";
 import { loadDoc } from "./template-preview";
+import type { SizeRequests } from "./use-size-requests";
+import { SizeAskFrames } from "./size-ask";
 import type { TplCan } from "./use-ps-templates";
 import { WordBank } from "./word-bank";
 
 const AlbumPost = dynamic(() => import("./album-post").then((m) => m.AlbumPost), { ssr: false });
 const TOOL = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
-export function AlbumDetail({ tpl, draft, onDraft, bar, can, projects, themes, onBack, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
-  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; /** เมนูดราฟต์ย่อย */ bar: ReactNode; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
+export function AlbumDetail({ tpl, draft, onDraft, bar, can, asks, projects, themes, onBack, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
+  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; /** เมนูดราฟต์ย่อย */ bar: ReactNode; can: TplCan; /** คำขอขนาดเพิ่ม */ asks?: SizeRequests; projects: StudioListRow[]; themes: StudioTheme[];
   onBack: () => void; onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
 }) {
   const t = useT();
@@ -271,6 +273,7 @@ export function AlbumDetail({ tpl, draft, onDraft, bar, can, projects, themes, o
 
         <div className="flex flex-wrap items-center gap-2">
           <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
+          {asks && <SizeAskFrames small tpl={tpl} asks={asks} />}
           <button type="button" className={`${BTN} ml-auto`} onClick={() => setPost(true)}><Icon name="eye" /> {t("ดูแบบโพสต์จริง", "See it as a post")}</button>
         </div>
         </div>}

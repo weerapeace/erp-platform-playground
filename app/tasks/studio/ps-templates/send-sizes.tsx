@@ -1,6 +1,6 @@
 "use client";
 
-/** 📐 แถบขนาดใต้ภาพ: เห็นทุกขนาดพร้อมกัน · กดรูป = สลับไปแก้ขนาดนั้น · ติ๊ก = ส่งขนาดนั้นเข้า Photoshop ด้วย */
+/** 📐 แถบขนาดใต้ภาพ: เห็นทุกขนาดพร้อมกัน · กดรูป = สลับไปแก้ขนาดนั้น · ติ๊ก = ส่งขนาดนั้นเข้า Photoshop ด้วย · กรอบเส้นประ = ขนาดที่ยังไม่มี กดขอได้ (size-ask.tsx) */
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -9,10 +9,12 @@ import type { AppliedTheme } from "@/lib/studio-themes";
 import type { Draft } from "./detail-parts";
 import type { FxArt } from "./fx-art";
 import { elementArt, renderLook, useLook, wordsFor } from "./size-look";
+import { SizeAskFrames } from "./size-ask";
+import type { SizeRequests } from "./use-size-requests";
 import { TemplatePreview } from "./template-preview";
 
-export function SizeStrip({ art, tpl, draft, photos, theme, active, picked, onPicked, onOpen }: {
-  /** รูปที่แต่งแล้ว */ art: FxArt; tpl: PsdTemplate; draft: Draft; photos: Record<string, string>; theme: AppliedTheme | null; active: string; picked: string[]; /** ไม่ส่ง = เลือกขนาดส่งไม่ได้ (กำลังแก้งานเดิม) */ onPicked?: (v: string[]) => void; onOpen: (key: string) => void;
+export function SizeStrip({ art, tpl, draft, photos, theme, active, picked, onPicked, onOpen, asks }: {
+  asks?: SizeRequests; /** รูปที่แต่งแล้ว */ art: FxArt; tpl: PsdTemplate; draft: Draft; photos: Record<string, string>; theme: AppliedTheme | null; active: string; picked: string[]; /** ไม่ส่ง = เลือกขนาดส่งไม่ได้ (กำลังแก้งานเดิม) */ onPicked?: (v: string[]) => void; onOpen: (key: string) => void;
 }) {
   const t = useT();
   return (
@@ -25,6 +27,7 @@ export function SizeStrip({ art, tpl, draft, photos, theme, active, picked, onPi
           </label> : <span className="mt-1 block text-center text-[12px] text-slate-700">{s.label}</span>}
         </div>
       ))}
+      {asks && <SizeAskFrames tpl={tpl} asks={asks} />}
     </div>
   );
 }

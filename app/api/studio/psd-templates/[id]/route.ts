@@ -12,6 +12,7 @@ import { auditChangeMeta, writeAuditFor } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
 import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { PSD_JOBS_TABLE, PSD_TEMPLATES_TABLE, cleanTplEdit } from "@/lib/studio-psd-templates";
+import { finishSizeRequests, reopenSizeRequests } from "@/lib/studio-size-requests-server";
 import { loadPsdTemplates, requestUserId } from "@/lib/studio-psd-templates-server";
 
 export const dynamic = "force-dynamic";
@@ -46,11 +47,13 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   if (error) return bad(friendlyDbError(error.message));
   await writeAuditFor(request, admin, { action, entityType: PSD_TEMPLATES_TABLE, entityId: id, metadata: { code: before.code, version_no: before.version_no, ...auditChangeMeta(before, patch) } });
   let replaced: string[] = [];
+  if (action === "unpublish") await reopenSizeRequests(admin, id);
   if (action === "approve") {
     const { data: old } = await admin.from(PSD_TEMPLATES_TABLE).update({ is_active: false, deleted_at: now, updated_at: now })
       .eq("code", before.code as string).eq("status", "live").eq("is_active", true).neq("id", id).select("id");
     replaced = ((old ?? []) as { id: string }[]).map((x) => x.id);
     for (const o of replaced) await writeAuditFor(request, admin, { action: "archive", entityType: PSD_TEMPLATES_TABLE, entityId: o, metadata: { code: before.code, replaced_by: id } });
+    await finishSizeRequests(request, admin, { id, code: String(before.code), name: String(before.name), sizes: Array.isArray(before.sizes) ? (before.sizes as { key: string }[]) : [] }, patch.approved_by as string | null);
   }
   return NextResponse.json({ data: (await loadPsdTemplates(admin, { ids: [id] }))[0] ?? null, replaced, error: null });
 }

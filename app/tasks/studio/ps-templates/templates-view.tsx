@@ -29,6 +29,8 @@ import { TplJobList } from "./job-list";
 import { draftApi, keyFor, useDraftCounts, useDraftDesk } from "./use-tpl-drafts";
 import { useTemplates } from "./use-ps-templates";
 import { FestBar, FestTags, MoreButton } from "./fest-bar";
+import { useSizeRequests } from "./use-size-requests";
+import { askRows } from "@/lib/studio-size-requests";
 import { FEST_ALL, useFestivals } from "./use-festivals";
 import { useThemes } from "../themes/use-themes";
 import { StudioNav, type StudioTab } from "../studio-nav";
@@ -37,6 +39,7 @@ const TemplateDetail = dynamic(() => import("./template-detail").then((m) => m.T
 const AlbumDetail = dynamic(() => import("./album-detail").then((m) => m.AlbumDetail), { ssr: false, loading: () => <div className="p-3"><LoadingState rows={5} /></div> });
 const MotionTab = dynamic(() => import("./motion-tab").then((m) => m.MotionTab), { ssr: false, loading: () => <LoadingState rows={5} /> });
 const LessonModal = dynamic(() => import("./template-modals").then((m) => m.LessonModal), { ssr: false });
+const SizeAskModal = dynamic(() => import("./size-ask").then((m) => m.SizeAskModal), { ssr: false });
 const EditTemplateModal = dynamic(() => import("./template-modals").then((m) => m.EditTemplateModal), { ssr: false });
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50";
 
@@ -55,6 +58,7 @@ export function TemplatesView() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<Kind>("all"), [festPick, setFestPick] = useState(FEST_ALL), [motionEdit, setMotionEdit] = useState(false);
   const fest = useFestivals(themes.rows, api.can.edit), menu = useContextMenu(), [rename, setRename] = useState<PsdTemplate | null>(null);
+  const asks = useSizeRequests(api.can.edit, api.can.manage), [askOpen, setAskOpen] = useState(false), askList = useMemo(() => (trash ? [] : askRows(asks.rows, api.rows)), [trash, asks.rows, api.rows]);
   // แบบที่เปิดแก้อยู่ในลิงก์ (?t=) — ปุ่มย้อนของเบราว์เซอร์กลับหน้ารวมได้ · รีเฟรชแล้วยังอยู่แบบเดิม
   const sp = useSearchParams(), active = sp.get("t"), draftId = sp.get("d"), opened = useRef(false);
   /** d = เปิดดราฟต์ย่อยนั้นเลย */
@@ -103,7 +107,7 @@ export function TemplatesView() {
   const blank = useMemo(() => (tpl ? { ...newDraft(tpl), lettering: (tpl.kind === "album" ? (tpl.sizes[0]?.pages ?? []) : tpl.sizes.slice(0, 1)).some((x) => hasHead(x.texts)) ? art : null } : null), [tpl?.id, art]);
   const d = useDraftDesk({ tpl: trash || tpl?.deleted_at ? null : tpl, draftId, blank, onMissing: () => setActive(active), onSaved: () => undefined });
   const Detail = tpl?.kind === "album" ? AlbumDetail : TemplateDetail;
-  const act = async (fn: () => Promise<void>) => { try { await fn(); await api.reload(); } catch (e) { toast.error((e as Error).message); } };
+  const act = async (fn: () => Promise<void>) => { try { await fn(); await api.reload(); void asks.reload(); } catch (e) { toast.error((e as Error).message); } };
   const patch = (id: string, action: string) => studioWrite<{ replaced?: string[] }>(`/api/studio/psd-templates/${id}`, "PATCH", { action });
   const approve = (x: PsdTemplate) => act(async () => {
     const r = await patch(x.id, "approve");
@@ -128,6 +132,7 @@ export function TemplatesView() {
   const cardMenu = (r: PsdTemplate): ContextMenuItem[] => trash ? [] : [
     { key: "open", icon: "photo", label: t("เปิด", "Open"), onSelect: () => setActive(r.id) },
     ...(api.can.edit ? [{ key: "edit", icon: "pencil", label: t("แก้ชื่อ", "Edit name"), onSelect: () => setRename(r) }] : []),
+    ...asks.menu(r),
     ...fest.menu(r.code, menu.close),
     ...((r.status === "live" ? api.can.approve : api.can.edit) ? [{ key: "del", icon: "trash", label: t("ลบ", "Delete"), danger: true, onSelect: () => void remove(r) }] : []),
   ];
@@ -174,7 +179,7 @@ export function TemplatesView() {
     onOpen={(id) => setActive(editing.id, id)} onChanged={() => void counts.reload()} onRenamed={(id, name) => d.desk.rename(id, name)} onRemoved={(id) => { if (d.open?.id === id) { d.desk.leave(false); setActive(editing.id); } }} flush={async (id) => (d.open?.id === id ? d.desk.save() : true)} /> : null;
   return (
     <>
-    {editing && blank && <div className="mx-auto w-full max-w-[2200px] p-1.5 sm:p-2">{d.draft ? <Detail key={`${editing.id}:${d.token}`} tpl={editing} draft={d.draft} onDraft={(x) => d.desk.write(d.token, editing.id, x)} bar={bar} can={api.can} projects={studio.data.rows} themes={themes.rows}
+    {editing && blank && <div className="mx-auto w-full max-w-[2200px] p-1.5 sm:p-2">{d.draft ? <Detail key={`${editing.id}:${d.token}`} tpl={editing} draft={d.draft} onDraft={(x) => d.desk.write(d.token, editing.id, x)} bar={bar} can={api.can} asks={asks} projects={studio.data.rows} themes={themes.rows}
       onBack={() => setActive(null)} onSent={() => undefined} onLesson={() => setPop("lesson")} onEdit={() => setPop("edit")} onApprove={() => void approve(editing)} onUnpublish={() => void unpublish(editing)} onDelete={() => void remove(editing)} /> : <LoadingState rows={5} />}</div>}
     <div className={editing ? "hidden" : "mx-auto w-full max-w-[1600px] space-y-3 p-3 sm:p-4"}>
       {!(tab === "motion" && motionEdit) && <StudioNav active={tab} onPick={pickTab} trash={tab === "templates" && trash} hint={t("เลือกแบบ โยนรูป เลือกคำ แล้วส่งไป Photoshop", "Pick a design, drop in photos, choose the words and send it to Photoshop")}
@@ -194,6 +199,7 @@ export function TemplatesView() {
               { key: "all", label: "ทั้งหมด", label_en: "All", count: count("all") }, { key: "one", label: "รูปเดียว", label_en: "One photo", count: count("one") },
               { key: "many", label: "หลายรูป", label_en: "Several photos", count: count("many") }, { key: "album", label: "อัลบั้ม", label_en: "Album", count: count("album") }, { key: "info", label: "อินโฟกราฟิก", label_en: "Infographic", count: count("info") }]} />
           </div>
+          {!!askList.length && <button type="button" onClick={() => setAskOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[13px] text-amber-800 hover:border-amber-400"><Icon value="i:clock" /> {t(`ขนาดที่ขอไว้ ${askList.length}`, `${askList.length} requested size(s)`)}</button>}
           {!trash && <FestBar fest={fest} codes={api.rows.map((r) => r.code)} value={festPick} onChange={setFestPick} />}
           {list}
         </div>
@@ -201,6 +207,7 @@ export function TemplatesView() {
       {tpl && pop === "lesson" && <LessonModal tpl={tpl} onClose={() => setPop(null)} />}
       {tpl && pop === "edit" && <EditTemplateModal tpl={tpl} onClose={() => setPop(null)} onSaved={() => void api.reload()} />}
       {rename && <EditTemplateModal tpl={rename} onClose={() => setRename(null)} onSaved={() => void api.reload()} />}
+      {askOpen && <SizeAskModal rows={askList} asks={asks} onClose={() => setAskOpen(false)} onOpen={(code) => { const x = api.rows.find((r) => r.code === code && r.status === "live") ?? api.rows.find((r) => r.code === code); setAskOpen(false); if (x) setActive(x.id); }} />}
       {menu.element}
       <ConfirmDialog open={!!hard} onClose={() => setHard(null)} variant="danger" title={t("ลบเทมเพลตนี้ถาวร?", "Delete this template permanently?")}
         message={t(`"${hard?.name ?? ""}" จะกู้คืนไม่ได้ · ไฟล์ PSD ใน Google Drive ยังอยู่`, `"${hard?.name_en || hard?.name || ""}" can't be restored. The PSDs in Google Drive are kept.`)} confirmText={t("ลบถาวร", "Delete permanently")}
