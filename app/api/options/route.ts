@@ -13,7 +13,8 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { writeAuditId, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { normName } from "@/lib/count-new-product";
-import { TYPE_ROOT_GROUPS, type OptionItem, type OptionKind, type OptionOp } from "@/lib/option-kinds";
+import { getTrendOptions, postTrendOptions } from "@/lib/trend-themes-server";
+import { TYPE_ROOT_GROUPS, isTrendKind, type OptionItem, type OptionKind, type OptionOp } from "@/lib/option-kinds";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -116,6 +117,8 @@ async function listItems(admin: Admin, kind: OptionKind, withUsage: boolean, arc
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  const trendKind = new URL(request.url).searchParams.get("kind");
+  if (isTrendKind(trendKind)) return getTrendOptions(request, trendKind);   // เทรนด์ = สิทธิ์งาน ไม่ใช่สิทธิ์สินค้า
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
   const sp = new URL(request.url).searchParams;
   const kind = sp.get("kind") as OptionKind;
@@ -137,8 +140,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 const isFam = (k: OptionKind) => k === "tag" || k === "type";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await guardApi(request, "products.view"); if (denied) return denied;
   const body = (await request.json().catch(() => null)) as OptionOp | null;
+  if (body && typeof body === "object" && "op" in body && "kind" in body && isTrendKind(body.kind)) return postTrendOptions(request, body, await actorOf(request));
+  const denied = await guardApi(request, "products.view"); if (denied) return denied;
   if (!body || typeof body !== "object" || !("op" in body)) return bad("คำขอไม่ถูกต้อง");
   const admin = supabaseAdmin();
   const actor = await actorOf(request);
@@ -249,7 +253,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const { data: log } = await admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata").eq("id", body.audit_id).maybeSingle();
     const meta = (log?.metadata ?? {}) as Record<string, unknown>;
     const u = meta.undo as Record<string, unknown> | undefined;
-    if (!log || !String(log.entity_type).startsWith("options.") || !u) return bad("รายการนี้ย้อนไม่ได้");
+    if (!log || !String(log.entity_type).startsWith("options.") || String(log.entity_type).startsWith("options.trend_") || !u) return bad("รายการนี้ย้อนไม่ได้");
     if (meta.undone_at) return bad("ย้อนไปแล้ว");
     const needEditOnly = u.type === "archive" && log.action === "create" || u.type === "bulk_tag";
     if (!(needEditOnly ? canEdit : canManage)) return bad("ไม่มีสิทธิ์ย้อนรายการนี้", 403);

@@ -48,6 +48,70 @@ const inputCls = "mt-0.5 h-9 w-full rounded-lg border border-slate-200 bg-white 
 const areaCls = "mt-0.5 w-full resize-y rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-violet-300 disabled:bg-slate-50";
 const labelCls = "text-xs text-slate-500";
 
+/** ช่องโทนสี: เลือกสี · วางรหัส · ดูดจากรูป — ใช้ร่วมกันทั้งฟอร์มช่วง (TrendFields) และป๊อปแก้หมวด */
+export function TrendColors({ value, onChange, imageKey, disabled = false, onMessage }: {
+  value: string[]; onChange: (colors: string[]) => void; imageKey?: string; disabled?: boolean; onMessage: (type: ToastVariant, m: string) => void;
+}) {
+  const t = useT();
+  const [hexInput, setHexInput] = useState("");
+  const [picking, setPicking] = useState(false);
+  const setColor = (i: number, hex: string) => { const next = [...value]; next[i] = hex; onChange(next); };
+  const addHexes = (raw: string) => {
+    const found = raw.split(/[\s,;]+/).map(normHex).filter((x): x is string => !!x);
+    if (!found.length) { onMessage("warning", t("ไม่พบรหัสสี เช่น #F4C0D1", "No colour code found, e.g. #F4C0D1")); return; }
+    const next = [...value];
+    for (const h of found) if (!next.includes(h) && next.length < TREND_MAX_COLORS) next.push(h);
+    onChange(next); setHexInput("");
+  };
+  const pickFromImage = async () => {
+    const key = imageKey;
+    if (!key) { onMessage("info", t("ใส่รูปอ้างอิงก่อน แล้วค่อยดูดสี", "Add a reference image first")); return; }
+    setPicking(true);
+    try {
+      const cols = await colorsFromImage(key, TREND_MAX_COLORS);
+      if (!cols.length) onMessage("warning", t("ดูดสีจากรูปนี้ไม่ได้", "Couldn't read colours from this image"));
+      else onChange(cols.slice(0, TREND_MAX_COLORS));
+    } catch { onMessage("error", t("โหลดรูปเพื่อดูดสีไม่ได้ ลองรูปอื่น", "Couldn't load the image, try another")); }
+    finally { setPicking(false); }
+  };
+  return (
+    <div>
+      <span className={labelCls}>{t(`โทนสี (3–${TREND_MAX_COLORS} สี)`, `Colour tone (3–${TREND_MAX_COLORS})`)}</span>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {value.map((c, i) => (
+          <div key={`${c}-${i}`} className="group relative">
+            <label className="block h-9 w-9 cursor-pointer rounded-lg border border-slate-300" style={{ background: c }} title={`${c} — ${t("กดเพื่อเปลี่ยนสี", "click to change")}`}>
+              <input type="color" value={c} disabled={disabled} onChange={(e) => setColor(i, e.target.value)} className="sr-only" />
+            </label>
+            {!disabled && (
+              <button type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} aria-label={t("เอาสีนี้ออก", "Remove colour")}
+                className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-[10px] text-white group-hover:flex">×</button>
+            )}
+            <span className="mt-0.5 block text-center text-[9px] uppercase text-slate-400">{c.slice(1)}</span>
+          </div>
+        ))}
+        {!disabled && value.length < TREND_MAX_COLORS && (
+          <label className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-400 hover:border-violet-400 hover:text-violet-600" title={t("เพิ่มสี", "Add colour")}>
+            <Icon name="add" />
+            <input type="color" value="#cccccc" onChange={(e) => onChange([...value, e.target.value])} className="sr-only" />
+          </label>
+        )}
+      </div>
+      {!disabled && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <input value={hexInput} onChange={(e) => setHexInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addHexes(hexInput); } }}
+            placeholder={t("วางรหัสสี #F4C0D1, #CECBF6", "Paste hex #F4C0D1, #CECBF6")} className="h-8 w-52 rounded-lg border border-slate-200 px-2 text-xs" />
+          <button type="button" onClick={() => addHexes(hexInput)} className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">{t("เพิ่ม", "Add")}</button>
+          <button type="button" onClick={() => void pickFromImage()} disabled={picking}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+            <Icon name="design" />{picking ? t("กำลังดูดสี…", "Reading…") : t("ดูดสีจากรูปแรก", "Pick from first image")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TrendFields({ value, onChange, brands, disabled = false, onMessage, side = false }: {
   value: TrendDraft;
   onChange: (patch: Partial<TrendDraft>) => void;
@@ -58,29 +122,8 @@ export function TrendFields({ value, onChange, brands, disabled = false, onMessa
   side?: boolean;
 }) {
   const t = useT();
-  const [hexInput, setHexInput] = useState("");
-  const [picking, setPicking] = useState(false);
   const v = value;
 
-  const setColor = (i: number, hex: string) => { const next = [...v.colors]; next[i] = hex; onChange({ colors: next }); };
-  const addHexes = (raw: string) => {
-    const found = raw.split(/[\s,;]+/).map(normHex).filter((x): x is string => !!x);
-    if (!found.length) { onMessage("warning", t("ไม่พบรหัสสี เช่น #F4C0D1", "No colour code found, e.g. #F4C0D1")); return; }
-    const next = [...v.colors];
-    for (const h of found) if (!next.includes(h) && next.length < TREND_MAX_COLORS) next.push(h);
-    onChange({ colors: next }); setHexInput("");
-  };
-  const pickFromImage = async () => {
-    const key = v.ref_images[0];
-    if (!key) { onMessage("info", t("ใส่รูปอ้างอิงก่อน แล้วค่อยดูดสี", "Add a reference image first")); return; }
-    setPicking(true);
-    try {
-      const cols = await colorsFromImage(key, TREND_MAX_COLORS);
-      if (!cols.length) onMessage("warning", t("ดูดสีจากรูปนี้ไม่ได้", "Couldn't read colours from this image"));
-      else onChange({ colors: cols.slice(0, TREND_MAX_COLORS) });
-    } catch { onMessage("error", t("โหลดรูปเพื่อดูดสีไม่ได้ ลองรูปอื่น", "Couldn't load the image, try another")); }
-    finally { setPicking(false); }
-  };
   const togglePlatform = (p: string) => onChange({ platforms: v.platforms.includes(p) ? v.platforms.filter((x) => x !== p) : [...v.platforms, p] });
 
   return (
@@ -104,40 +147,7 @@ export function TrendFields({ value, onChange, brands, disabled = false, onMessa
             </div>
           </div>
         )}
-        <div>
-          <span className={labelCls}>{t(`โทนสี (3–${TREND_MAX_COLORS} สี)`, `Colour tone (3–${TREND_MAX_COLORS})`)}</span>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            {v.colors.map((c, i) => (
-              <div key={`${c}-${i}`} className="group relative">
-                <label className="block h-9 w-9 cursor-pointer rounded-lg border border-slate-300" style={{ background: c }} title={`${c} — ${t("กดเพื่อเปลี่ยนสี", "click to change")}`}>
-                  <input type="color" value={c} disabled={disabled} onChange={(e) => setColor(i, e.target.value)} className="sr-only" />
-                </label>
-                {!disabled && (
-                  <button type="button" onClick={() => onChange({ colors: v.colors.filter((_, j) => j !== i) })} aria-label={t("เอาสีนี้ออก", "Remove colour")}
-                    className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full bg-slate-700 text-[10px] text-white group-hover:flex">×</button>
-                )}
-                <span className="mt-0.5 block text-center text-[9px] uppercase text-slate-400">{c.slice(1)}</span>
-              </div>
-            ))}
-            {!disabled && v.colors.length < TREND_MAX_COLORS && (
-              <label className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-400 hover:border-violet-400 hover:text-violet-600" title={t("เพิ่มสี", "Add colour")}>
-                <Icon name="add" />
-                <input type="color" value="#cccccc" onChange={(e) => onChange({ colors: [...v.colors, e.target.value] })} className="sr-only" />
-              </label>
-            )}
-          </div>
-          {!disabled && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <input value={hexInput} onChange={(e) => setHexInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addHexes(hexInput); } }}
-                placeholder={t("วางรหัสสี #F4C0D1, #CECBF6", "Paste hex #F4C0D1, #CECBF6")} className="h-8 w-52 rounded-lg border border-slate-200 px-2 text-xs" />
-              <button type="button" onClick={() => addHexes(hexInput)} className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50">{t("เพิ่ม", "Add")}</button>
-              <button type="button" onClick={() => void pickFromImage()} disabled={picking}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50">
-                <Icon name="design" />{picking ? t("กำลังดูดสี…", "Reading…") : t("ดูดสีจากรูปแรก", "Pick from first image")}
-              </button>
-            </div>
-          )}
-        </div>
+        <TrendColors value={v.colors} onChange={(colors) => onChange({ colors })} imageKey={v.ref_images[0]} disabled={disabled} onMessage={onMessage} />
       </div>
 
       {/* ขวา: คืออะไร · ใช้ยังไง · เห็นที่ไหน · วันที่ · แบรนด์ */}

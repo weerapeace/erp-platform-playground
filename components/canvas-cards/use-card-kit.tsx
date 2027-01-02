@@ -26,6 +26,7 @@ import { ContentCreateModal, type ContentCreatePreset, type ContentCreatedResult
 import { useContentRefs } from "./use-content-refs";
 import { CardStyleModal, type SavedCardPreset } from "./card-style-modal";
 import { CARD_STYLE_PREF, CARD_STYLE_PRESETS_PREF, cardStyleTeamKey, defaultCardStyle, normalizeCardStyleMap, styledTexts, type CardStyleMap, type CardValues, type StyledCardType, valuesFromSnapshot } from "./card-style";
+import { THEME_CARD_PREFIX } from "@/lib/trend-themes";
 import { briefLines } from "./skeletons";
 import { usePermission } from "@/components/auth";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
@@ -444,7 +445,10 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
     else if (kind === "asset") setAssetView(data);
     else if (kind === "table") setTableView(data);
     else if (kind === "design_sheet") setDsViewId(String(data.id ?? ""));
-    else if (kind === "trend") window.open(`/tasks/trends/${encodeURIComponent(String(data.id ?? ""))}`, "_blank", "noopener");
+    else if (kind === "trend") {
+      const tid = String(data.id ?? "");
+      window.open(tid.startsWith(THEME_CARD_PREFIX) ? `/tasks/trends/theme/${encodeURIComponent(tid.slice(THEME_CARD_PREFIX.length))}` : `/tasks/trends/${encodeURIComponent(tid)}`, "_blank", "noopener");
+    }
     else return false;
     return true;
   }, [openFolder]);
@@ -537,7 +541,9 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
       return {
         ...(sketchStyled(tid) ? {} : { text: trendCardText(x) }),
         data: { title: x.title, heat: x.heat ?? null },
-        imageUrl: x.cover_url ? (withImageWidth(x.cover_url, 560) ?? x.cover_url) : null,
+        ...(x.extra_images
+          ? { images: x.cover_url ? [withImageWidth(x.cover_url, 560) ?? x.cover_url, ...x.extra_images] : [] }
+          : { imageUrl: x.cover_url ? (withImageWidth(x.cover_url, 560) ?? x.cover_url) : null }),
       };
     });
   }, [sketchRef]);

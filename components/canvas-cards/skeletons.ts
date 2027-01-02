@@ -4,6 +4,7 @@ import type { CreatedTask } from "@/app/tasks/create-task-modal";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { withImageWidth } from "@/lib/r2-image";
 import { getLang } from "@/lib/lang";
+import { THEME_CARD_PREFIX } from "@/lib/trend-themes";
 import { computeGrid, indexToCol } from "@/lib/canvas-formula";
 
 // แปลข้อความบน "การ์ด" (ฟังก์ชัน module-level ไม่มี hook) — อ่านภาษาปัจจุบันตรง ๆ · การ์ดจะ re-sync ตอนสลับภาษา
@@ -135,9 +136,13 @@ export function designSheetCardSkeleton(s: DsCardInfo, statusLabel?: string | nu
 // รูป = ภาพถ่ายหน้าเทรนด์ (กระดานของเทรนด์นั้น) · ดับเบิลคลิก = เปิดบอร์ดเทรนด์ในแท็บใหม่
 export const TREND_CARD_STROKE = "#db2777";
 
-export type TrendCardInfo = { id: string; title: string; heat?: string | null; percent?: number | null; done?: number | null; total?: number | null; cover_url?: string | null; brand_name?: string | null };
+export type TrendCardInfo = { id: string; title: string; heat?: string | null; percent?: number | null; done?: number | null; total?: number | null; cover_url?: string | null; brand_name?: string | null;
+  /** การ์ดหมวดย่อยของเทรนด์ (id = theme:<รหัส>): ชื่ออังกฤษ · รูปเพิ่ม · โทนสี */
+  title_en?: string | null; extra_images?: string[]; colors?: string[] };
+const isThemeCard = (x: TrendCardInfo) => x.id.startsWith(THEME_CARD_PREFIX);
 
 export function trendCardText(x: TrendCardInfo): string {
+  if (isThemeCard(x)) return wrapCardText(tt(x.title, x.title_en || x.title), 26, 2);
   const heat = x.heat === "hot" ? "🔥" : x.heat === "cooling" ? "❄️" : "🌱";
   const prog = x.total ? `✅ ${x.done ?? 0}/${x.total} (${x.percent ?? 0}%)` : null;
   return [`${heat} ${wrapCardText(x.title, 22, 2)}`, x.brand_name ? `🏷 ${x.brand_name}` : null, prog].filter(Boolean).join("\n");
@@ -145,15 +150,19 @@ export function trendCardText(x: TrendCardInfo): string {
 
 export function trendCardSkeleton(x: TrendCardInfo): Record<string, unknown>[] {
   const gid = `trend-${x.id}-${Math.random().toString(36).slice(2, 7)}`;
-  const data = { kind: "trend", id: x.id, title: x.title, heat: x.heat ?? null, tooltip: tt("ดับเบิลคลิกเพื่อเปิดบอร์ดเทรนด์", "Double-click to open the trend board") };
+  const data = { kind: "trend", id: x.id, title: x.title, heat: x.heat ?? null, tooltip: isThemeCard(x) ? tt("ดับเบิลคลิกเพื่อเปิดหมวดเทรนด์", "Double-click to open the trend category") : tt("ดับเบิลคลิกเพื่อเปิดบอร์ดเทรนด์", "Double-click to open the trend board") };
   const img = x.cover_url ? (withImageWidth(x.cover_url, 560) ?? x.cover_url) : null;
   const text = trendCardText(x);
   const lineCount = text.split("\n").length;
-  const W = 280, imgH = 158, txtY = img ? imgH + 18 : 14, H = txtY + lineCount * 20 + 12;   // 16:9 ย่อ
+  const thumbs = img ? (x.extra_images ?? []).slice(0, 3) : [];   // แถวรูปเล็กใต้รูปใหญ่ (ขนาดเดียวกับที่ refreshCards จัด)
+  const W = 280, imgH = 158, txtY = img ? imgH + 18 + (thumbs.length ? 54 : 0) : 14, H = txtY + lineCount * 20 + 12;   // 16:9 ย่อ
   const els: Record<string, unknown>[] = [
     { type: "rectangle", x: 0, y: 0, width: W, height: H, backgroundColor: "#fff1f2", strokeColor: TREND_CARD_STROKE, fillStyle: "solid", roundness: { type: 3 }, groupIds: [gid], customData: data },
   ];
   if (img) els.push({ type: "image", _imageUrl: img, x: 10, y: 10, width: W - 20, height: imgH, groupIds: [gid], customData: data });
+  thumbs.forEach((url, i) => els.push({ type: "image", _imageUrl: url, x: 10 + i * 52, y: imgH + 18, width: 46, height: 46, groupIds: [gid], customData: data }));
+  // โทนสี = แถบเหนือกรอบการ์ด (อยู่นอกกรอบ ไม่โดนทับตอนระบบจัดรูป/ข้อความใหม่)
+  (x.colors ?? []).slice(0, 8).forEach((c, i) => els.push({ type: "rectangle", x: i * 30, y: -22, width: 26, height: 16, backgroundColor: c, strokeColor: "#cbd5e1", fillStyle: "solid", roughness: 0, groupIds: [gid], customData: data }));
   els.push({ type: "text", x: 14, y: txtY, width: W - 28, text, fontSize: 14, strokeColor: "#9d174d", groupIds: [gid], customData: data });
   return els;
 }

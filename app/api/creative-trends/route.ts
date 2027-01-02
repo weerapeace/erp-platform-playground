@@ -15,6 +15,8 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { cleanTrendRefMeta } from "@/lib/creative-trends-meta";
 import { friendlyDbError } from "../master-v2/[entity]/route";
+import { trendThemeCards } from "@/lib/trend-themes-server";
+import { THEME_CARD_PREFIX } from "@/lib/trend-themes";
 import { decorateTrends, TREND_COLS, cleanTrendRefs, cleanTrendColors } from "@/lib/creative-trends-server";
 
 export const dynamic = "force-dynamic";
@@ -25,10 +27,19 @@ type Row = Record<string, unknown>;
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tasks.view"); if (denied) return denied;
   const { searchParams } = new URL(request.url);
-  const idList = (searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const allIds = (searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const all = searchParams.get("all") === "1";
+  // การ์ดหมวดย่อยบนกระดานแคมเปญ ใช้ทางเดียวกัน (id = theme:<รหัสหมวด>)
+  const themeIds = allIds.filter((s) => s.startsWith(THEME_CARD_PREFIX)).map((s) => s.slice(THEME_CARD_PREFIX.length));
+  const idList = allIds.filter((s) => !s.startsWith(THEME_CARD_PREFIX));
 
   const admin = supabaseAdmin();
+  let themeCards: Awaited<ReturnType<typeof trendThemeCards>> = [];
+  if (themeIds.length) {
+    try { themeCards = await trendThemeCards(admin, themeIds); }
+    catch (e) { return NextResponse.json({ data: [], error: (e as Error).message }, { status: 503 }); }
+    if (!idList.length) return NextResponse.json({ data: themeCards, error: null });
+  }
   let q = admin.from("erp_creative_trends")
     .select(TREND_COLS)
     .order("sort_order", { ascending: true }).order("updated_at", { ascending: false }).limit(300);
@@ -37,7 +48,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const { data, error } = await q;
   if (error) return NextResponse.json({ data: [], error: friendlyDbError(error.message) }, { status: 500 });
-  return NextResponse.json({ data: await decorateTrends(admin, (data ?? []) as Row[]), error: null });
+  return NextResponse.json({ data: [...(await decorateTrends(admin, (data ?? []) as Row[])), ...themeCards], error: null });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

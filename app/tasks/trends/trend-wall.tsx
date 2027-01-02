@@ -2,6 +2,7 @@
 
 // ============================================================
 // ผนังรูปของเทรนด์ (หน้า /tasks/trends/[id] · เจ้าของเลือกแบบ A 2026-12-27)
+//   2027-01-02: "หมวด" ของรูป = หมวดย่อยเทรนด์ 2 ชั้น (erp_trend_themes · OptionPicker trend_theme เลือกได้หลายหมวด) แทนหมวดคงที่ 5 ตัวเดิม
 //   กริดรูป (รูปแรก = ปก ใหญ่กว่า) · กรองตามหมวด · กดรูป = ดูเต็มจอ + แผงขวา (หมวด · โน้ต · ลิงก์ที่มา · ตั้งปก · ย้าย · ลบ+ย้อนกลับ)
 //   เพิ่มรูป: ลากวาง / Ctrl+V / เลือกไฟล์ / เลือกจากคลังรูป (สูงสุด TREND_MAX_REFS)
 // ของกลาง: CardGrid + CardViewBar · Choice · ImageLightbox (side) · ImageAttach (hideList) · EmptyState · toast.undo
@@ -16,8 +17,9 @@ import { ImageAttach } from "@/components/image-attach";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { CardGrid, CardViewBar, useGalleryColumns } from "@/components/gallery-columns";
 import { useToast } from "@/components/toast";
+import { OptionPicker, useOptions } from "@/components/option-manager";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { TREND_MAX_REFS, TREND_REF_CATS, isHttpUrl, type TrendRefCat, type TrendRefInfo, type TrendRefMeta } from "@/lib/creative-trends-meta";
+import { TREND_MAX_REFS, isHttpUrl, type TrendRefInfo, type TrendRefMeta } from "@/lib/creative-trends-meta";
 
 type WallPatch = { ref_images?: string[]; ref_meta?: TrendRefMeta };
 
@@ -31,6 +33,7 @@ export function TrendWall({ trendId, title, images, meta, disabled = false, onCh
 }) {
   const t = useT();
   const toast = useToast();
+  const themes = useOptions("trend_theme").items;
   const gallery = useGalleryColumns("trend-wall", 4, "0.5rem");
   const [cat, setCat] = useState<string>("all");
   // ชุดรูปที่กำลังเปิดดู = จำตอนกดเปิด — เปลี่ยนหมวดระหว่างดูแล้วรูปไม่กระโดดหายจากชุด
@@ -47,16 +50,17 @@ export function TrendWall({ trendId, title, images, meta, disabled = false, onCh
 
   const counts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const k of images) { const c = meta[k]?.cat; if (c) m.set(c, (m.get(c) ?? 0) + 1); }
+    for (const k of images) for (const c of meta[k]?.themes ?? []) if (themes.some((x) => x.id === c)) m.set(c, (m.get(c) ?? 0) + 1);
     return m;
-  }, [images, meta]);
+  }, [images, meta, themes]);
   // หมวดที่กรองอยู่ไม่มีรูปแล้ว (ลบ/ย้ายหมวดหมด) → กลับไปโชว์ทั้งหมด
   const activeCat = cat !== "all" && counts.has(cat) ? cat : "all";
-  const shown = activeCat === "all" ? images : images.filter((k) => meta[k]?.cat === activeCat);
+  const shown = activeCat === "all" ? images : images.filter((k) => meta[k]?.themes?.includes(activeCat));
 
   const setInfo = (key: string, p: Partial<TrendRefInfo>) => {
     const info = { ...metaRef.current[key], ...p };
     for (const f of ["cat", "note", "link"] as const) if (!info[f]) delete info[f];
+    if (!info.themes?.length) delete info.themes;
     const next = { ...metaRef.current };
     if (Object.keys(info).length) next[key] = info; else delete next[key];
     metaRef.current = next;
@@ -83,7 +87,7 @@ export function TrendWall({ trendId, title, images, meta, disabled = false, onCh
     });
   };
 
-  const catLabel = (c?: TrendRefCat) => { const x = TREND_REF_CATS.find((y) => y.key === c); return x ? t(x.label, x.label_en) : null; };
+  const catLabel = (ids?: string[]) => themes.filter((x) => ids?.includes(x.id)).map((x) => t(x.name, x.name_en || x.name)).join(" · ") || null;
   const full = images.length >= TREND_MAX_REFS;
   // รูปปกใหญ่ 2×2 — เฉพาะตอนโชว์ทั้งหมดและมีที่พอ
   const bigCover = activeCat === "all" && gallery.cols >= 3 && !gallery.compact && shown.length >= 3;
@@ -92,9 +96,9 @@ export function TrendWall({ trendId, title, images, meta, disabled = false, onCh
     <div>
       <CardViewBar gallery={gallery} count={t(`${images.length} รูป`, `${images.length} image(s)`)} />
       {counts.size > 0 && (
-        <Choice use="one" className="mb-3" value={activeCat} onChange={setCat} collapseAt={false} collapseAtMobile={3}
+        <Choice use="one" className="mb-3" value={activeCat} onChange={setCat} collapseAtMobile={3}
           options={[{ key: "all", label: "ทั้งหมด", label_en: "All", count: images.length },
-            ...TREND_REF_CATS.filter((c) => counts.has(c.key)).map((c) => ({ key: c.key as string, label: c.label, label_en: c.label_en, count: counts.get(c.key) }))]} />
+            ...themes.filter((c) => counts.has(c.id)).map((c) => ({ key: c.id, label: c.name, label_en: c.name_en, count: counts.get(c.id) }))]} />
       )}
       <CardGrid gallery={gallery} isEmpty={shown.length === 0}
         empty={<EmptyState icon={<Icon name="image" />} title={t("ยังไม่มีรูป", "No images yet")}
@@ -135,13 +139,13 @@ export function TrendWall({ trendId, title, images, meta, disabled = false, onCh
 
       <ImageLightbox swipe="follow" index={view ? view.index : -1} onClose={() => setView(null)}
         onIndex={(i) => setView((v) => (v ? { ...v, index: i } : v))}
-        images={(view?.keys ?? []).map((k) => ({ url: r2ImageUrl(k, 1600) ?? "", label: catLabel(meta[k]?.cat) }))}
+        images={(view?.keys ?? []).map((k) => ({ url: r2ImageUrl(k, 1600) ?? "", label: catLabel(meta[k]?.themes) }))}
         side={(i) => {
           const key = view?.keys[i];
           if (!key) return null;
           const at = images.indexOf(key);
           return (
-            <RefPanel key={key} info={meta[key] ?? {}} disabled={disabled} isCover={at === 0} isLast={at === images.length - 1}
+            <RefPanel key={key} info={meta[key] ?? {}} themeLabel={catLabel(meta[key]?.themes)} themeIds={(meta[key]?.themes ?? []).filter((x) => themes.some((y) => y.id === x))} disabled={disabled} isCover={at === 0} isLast={at === images.length - 1}
               onInfo={(p) => setInfo(key, p)} onCover={() => move(key, 0)}
               onMove={(d) => move(key, at + d)} position={at + 1} total={images.length} onRemove={() => remove(key)} />
           );
@@ -151,28 +155,26 @@ export function TrendWall({ trendId, title, images, meta, disabled = false, onCh
 }
 
 /** แผงข้างรูปในตัวดูเต็มจอ: หมวด · โน้ต · ลิงก์ที่มา + ปุ่มจัดการรูป */
-function RefPanel({ info, disabled, isCover, isLast, position, total, onInfo, onCover, onMove, onRemove }: {
-  info: TrendRefInfo; disabled: boolean; isCover: boolean; isLast: boolean; position: number; total: number;
+function RefPanel({ info, themeLabel, themeIds, disabled, isCover, isLast, position, total, onInfo, onCover, onMove, onRemove }: {
+  info: TrendRefInfo; themeLabel: string | null; themeIds: string[]; disabled: boolean; isCover: boolean; isLast: boolean; position: number; total: number;
   onInfo: (p: Partial<TrendRefInfo>) => void; onCover: () => void; onMove: (delta: number) => void; onRemove: () => void;
 }) {
   const t = useT();
   const input = "mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-300";
   const btn = "inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-40";
   const badLink = !!info.link && !isHttpUrl(info.link);
-  const cat = TREND_REF_CATS.find((c) => c.key === info.cat);
   return (
     <div className="space-y-3 rounded-xl bg-white p-3 text-slate-700">
       <p className="text-xs text-slate-400">{t(`ลำดับที่ ${position} จาก ${total}`, `Position ${position} of ${total}`)}{isCover ? ` · ${t("รูปปก", "Cover")}` : ""}</p>
       {disabled ? (
         <>
-          {cat && <p className="text-sm"><span className="text-slate-400">{t("หมวด", "Category")}: </span>{t(cat.label, cat.label_en)}</p>}
+          {themeLabel && <p className="text-sm"><span className="text-slate-400">{t("หมวด", "Category")}: </span>{themeLabel}</p>}
           <p className="whitespace-pre-line text-sm">{info.note || <span className="text-slate-400">{t("ไม่มีโน้ต", "No note")}</span>}</p>
         </>
       ) : (
         <>
-          <Choice use="one" label={t("หมวด", "Category")} value={(info.cat ?? "none") as string} collapseAt={false} collapseAtMobile={false}
-            onChange={(k) => onInfo({ cat: k === "none" ? undefined : (k as TrendRefCat) })}
-            options={[{ key: "none", label: "ไม่ระบุ", label_en: "None" }, ...TREND_REF_CATS.map((c) => ({ key: c.key as string, label: c.label, label_en: c.label_en }))]} />
+          <div><p className="mb-1 text-xs text-slate-500">{t("หมวด (เลือกได้หลายหมวด)", "Categories (pick several)")}</p>
+            <OptionPicker kind="trend_theme" multi noManage panelZ={10050} value={themeIds} onChange={(ids) => onInfo({ themes: ids })} placeholder={t("เลือกหมวด", "Choose categories")} /></div>
           <label className="block text-xs text-slate-500">{t("โน้ตของรูปนี้", "Note for this image")}
             <textarea value={info.note ?? ""} rows={4} maxLength={500} onChange={(e) => onInfo({ note: e.target.value })}
               placeholder={t("ชอบอะไรในรูปนี้ / เอาไปใช้ตรงไหน", "What we like / where to use it")} className={`${input} resize-y`} />

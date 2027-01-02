@@ -86,13 +86,13 @@ export type TrendPlanToolName = (typeof TREND_PLAN_TOOLS)[number]["name"];
 export const isTrendPlanTool = (v: string): v is TrendPlanToolName => TREND_PLAN_TOOLS.some((t) => t.name === v);
 
 type TrendRow = Awaited<ReturnType<typeof decorateTrends>>[number];
-const trendOut = (t: TrendRow, full: boolean) => ({
+const trendOut = (t: TrendRow, full: boolean, themeNames?: Map<string, string>) => ({
   id: t.id, title: t.title, what_it_is: t.summary, how_we_use_it: t.how_to_use,
   platforms: t.platforms, source_url: full ? t.source_url : undefined,
   seen_on: t.start_date, valid_until: t.end_date, still_valid: t.is_valid, brand: t.brand_name,
   colors: t.colors, reference_images: (full ? t.ref_images : t.ref_images.slice(0, 2)).map((k) => imageUrl(k)).filter(Boolean),
   reference_image_count: t.ref_images.length,
-  image_notes: full ? t.ref_images.map((k, i) => ({ image: i + 1, category: t.ref_meta[k]?.cat, note: t.ref_meta[k]?.note, source_link: t.ref_meta[k]?.link })).filter((x) => x.category || x.note || x.source_link) : undefined,
+  image_notes: full ? t.ref_images.map((k, i) => ({ image: i + 1, category: (t.ref_meta[k]?.themes ?? []).map((id) => themeNames?.get(id)).filter(Boolean).join(", ") || t.ref_meta[k]?.cat, note: t.ref_meta[k]?.note, source_link: t.ref_meta[k]?.link })).filter((x) => x.category || x.note || x.source_link) : undefined,
   erp_link: link(`/tasks/trends/${t.id}`),
 });
 
@@ -109,7 +109,11 @@ export async function runTrendPlanTool(ctx: AiConnectCtx, name: TrendPlanToolNam
       if (!q) return err("Give a trend id or title words.");
       const hit = UUID.test(q) ? all.find((t) => t.id === q) : all.find((t) => t.title.toLowerCase().includes(q.toLowerCase()));
       if (!hit) return err(`No trend matches "${q}". Use list_trends to see them.`);
-      return json(trendOut(hit, true));
+      // หมวดย่อยของรูป (ประเภท › หมวด) — โหลดไม่ได้ก็ยังตอบส่วนอื่น
+      const { data: th } = await ctx.admin.from("erp_trend_themes").select("id, name, parent_id, is_active").limit(1000);
+      const byId = new Map(((th ?? []) as { id: string; name: string; parent_id: string | null; is_active: boolean }[]).map((x) => [x.id, x]));
+      const names = new Map([...byId.values()].flatMap((x) => { const p = x.parent_id ? byId.get(x.parent_id) : null; return x.is_active && p?.is_active ? [[x.id, `${p.name} › ${x.name}`] as [string, string]] : []; }));
+      return json(trendOut(hit, true, names));
     }
     const q = str(args.search, 80).toLowerCase();
     const limit = Math.min(50, Math.max(1, Number(args.limit) || 20));

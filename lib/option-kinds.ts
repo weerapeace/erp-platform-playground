@@ -4,11 +4,14 @@
  *   type  = ประเภทสินค้า = แท็กในกลุ่ม "วัตถุดิบ" / "หมวดหมู่สินค้า" (+ กลุ่มย่อย) · มีรหัสนำหน้า SKU (code_prefix)
  *   color = พจนานุกรมสี (erp_color_dictionary · SKU เก็บชื่อสีเป็นข้อความใน skus_v2.color / color_th)
  *   uom   = หน่วยนับ (uoms · รวมหน่วยใช้ฟังก์ชันฐานข้อมูลเดิม uom_merge — ตัวเดียวกับหน้า /master/uoms)
+ *   trend_type / trend_theme = ประเภท / หมวดย่อยของเทรนด์ 2 ชั้น (erp_trend_themes · สิทธิ์ tasks.* · lib/trend-themes-server.ts)
  * API: GET/POST /api/options · หน้าจอ: components/option-manager (OptionPicker · OptionManagerModal)
  */
 import type { ItemKind } from "./count-new-product";
 
-export type OptionKind = "tag" | "type" | "color" | "uom";
+export type TrendOptionKind = "trend_type" | "trend_theme";
+export type OptionKind = "tag" | "type" | "color" | "uom" | TrendOptionKind;
+export const isTrendKind = (k: unknown): k is TrendOptionKind => k === "trend_type" || k === "trend_theme";
 
 export type OptionItem = {
   id: string;
@@ -18,6 +21,9 @@ export type OptionItem = {
   color?: string | null;
   group_id?: string | null;
   group?: string | null;
+  group_en?: string | null;
+  /** ประเภท/หมวดย่อยของเทรนด์: ไอคอน · รายละเอียด · วิธีใช้ · โทนสี */
+  detail?: { icon: string | null; summary: string | null; how_to_use: string | null; colors: string[] };
   /** ประเภท: วัตถุดิบ / สินค้า (ข้อ 7) */
   kind?: ItemKind | null;
   code_prefix?: string | null;
@@ -30,7 +36,8 @@ export type OptionItem = {
   active: boolean;
 };
 
-export const OPTION_KIND_LABEL: Record<OptionKind, string> = { tag: "แท็ก", type: "ประเภท", color: "สี", uom: "หน่วยนับ" };
+export const OPTION_KIND_LABEL: Record<OptionKind, string> = { tag: "แท็ก", type: "ประเภท", color: "สี", uom: "หน่วยนับ", trend_type: "ประเภทเทรนด์", trend_theme: "หมวดเทรนด์" };
+export const OPTION_KIND_LABEL_EN: Record<OptionKind, string> = { tag: "tag", type: "type", color: "colour", uom: "unit", trend_type: "trend type", trend_theme: "trend category" };
 
 /** ทำอะไรได้บ้างต่อชนิด (หน้าจอซ่อนปุ่มที่ทำไม่ได้) */
 export const OPTION_CAPS: Record<OptionKind, { color: boolean; prefix: boolean; nameEn: boolean; create: boolean }> = {
@@ -38,6 +45,8 @@ export const OPTION_CAPS: Record<OptionKind, { color: boolean; prefix: boolean; 
   type: { color: true, prefix: true, nameEn: true, create: true },
   color: { color: false, prefix: false, nameEn: true, create: true },
   uom: { color: false, prefix: false, nameEn: true, create: false },   // หน่วยมาจาก Odoo — เพิ่มหน่วยใหม่ที่ /master/uoms
+  trend_type: { color: false, prefix: false, nameEn: true, create: true },
+  trend_theme: { color: false, prefix: false, nameEn: true, create: false },   // ต้องเลือกประเภทก่อน → เพิ่มที่ OptionTreeManager
 };
 
 /** กลุ่มแท็กชั้นบนสุดที่นับเป็น "ประเภท" → ชนิด */
@@ -53,7 +62,10 @@ export type OptionOp =
   | { op: "set_type_defaults"; kind: "type"; id: string; default_tag_ids?: string[]; default_uom_id?: string | null }
   | { op: "type_tag_stats"; kind: "type"; id: string }
   | { op: "bulk_tag"; sku_ids?: string[]; new_item_ids?: string[]; add?: string[]; remove?: string[] }
-  | { op: "undo"; audit_id: string }
+  | { op: "set_detail"; kind: TrendOptionKind; id: string; name?: string; name_en?: string | null; group_id?: string; icon?: string | null; summary?: string | null; how_to_use?: string | null; colors?: string[] }
+  | { op: "reorder"; kind: TrendOptionKind; ids: string[] }
+  | { op: "trend_assign"; kind: "trend_theme"; items: { trend_id: string; key: string; themes: string[] }[] }
+  | { op: "undo"; audit_id: string; kind?: OptionKind }
   | { op: "tags_of"; sku_ids: string[] };
 
 /** สีพื้นจาง/ตัวอักษรของชิปจาก #hex (ไม่มีสี = เทา) */

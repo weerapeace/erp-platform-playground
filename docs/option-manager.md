@@ -11,6 +11,10 @@
 | `type` | `product_families` ที่กลุ่มบนสุดเป็น "วัตถุดิบ" หรือ "หมวดหมู่สินค้า" | มี `code_prefix` = รหัสนำหน้า SKU (ใช้แนะนำรหัสถัดไป) |
 | `color` | `erp_color_dictionary` (SKU เก็บชื่อสีเป็นข้อความใน `skus_v2.color` / `color_th`) | เปลี่ยนชื่อ/รวมสี = แก้ชื่อสีบน SKU ที่ใช้ด้วย |
 | `uom` | `uoms` (รวมหน่วยผ่าน rpc `uom_merge` เดิม) | สร้างหน่วยใหม่ไม่ได้จากที่นี่ → `/master/uoms` |
+| `trend_type` / `trend_theme` | `erp_trend_themes` (2 ชั้น: ประเภท → หมวดย่อย) | สิทธิ์ `tasks.view` / `tasks.edit` · โค้ดฝั่ง server `lib/trend-themes-server.ts` · เพิ่ม/แก้/ลากลำดับ/ลบ/กู้คืนที่ `OptionTreeManager` (`components/option-manager/tree-manager.tsx`) ไม่ใช่ `OptionManagerModal` |
+
+- `panelZ` = ชั้นของแผงตัวเลือก (ค่าเริ่ม 400) — ในแผงข้าง `ImageLightbox` (ชั้น 9999) ส่ง 10050
+- `useOptions().error` = โหลดพลาด (อย่าโชว์เป็น "ว่าง")
 
 ### จัดการในดรอปดาวน์ (`inlineManage` · เพิ่ม 2026-12-09 สเปกนับสต๊อก E6)
 ```tsx

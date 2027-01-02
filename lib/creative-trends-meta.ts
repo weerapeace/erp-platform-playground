@@ -128,7 +128,9 @@ export const TREND_REF_CATS = [
 export type TrendRefCat = (typeof TREND_REF_CATS)[number]["key"];
 
 /** ข้อมูลต่อรูป เก็บใน erp_creative_trends.ref_meta — { r2_key: { cat, note, link } } */
-export type TrendRefInfo = { cat?: TrendRefCat; note?: string; link?: string };
+/** themes = หมวดย่อยของเทรนด์ 2 ชั้น (erp_trend_themes.id · ได้หลายหมวด) — ใช้แทน cat ตั้งแต่ 2027-01-02 */
+export type TrendRefInfo = { cat?: TrendRefCat; themes?: string[]; note?: string; link?: string };
+const THEME_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type TrendRefMeta = Record<string, TrendRefInfo>;
 
 /** ลิงก์ที่กดเปิดได้จริง (เฉพาะ http/https) — กัน javascript: */
@@ -144,6 +146,8 @@ export function cleanTrendRefMeta(v: unknown): TrendRefMeta {
     const info: TrendRefInfo = {};
     const cat = TREND_REF_CATS.find((c) => c.key === r.cat)?.key;
     if (cat) info.cat = cat;
+    const themes = Array.isArray(r.themes) ? [...new Set(r.themes.filter((x): x is string => typeof x === "string" && THEME_ID.test(x)))].slice(0, 50) : [];
+    if (themes.length) info.themes = themes;
     const note = String(r.note ?? "").slice(0, 500);
     if (note.trim()) info.note = note;
     const link = String(r.link ?? "").trim().slice(0, 1000);

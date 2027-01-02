@@ -7,6 +7,7 @@
  *   ทุกการแก้ลง audit และกด "ย้อนกลับ" ได้จากแจ้งผลมุมจอ
  *   inlineManage (เลือกเปิด) = จัดการในดรอปดาวน์เลย: ช่องเพิ่มใหม่ล่างสุด · ดินสอเปลี่ยนชื่อ (Enter/✓) · ✕ ลบแล้วยืนยันในแถว (บอกจำนวนที่ใช้) · ห้ามลบจนเหลือ 0
  *     ไม่ส่ง = หน้าตาเหมือนเดิมทุกหน้า (มีลิงก์ "จัดการ…" เปิดป๊อป)
+ *   ประเภท/หมวดย่อยของเทรนด์ (trend_type · trend_theme) = จัดการ 2 ชั้นที่ ./tree-manager (OptionTreeManager) · สิทธิ์ tasks.edit
  * สิทธิ์: สร้างใหม่ = products.edit · เปลี่ยนชื่อ/รวม/ลบ/ตั้งสี = products.options.manage
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,11 +19,12 @@ import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
+import { useT } from "@/components/i18n";
 import { similarOptions, normName, type ItemKind } from "@/lib/count-new-product";
-import { OPTION_CAPS, OPTION_KIND_LABEL, chipStyle, type OptionItem, type OptionKind } from "@/lib/option-kinds";
+import { OPTION_CAPS, OPTION_KIND_LABEL, OPTION_KIND_LABEL_EN, chipStyle, isTrendKind, type OptionItem, type OptionKind } from "@/lib/option-kinds";
 
 // ── โหลด + แคชต่อชนิด (ทุกช่องในหน้าใช้ชุดเดียวกัน · แก้ในป๊อปจัดการแล้วทุกช่องเห็นทันที) ──
-type Store = { items: OptionItem[]; loaded: boolean; loading: Promise<void> | null };
+type Store = { items: OptionItem[]; loaded: boolean; loading: Promise<void> | null; error?: string | null };
 const stores: Partial<Record<OptionKind, Store>> = {};
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((f) => f());
@@ -32,14 +34,17 @@ async function loadKind(kind: OptionKind, force = false): Promise<void> {
   if (st.loaded && !force) return;
   if (st.loading && !force) return st.loading;
   st.loading = apiFetch(`/api/options?kind=${kind}`).then((r) => r.json()).then((j) => {
-    st.items = (j.items ?? []) as OptionItem[]; st.loaded = true;
-  }).catch(() => {}).finally(() => { st.loading = null; emit(); });
+    // โหลดพลาด = เก็บรายการเดิมไว้ + บอก error (หน้าจะได้ไม่โชว์ว่า "ว่าง" หลอก ๆ)
+    st.error = j.error ? String(j.error) : null;
+    if (!st.error || !st.loaded) st.items = (j.items ?? []) as OptionItem[];
+    st.loaded = true;
+  }).catch(() => { st.error = tr("เชื่อมต่อไม่ได้", "Couldn't connect"); }).finally(() => { st.loading = null; emit(); });
   return st.loading;
 }
 export function reloadOptions(kind: OptionKind) { return loadKind(kind, true); }
 
 /** รายการตัวเลือกของชนิดนี้ (แคชร่วมกันทั้งหน้า) */
-export function useOptions(kind: OptionKind): { items: OptionItem[]; loaded: boolean; reload: () => Promise<void> } {
+export function useOptions(kind: OptionKind): { items: OptionItem[]; loaded: boolean; error: string | null; reload: () => Promise<void> } {
   const [, tick] = useState(0);
   useEffect(() => {
     const f = () => tick((n) => n + 1);
@@ -47,10 +52,11 @@ export function useOptions(kind: OptionKind): { items: OptionItem[]; loaded: boo
     return () => { listeners.delete(f); };
   }, [kind]);
   const st = stores[kind];
-  return { items: st?.items ?? [], loaded: !!st?.loaded, reload: () => loadKind(kind, true) };
+  return { items: st?.items ?? [], loaded: !!st?.loaded, error: st?.error ?? null, reload: () => loadKind(kind, true) };
 }
 
-async function postOp(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+/** ส่งคำสั่งไป /api/options (ใช้ในของกลางชุดนี้ + หน้าที่มีคำสั่งเฉพาะ เช่น trend_assign) */
+export async function postOp(body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const res = await apiFetch("/api/options", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await res.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบผิดรูปแบบ (${res.status})` }));
   if (!res.ok || j.error) throw new Error(j.error || `ทำไม่สำเร็จ (${res.status})`);
@@ -58,7 +64,7 @@ async function postOp(body: Record<string, unknown>): Promise<Record<string, unk
 }
 /** ย้อนกลับรายการจาก audit (ใช้กับปุ่ม "ย้อนกลับ" ในแจ้งผล) */
 export async function undoOption(auditId: string, kind?: OptionKind) {
-  await postOp({ op: "undo", audit_id: auditId });
+  await postOp({ op: "undo", audit_id: auditId, kind });
   if (kind) await reloadOptions(kind);
 }
 /** ติด/ถอดแท็กหลายรายการ (SKU จริง + สินค้าใหม่ในรอบนับ) — คืน audit_id ไว้ย้อน */
@@ -88,6 +94,8 @@ type PickerProps = {
   noManage?: boolean;
   /** จัดการในดรอปดาวน์เลย (เพิ่ม/เปลี่ยนชื่อ/ลบ ในแถว) แทนลิงก์ "จัดการ…" — ไม่ส่ง = แบบเดิม */
   inlineManage?: boolean;
+  /** ชั้นของแผงตัวเลือก (ค่าเริ่ม 400) — ใช้ในแผงข้าง ImageLightbox (ชั้น 9999) ให้ส่งค่าสูงกว่า */
+  panelZ?: number;
   className?: string;
 } & (
   | { multi?: false; value: string | null; onChange: (id: string | null, item: OptionItem | null) => void }
@@ -95,11 +103,16 @@ type PickerProps = {
 );
 
 export function OptionPicker(props: PickerProps) {
-  const { kind, placeholder, disabled, filter, createKind, noManage, inlineManage, className } = props;
+  const { kind, placeholder, disabled, filter, createKind, noManage, inlineManage, panelZ = 400, className } = props;
+  const t = useT();
+  const trend = isTrendKind(kind);
+  const label = t(OPTION_KIND_LABEL[kind], OPTION_KIND_LABEL_EN[kind]);
+  // ชนิดเดิม (สินค้า) โชว์ชื่อไทยเป็นหลักตามเดิม · เทรนด์สลับตามภาษา
+  const nm = (it: OptionItem) => (trend ? t(it.name, it.name_en || it.name) : it.name);
   const toast = useToast();
   const { items } = useOptions(kind);
-  const canCreate = usePermission("products.edit") && OPTION_CAPS[kind].create;
-  const canManage = usePermission("products.options.manage");
+  const canCreate = usePermission(trend ? "tasks.edit" : "products.edit") && OPTION_CAPS[kind].create;
+  const canManage = usePermission(trend ? "tasks.edit" : "products.options.manage");
   const im = useInlineManage(kind, !!inlineManage, createKind ?? null);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -158,9 +171,9 @@ export function OptionPicker(props: PickerProps) {
       const it = j.item as OptionItem | null;
       if (it) {
         pick(it);
-        if (!j.existed && j.audit_id) toast.undo(`สร้าง${OPTION_KIND_LABEL[kind]} "${it.name}" แล้ว`, async () => { await undoOption(String(j.audit_id), kind); toast.success("ย้อนแล้ว"); });
+        if (!j.existed && j.audit_id) toast.undo(t(`สร้าง${label} "${it.name}" แล้ว`, `Created ${label} "${it.name}"`), async () => { await undoOption(String(j.audit_id), kind); toast.success(t("ย้อนแล้ว", "Undone")); });
       }
-    } catch (e) { toast.error(e instanceof Error ? e.message : "สร้างไม่สำเร็จ"); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("สร้างไม่สำเร็จ", "Couldn't create")); }
     finally { setBusy(false); }
   };
   const clear = (id: string) => {
@@ -174,10 +187,10 @@ export function OptionPicker(props: PickerProps) {
         onClick={() => { if (!disabled) { setOpen(true); inputRef.current?.focus(); } }}
         className={`flex min-h-10 w-full flex-wrap items-center gap-1 rounded-lg border px-2 py-1 text-sm ${disabled ? "bg-slate-50 text-slate-500" : "border-slate-200 bg-white focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-100"}`}>
         {props.multi
-          ? selected.map((it) => <OptionChip key={it.id} item={it} onRemove={disabled ? undefined : () => clear(it.id)} />)
+          ? selected.map((it) => <OptionChip key={it.id} item={{ ...it, name: nm(it) }} onRemove={disabled ? undefined : () => clear(it.id)} />)
           : selected[0] && !open && <span className="flex min-w-0 flex-1 items-center gap-1.5">
               {(kind === "tag" || kind === "type") && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: chipStyle(selected[0].color).color }} />}
-              <span className="truncate">{selected[0].name}</span>
+              <span className="truncate">{nm(selected[0])}</span>
               {kind === "type" && selected[0].code_prefix && <span className="font-mono text-[11px] text-slate-400">{selected[0].code_prefix}</span>}
             </span>}
         {(props.multi || open || !selected[0]) && (
@@ -188,21 +201,21 @@ export function OptionPicker(props: PickerProps) {
               if (e.key === "Escape") setOpen(false);
               if (e.key === "Backspace" && !q && props.multi && props.value.length) clear(props.value[props.value.length - 1]);
             }}
-            placeholder={selected.length && props.multi ? "" : placeholder ?? `เลือก${OPTION_KIND_LABEL[kind]}`}
+            placeholder={selected.length && props.multi ? "" : placeholder ?? t(`เลือก${label}`, `Choose ${label}`)}
             className="h-7 min-w-[80px] flex-1 bg-transparent outline-none" />
         )}
         {!props.multi && selected[0] && !disabled && !open && (
-          <button type="button" onClick={(e) => { e.stopPropagation(); clear(selected[0].id); }} className="text-slate-400 hover:text-slate-600" aria-label="ล้าง"><Icon name="x" /></button>
+          <button type="button" onClick={(e) => { e.stopPropagation(); clear(selected[0].id); }} className="text-slate-400 hover:text-slate-600" aria-label={t("ล้าง", "Clear")}><Icon name="x" /></button>
         )}
         {/* ลูกศร ▾ ให้รู้ว่ากดเลือกได้ (เจ้าของขอ 2026-12-18 · ทุกหน้าที่ใช้ตัวเลือกกลางได้ตามด้วย) */}
         {!disabled && <Icon name="chevron-down" className={`ml-auto shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />}
       </div>
       {open && rect && typeof document !== "undefined" && createPortal(
-        <div ref={panelRef} style={{ position: "fixed", left: rect.left, width: rect.width, ...(rect.up ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.top + 4 }), zIndex: 400 }}
+        <div ref={panelRef} style={{ position: "fixed", left: rect.left, width: rect.width, ...(rect.up ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.top + 4 }), zIndex: panelZ }}
           className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white p-1 text-sm shadow-lg">
           {q.trim() && !exact && nearNotShown.length > 0 && (
             <div className="mb-1 rounded bg-amber-50 px-2 py-1 text-[12px] text-amber-800">
-              มีชื่อคล้ายกันอยู่แล้ว ใช้ตัวนี้แทนไหม?
+              {t("มีชื่อคล้ายกันอยู่แล้ว ใช้ตัวนี้แทนไหม?", "A similar name exists. Use it instead?")}
               <div className="mt-1 flex flex-wrap gap-1">{nearNotShown.map((h) => <button key={h.item.id} type="button" onClick={() => pick(h.item)}><OptionChip item={h.item} /></button>)}</div>
             </div>
           )}
@@ -243,18 +256,19 @@ export function OptionPicker(props: PickerProps) {
                 className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-50 ${on ? "bg-blue-50" : ""}`}>
                 {props.multi ? <Icon name={on ? "square-check" : "square"} className={on ? "text-blue-600" : "text-slate-300"} />
                   : (kind === "tag" || kind === "type") ? <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: chipStyle(it.color).color }} /> : null}
-                <span className="min-w-0 flex-1 truncate">{it.name}{it.name_en && it.name_en !== it.name && <span className="ml-1 text-[11px] text-slate-400">{it.name_en}</span>}</span>
+                <span className="min-w-0 flex-1 truncate">{nm(it)}{!trend && it.name_en && it.name_en !== it.name && <span className="ml-1 text-[11px] text-slate-400">{it.name_en}</span>}</span>
                 {kind === "type" && it.code_prefix && <span className="font-mono text-[11px] text-slate-400">{it.code_prefix}</span>}
-                {it.group && kind !== "type" && <span className="truncate text-[11px] text-slate-400">{it.group}</span>}
+                {it.group && kind !== "type" && <span className="truncate text-[11px] text-slate-400">{trend ? t(it.group, it.group_en || it.group) : it.group}</span>}
               </button>
             );
           })}
-          {!shown.length && !q.trim() && <div className="px-2 py-3 text-center text-xs text-slate-400">ยังไม่มี{OPTION_KIND_LABEL[kind]}</div>}
+          {!shown.length && !q.trim() && <div className="px-2 py-3 text-center text-xs text-slate-400">{t(`ยังไม่มี${label}`, `No ${label} yet`)}</div>}
           {q.trim() && !exact && (canCreate
             ? <button type="button" onClick={() => void create()} disabled={busy} className="mt-1 flex w-full items-center gap-1 rounded px-2 py-1.5 text-left text-blue-700 hover:bg-blue-50">
-                <Icon name={busy ? "refresh" : "plus"} className={busy ? "animate-spin" : ""} /> สร้าง{OPTION_KIND_LABEL[kind]}ใหม่ &ldquo;{q.trim()}&rdquo;
+                <Icon name={busy ? "refresh" : "plus"} className={busy ? "animate-spin" : ""} /> {t(`สร้าง${label}ใหม่`, `Create new ${label}`)} &ldquo;{q.trim()}&rdquo;
               </button>
-            : <div className="px-2 py-1.5 text-[12px] text-slate-400">{OPTION_CAPS[kind].create ? "ไม่มีสิทธิ์สร้างใหม่ — ขอหัวหน้าเพิ่มให้" : "เพิ่มหน่วยใหม่ที่หน้า \"หน่วยนับ\""}</div>)}
+            : <div className="px-2 py-1.5 text-[12px] text-slate-400">{trend && !OPTION_CAPS[kind].create ? t("ไม่พบ — เพิ่มหมวดใหม่ที่ปุ่ม \"จัดการประเภท\"", "Not found. Add it under \"Manage types\"")
+                : OPTION_CAPS[kind].create ? t("ไม่มีสิทธิ์สร้างใหม่ — ขอหัวหน้าเพิ่มให้", "You can't create new ones. Ask a manager") : t("เพิ่มหน่วยใหม่ที่หน้า \"หน่วยนับ\"", "Add units on the Units page")}</div>)}
           {inlineManage && canCreate && (
             <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-1.5">
               <input value={im.addName} onChange={(e) => im.setAddName(e.target.value)} placeholder={`ชื่อ${OPTION_KIND_LABEL[kind]}ใหม่`}
@@ -263,7 +277,7 @@ export function OptionPicker(props: PickerProps) {
               <button type="button" disabled={im.busy || !im.addName.trim()} onClick={() => void im.add((it) => pick(it))} className="h-8 shrink-0 rounded border border-slate-200 px-2 text-[12px] text-slate-600 hover:bg-slate-50 disabled:opacity-50"><Icon name="plus" /> เพิ่ม</button>
             </div>
           )}
-          {!noManage && !inlineManage && (
+          {!noManage && !inlineManage && !trend && (
             <button type="button" onClick={() => { setOpen(false); setManage(true); }} className="mt-1 flex w-full items-center gap-1 border-t border-slate-100 px-2 pt-1.5 pb-1 text-left text-[12px] text-slate-500 hover:text-slate-700">
               <Icon name="adjustments" /> จัดการ{OPTION_KIND_LABEL[kind]} (เปลี่ยนชื่อ · รวม · ลบ{OPTION_CAPS[kind].color ? " · ตั้งสี" : ""})
             </button>
