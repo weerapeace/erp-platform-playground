@@ -21,17 +21,17 @@ export const STICKER_KINDS: { key: StickerKind; th: string; en: string; icon: st
 ];
 
 /** หมวด = หมวดป้ายของ Studio + หมวดของคลังนี้ */
-export const STICKER_CATEGORIES: { key: string; th: string; en: string }[] = [
-  ...ELEMENT_CATEGORIES.map((c) => ({ key: c.key, th: c.th, en: c.en })),
-  { key: "heart", th: "หัวใจ / โบว์", en: "Hearts & bows" },
-  { key: "character", th: "ตัวการ์ตูน / สัตว์", en: "Characters & animals" },
-  { key: "food", th: "ขนม / เครื่องดื่ม", en: "Food & drinks" },
-  { key: "nature", th: "ดอกไม้ / ธรรมชาติ", en: "Flowers & nature" },
-  { key: "bag", th: "กระเป๋า / เครื่องหนัง", en: "Bags & leather" },
-  { key: "fashion", th: "แฟชั่น / เครื่องประดับ", en: "Fashion & accessories" },
-  { key: "travel", th: "ท่องเที่ยว", en: "Travel" },
-  { key: "craft", th: "งานฝีมือ", en: "Craft" },
-  { key: "other", th: "อื่น ๆ", en: "Other" },
+export const STICKER_CATEGORIES: { key: string; th: string; en: string; icon: string }[] = [
+  ...ELEMENT_CATEGORIES.map((c) => ({ key: c.key as string, th: c.th, en: c.en, icon: c.icon as string })),
+  { key: "heart", th: "หัวใจ / โบว์", en: "Hearts & bows", icon: "i:heart" },
+  { key: "character", th: "ตัวการ์ตูน / สัตว์", en: "Characters & animals", icon: "i:paw" },
+  { key: "food", th: "ขนม / เครื่องดื่ม", en: "Food & drinks", icon: "i:cake" },
+  { key: "nature", th: "ดอกไม้ / ธรรมชาติ", en: "Flowers & nature", icon: "i:flower" },
+  { key: "bag", th: "กระเป๋า / เครื่องหนัง", en: "Bags & leather", icon: "i:shopping-bag" },
+  { key: "fashion", th: "แฟชั่น / เครื่องประดับ", en: "Fashion & accessories", icon: "i:diamond" },
+  { key: "travel", th: "ท่องเที่ยว", en: "Travel", icon: "i:plane" },
+  { key: "craft", th: "งานฝีมือ", en: "Craft", icon: "i:scissors" },
+  { key: "other", th: "อื่น ๆ", en: "Other", icon: "i:mood-smile" },
 ];
 export const cleanStickerCategory = (v: unknown): string => (typeof v === "string" && STICKER_CATEGORIES.some((c) => c.key === v) ? v : "other");
 export const stickerCategory = (k: string) => STICKER_CATEGORIES.find((c) => c.key === k) ?? STICKER_CATEGORIES[STICKER_CATEGORIES.length - 1];
@@ -102,10 +102,9 @@ export const isKind = (s: Pick<StickerRow, "lottie_key" | "has_svg">, k: Sticker
 export type StickerFilter = { q?: string; kind?: string; category?: string; origin?: string; brand?: string };
 export type StickerCounts = { all: number } & Record<StickerKind, number>;
 /** กรอง + นับต่อประเภทไฟล์ (ตัวนับไม่โดนตัวกรองประเภทเอง — สลับแถบแล้วเลขไม่กระโดด) */
-export function filterStickers(rows: StickerRow[], f: StickerFilter): { rows: StickerRow[]; counts: StickerCounts } {
+export function filterStickers(rows: StickerRow[], f: StickerFilter): { rows: StickerRow[]; counts: StickerCounts; /** จำนวนต่อหมวด (ไม่โดนตัวกรองหมวดเอง) */ categories: Record<string, number> } {
   const words = (f.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-  const base = rows.filter((s) => {
-    if (f.category && s.category !== f.category) return false;
+  const wide = rows.filter((s) => {
     if (f.origin && s.origin !== f.origin) return false;
     if (f.brand && s.brand_id !== f.brand) return false;
     if (!words.length) return true;
@@ -113,10 +112,13 @@ export function filterStickers(rows: StickerRow[], f: StickerFilter): { rows: St
     const hay = `${s.asset.title} ${s.name_en ?? ""} ${s.asset.keywords ?? ""} ${c.th} ${c.en}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+  const categories: Record<string, number> = {};
+  for (const s of wide) categories[s.category] = (categories[s.category] ?? 0) + 1;
+  const base = f.category ? wide.filter((s) => s.category === f.category) : wide;
   const counts: StickerCounts = { all: base.length, lottie: 0, svg: 0, png: 0 };
   for (const s of base) for (const k of STICKER_KINDS) if (isKind(s, k.key)) counts[k.key]++;
   const kind = STICKER_KINDS.find((k) => k.key === f.kind)?.key;
-  return { rows: kind ? base.filter((s) => isKind(s, kind)) : base, counts };
+  return { rows: kind ? base.filter((s) => isKind(s, kind)) : base, counts, categories };
 }
 
 // ── สีแบรนด์ทั้งชุด ──

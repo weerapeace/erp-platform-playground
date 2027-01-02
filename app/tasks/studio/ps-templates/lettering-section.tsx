@@ -41,7 +41,7 @@ export function LetteringSection({ value, size, usable, look = null, album = fal
       {value && !usable && <p className="text-[12px] text-amber-700">{t("ขนาดนี้ไม่มีหัวเรื่องให้แทน ตัวหนังสือแต่งจะไม่ถูกใส่", "This size has no headline to replace, so the lettering won't be used")}</p>}
       {value && usable && <LegibleHint look={look} value={value} size={size} onChange={onChange} />}
       {value && usable && <>
-        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-x-4 gap-y-2">
           <RangeInput label={t("ขนาด", "Size")} unit="%" min={30} max={400} defaultValue={100} value={adj.size} onChange={(size) => put({ size })} />
           <RangeInput label={t("ซ้าย – ขวา", "Left – right")} unit="%" min={-60} max={60} hardMin={-100} hardMax={100} defaultValue={0} value={adj.x} onChange={(x) => put({ x })} />
           <RangeInput label={t("ขึ้น – ลง", "Up – down")} unit="%" min={-60} max={60} hardMin={-100} hardMax={100} defaultValue={0} value={adj.y} onChange={(y) => put({ y })} />

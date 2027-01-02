@@ -2,28 +2,31 @@
 
 /** 🖼 ชิ้นส่วนที่หน้าใช้เทมเพลตแผ่นเดียว (template-detail) กับอัลบั้ม (album-detail) ใช้ร่วมกัน */
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { SearchableSelect } from "@/components/searchable-select";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { firstPages } from "@/lib/studio-album";
-import { NO_ADJUST, type JobLettering, type Lettering, type LetteringAdjust } from "@/lib/studio-lettering";
-import type { JobPage, JobPhoto, PsdJob, PsdTemplate, PvScene } from "@/lib/studio-psd-templates";
+import { toDraft } from "@/lib/studio-tpl-elements";
+import type { DraftData, DraftLettering } from "@/lib/studio-tpl-drafts";
+import { unbakePhoto } from "@/lib/studio-tpl-fx";
+import { NO_LOOK, draftLookOf } from "@/lib/studio-tpl-look";
+import { NO_ADJUST, type Lettering, type LetteringAdjust } from "@/lib/studio-lettering";
+import type { PsdJob, PsdTemplate, PvScene } from "@/lib/studio-psd-templates";
 import { bkkToday, mergeTheme, sortFestivals, themeWhen, type AppliedTheme, type StudioTheme } from "@/lib/studio-themes";
 import { WhenBadge } from "../themes/when-badge";
 import type { TplCan } from "./use-ps-templates";
 
 export const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 export const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-violet-500 focus:outline-none";
-export type Draft = { jobId: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string; brand_theme_id: string; festival_id: string; pages: JobPage[]; lettering: DraftLettering | null; /** ขนาดที่จะส่งพร้อมกัน · null = ค่าเริ่ม (startSizes) */ send: string[] | null };
-/** ตัวหนังสือแต่งที่เลือกในร่าง (ตำแหน่งจริงคิดตอนวาด/ส่ง ตามขนาดที่เลือก) · by = ปรับแยกแต่ละขนาด · typed = วาดใหม่เปลี่ยนสีได้ */
-export type DraftLettering = Pick<JobLettering, "id" | "key" | "label" | "width" | "height"> & { by: Record<string, LetteringAdjust>; typed: boolean };
+export type { DraftLettering };
+export type Draft = DraftData & { /** กำลังแก้งานที่ส่งไปแล้ว */ jobId: string | null };
 export const adjustFor = (l: DraftLettering, size: string): LetteringAdjust => l.by[size] ?? NO_ADJUST;
 export const draftLettering = (x: Lettering): DraftLettering => ({ id: x.id, key: x.r2_key, label: [x.line1, x.line2].filter(Boolean).join(" "), width: x.width, height: x.height, by: {}, typed: x.kind === "typed" });
-export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "", pages: firstPages(tpl.sizes[0]?.pages ?? []), lettering: null, send: null });
-export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: j.photos, words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "", pages: j.pages ?? [], lettering: j.lettering && { id: j.lettering.id, key: j.lettering.key, label: j.lettering.label, width: j.lettering.width, height: j.lettering.height, by: { [j.size_key]: j.lettering.adjust }, typed: false }, send: [j.size_key] });
+export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "", pages: firstPages(tpl.sizes[0]?.pages ?? []), lettering: null, elements: [], look: NO_LOOK, send: null });
+export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: Object.fromEntries(Object.entries(j.photos).map(([k, p]) => [k, unbakePhoto(p)])), words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "", pages: j.pages ?? [], lettering: j.lettering && { id: j.lettering.id, key: j.lettering.key, label: j.lettering.label, width: j.lettering.width, height: j.lettering.height, by: { [j.size_key]: j.lettering.adjust }, typed: false }, elements: toDraft(j.elements, j.size_key), look: draftLookOf(j.look, j.size_key), send: [j.size_key] });
 
 /** ธีมที่เลือกในร่าง → ธีมรวม + คำประจำธีม */
 export function useDraftTheme(themes: StudioTheme[], draft: Draft) {
@@ -62,7 +65,7 @@ export function ThemePick({ th, draft, set }: { th: ReturnType<typeof useDraftTh
   return (
         <section className="space-y-1.5">
           <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("ธีม (ไม่เลือกก็ได้)", "Theme (optional)")}</h3><Link href="/tasks/studio/themes" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700"><Icon name="palette" /> {t("ตั้งธีมประจำ", "Set up themes")}</Link></div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
             <div className="min-w-0 text-[12px] text-slate-500">{t("แบรนด์", "Brand")}<SearchableSelect value={brandTheme?.id ?? ""} onChange={(v) => set({ brand_theme_id: v, color: null })} options={[{ value: "", label: t("ไม่ใช้", "None") }, ...brandThemes.map((x) => ({ value: x.id, label: t(x.name, x.name_en || x.name) }))]} /></div>
             <div className="min-w-0 text-[12px] text-slate-500">{t("เทศกาล", "Festival")}<SearchableSelect value={festival?.id ?? ""} onChange={(v) => set({ festival_id: v, color: null })} options={[{ value: "", label: t("ไม่ใช้", "None") }, ...festivals.map((x) => ({ value: x.id, label: `${t(x.name, x.name_en || x.name)}${themeWhen(x, bkkToday()).when === "now" ? t(" · ช่วงนี้", " · now") : ""}` }))]} /></div>
           </div>
@@ -77,7 +80,7 @@ export function ColorPick({ draft, set, theme, base, scenes = [] }: { draft: Dra
   const t = useT(), now = (draft.color ?? theme?.colors.main ?? base ?? "").toLowerCase();
   return (
         <section className="space-y-2">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{scenes.length ? t("3. สีฉาก", "3. Scene colour") : t("3. สีหลัก", "3. Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? theme?.colors.main ?? base ?? "#fff" }} />
+          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{scenes.length ? t("สีฉาก", "Scene colour") : t("สีหลัก", "Main colour")}</h3><span className="h-5 w-5 rounded border border-slate-300" style={{ background: draft.color ?? theme?.colors.main ?? base ?? "#fff" }} />
             {draft.color && <button type="button" className="text-[12px] text-slate-500 hover:text-violet-700" onClick={() => set({ color: null })}>{theme ? t("ใช้สีของธีม", "Use the theme colour") : t("ใช้สีของแบบ", "Use the original colour")}</button>}</div>
           {scenes.length > 0 && <div className="flex flex-wrap gap-1.5">{scenes.map((c) => (
             <button key={c.color} type="button" aria-pressed={now === c.color} onClick={() => set({ color: c.color === base && !theme ? null : c.color })} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] ${now === c.color ? "border-violet-500 bg-violet-50 text-violet-700" : "border-slate-300 bg-white text-slate-700 hover:border-violet-400"}`}><span className="h-4 w-4 rounded-full border border-slate-300" style={{ background: c.color }} />{t(c.th, c.en)}</button>
@@ -91,16 +94,30 @@ export function ColorPick({ draft, set, theme, base, scenes = [] }: { draft: Dra
 export function JobFields({ tpl, draft, set, projects }: { tpl: PsdTemplate; draft: Draft; set: (p: Partial<Draft>) => void; projects: StudioListRow[] }) {
   const t = useT();
   return (
-        <section className="grid gap-2 sm:grid-cols-2">
+        <section className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2">
           <label className="text-[12px] text-slate-500">{t("ชื่องาน", "Job name")}<input className={IN} maxLength={80} value={draft.title} placeholder={t(tpl.name, tpl.name_en || tpl.name)} onChange={(e) => set({ title: e.target.value })} /></label>
           <div className="text-[12px] text-slate-500">{t("โปรเจกต์ (ไม่เลือกก็ได้)", "Project (optional)")}<SearchableSelect value={draft.project_id} placeholder={t("ไม่ผูกโปรเจกต์", "No project")} onChange={(v) => set({ project_id: v })} options={[{ value: "", label: t("ไม่ผูกโปรเจกต์", "No project") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} /></div>
         </section>
   );
 }
 
+const LINE = "w-full min-w-0 rounded border border-transparent bg-transparent px-1.5 text-[13px] text-slate-800 hover:border-slate-200 focus:border-violet-500 focus:bg-white focus:outline-none";
+/** แถวคำแบบบาง: ชื่อช่อง + ช่องพิมพ์ในแถวเดียว (ตัวแก้แผ่นเดียว · อัลบั้ม · แผงตั้งค่าคำ) */
+export function WordLine({ name, value, multi, on = false, onChange, onFocus, tail }: { name: string; value: string; /** คำของแบบมีหลายบรรทัด */ multi: boolean; on?: boolean; onChange: (v: string) => void; onFocus?: () => void; tail?: ReactNode }) {
+  return (
+    <div onFocus={onFocus} className={`flex min-w-0 items-center gap-1 border-b border-slate-100 py-0.5 pl-1.5 pr-0.5 ${on ? "rounded bg-violet-50 shadow-[inset_2px_0_0_#7c3aed]" : ""}`}>
+      <span title={name} className={`w-[72px] shrink-0 truncate text-[12px] ${on ? "font-medium text-violet-800" : "text-slate-500"}`}>{name}</span>
+      {multi ? <textarea rows={value.split("\n").length > 1 ? 2 : 1} aria-label={name} className={`${LINE} resize-y py-1 leading-4`} maxLength={300} defaultValue={value} key={value} onBlur={(e) => onChange(e.target.value)} />
+        : <TextBox className={`${LINE} h-8`} label={name} value={value} onChange={onChange} />}
+      {tail}
+    </div>
+  );
+}
+export const WORD_LINES = "grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-x-4";
+
 /** ช่องพิมพ์ที่ลบว่างระหว่างพิมพ์ได้ — ส่งค่าเมื่อไม่ว่าง · ออกจากช่องตอนว่าง = กลับคำเดิม */
-export function TextBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function TextBox({ value, onChange, className = IN, label }: { value: string; onChange: (v: string) => void; className?: string; label?: string }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
-  return <input className={IN} maxLength={120} value={v} onChange={(e) => { setV(e.target.value); if (e.target.value.trim()) onChange(e.target.value); }} onBlur={() => { if (!v.trim()) { onChange(""); setV(value); } }} />;
+  return <input className={className} aria-label={label} maxLength={120} value={v} onChange={(e) => { setV(e.target.value); if (e.target.value.trim()) onChange(e.target.value); }} onBlur={() => { if (!v.trim()) { onChange(""); setV(value); } }} />;
 }

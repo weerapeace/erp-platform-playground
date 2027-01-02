@@ -1,56 +1,71 @@
 "use client";
 
-/** 🖼 แผงใช้เทมเพลต: เลือกขนาด → ใส่รูป → เลือกคำ → สีหลัก → ส่งไป Photoshop หรือโหลด PSD จาก Google Drive */
-import { useEffect, useMemo, useRef, useState } from "react";
+/**
+ * 🖼 ตัวแก้เทมเพลตแผ่นเดียว (หน้าใหญ่ · เจ้าของเลือกแบบ A + ข้อ 1–5 · 2027-01-02)
+ *   ซ้าย = รูป · คำ · ชิ้นส่วน · ธีม/สี · กลาง = ภาพ (กดชิ้นไหนเลือกชิ้นนั้น) · ขวา = ค่าของชิ้นที่เลือก หรือข้อมูลงาน · ล่าง = ทุกขนาด
+ */
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
-import { Choice } from "@/components/choice";
 import { AssetPicker } from "@/components/asset-picker";
 import { SkuPicker } from "@/components/pickers";
-import { ListDetailBody, ListDetailFooter } from "@/components/list-detail-layout";
+import { WorkStage, useWorkStage } from "@/components/work-stage";
 import { ImageDropBox, resizeAndCap, useUploadResize } from "@/components/upload-resize";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { psdDownloadHref, type JobPhoto, type PsdJob, type PsdTemplate, startSizes } from "@/lib/studio-psd-templates";
-import type { StudioTheme } from "@/lib/studio-themes";
+import { fontRole, type StudioTheme } from "@/lib/studio-themes";
 import { isHeadText } from "@/lib/studio-lettering";
+import { ELEMENT_MAX, addElement, copyElement, inSize, moveElement, posIn, type DraftElement } from "@/lib/studio-tpl-elements";
 import type { Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
-import { cutOut, hasAlpha } from "./cut-photo";
-import { BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
+import { useFileDrop } from "@/components/file-drop";
+import { blobRatio, cutOut, hasAlpha, pieceBlob, uploadPicture } from "./cut-photo";
+import { usePieceCut } from "./album-pieces";
+import { bakeElements, bakePhotos, useFxArt } from "./fx-art";
+import { FxSection } from "./fx-section";
+import { LOOK_RANGE, hideText, inkOf, lookIn, patchText, type DraftLook, type TextRole } from "@/lib/studio-tpl-look";
+import { useBrandFonts } from "../use-type";
+import { BTN, ColorPick, DetailHead, JobFields, WORD_LINES, WordLine, adjustFor, newDraft, useDraftTheme, type Draft } from "./detail-parts";
 import { LetteringSection } from "./lettering-section";
-import { SendSizes } from "./send-sizes";
-import { letteringFor, useLook, wordsFor } from "./size-look";
+import { EditorShell } from "./editor-shell";
+import { ElementPanel, ElementSettings } from "./element-parts";
+import { SizeStrip } from "./send-sizes";
+import { PartColorsPick, ThemeCards, TonePick } from "./look-panel";
+import type { TextBoxAt } from "./preview-render";
+import { docTexts, elementArt, letteringFor, lookFor, rectFor, renderLook, useLook, wordsFor } from "./size-look";
+import { StageOverlay, type Sel } from "./stage-overlay";
+import { TextSettings, type TextClip } from "./text-settings";
+import { useEditorDraft, useEditorKeys } from "./use-editor-draft";
 import { TemplatePreview } from "./template-preview";
 import { WordBank } from "./word-bank";
 import type { TplCan } from "./use-ps-templates";
 
-export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
-  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
-  onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
+export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes, onBack, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
+  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; /** เมนูดราฟต์ย่อย */ bar: ReactNode; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
+  onBack: () => void; onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
 }) {
   const t = useT();
   const toast = useToast();
   const phone = !useMediaQuery("(min-width: 768px)");
   const rz = useUploadResize("gift_card", { initial: 2400 });
   const size = tpl.sizes.find((s) => s.key === draft.size_key) ?? tpl.sizes[0];
+  // คลังคำลงทุกช่องของทุกขนาด (บางขนาดมีช่องที่ขนาดอื่นไม่มี)
+  const allTexts = [...size.texts, ...tpl.sizes.flatMap((z) => z.texts).filter((x, i, a) => !size.texts.some((y) => y.id === x.id) && a.findIndex((y) => y.id === x.id) === i)];
   const [slot, setSlot] = useState("1");
   const [lib, setLib] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
+  const [cat, setCat] = useState("photo"), [sel, setSel] = useState<Sel>(null);
   const project = projects.find((p) => p.id === draft.project_id) ?? null;
-  // อัปโหลด/ตัดพื้นใช้เวลา ผู้ใช้อาจแก้อย่างอื่นไปแล้ว → เขียนทับจากค่าล่าสุดเสมอ
-  const cur = useRef(draft); cur.current = draft;
-  const set = (p: Partial<Draft>) => { const d = { ...cur.current, ...p }; cur.current = d; onDraft(d); };
+  const { cur, set, hist } = useEditorDraft(draft, onDraft, (d) => { const z = tpl.sizes.find((s) => s.key === d.size_key); return z ? { ...d, words: wordsFor(z, d.words) } : d; });
   // ช่องไดคัต (ต้องใช้รูปพื้นใส) + สีฉากแนะนำ มากับไฟล์ตัวอย่างของแบบ
   const { doc, canLetter, dl, lettering } = useLook(tpl.id, size, draft);
   const [look, setLook] = useState<Legibility | null>(null);
   const picked = draft.jobId ? [size.key] : (draft.send ?? startSizes(tpl.sizes)).filter((k) => tpl.sizes.some((s) => s.key === k)), sending = tpl.sizes.filter((s) => picked.includes(s.key));
   const cutSlots = useMemo(() => new Set((doc?.layers ?? []).flatMap((l) => (l.t === "photo" && l.cut != null ? [l.slot] : []))), [doc]);
-  useEffect(() => { setSlot("1"); setMore(false); }, [tpl.id]);
   const th = useDraftTheme(themes, draft), { brandTheme, festival, theme, themeWords } = th;
 
   const putPhotos = (add: Record<string, JobPhoto>) => {
@@ -97,7 +112,11 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
     await cutNow(toCut);
   };
 
-  const urls = useMemo(() => Object.fromEntries(Object.entries(draft.photos).map(([n, p]) => [n, r2ImageUrl(p.key, 1200) ?? ""])), [draft.photos]);
+  // รูปที่แต่งไว้ (แผงแต่งรูปกลาง) อบสดเป็นรูปเล็กให้ตัวอย่างใช้ · กด "ต้นฉบับ" ค้าง = ชิ้นนั้นโชว์รูปเดิม
+  const [plain, setPlain] = useState<string | null>(null);
+  const baked = useFxArt([...draft.elements.map((e) => ({ id: `e:${e.id}`, key: e.key, look: e.look, pad: true })), ...Object.entries(draft.photos).map(([n, p]) => ({ id: `p:${n}`, key: p.key, look: p.look, pad: cutSlots.has(n) }))]);
+  const art = useMemo(() => (plain ? Object.fromEntries(Object.entries(baked).filter(([k]) => k !== plain)) : baked), [baked, plain]);
+  const urls = useMemo(() => Object.fromEntries(Object.entries(draft.photos).map(([n, p]) => [n, art[`p:${n}`]?.url ?? r2ImageUrl(p.key, 1200) ?? ""])), [draft.photos, art]);
   const missing = size?.slots.filter((s) => !draft.photos[s.n]) ?? [];
   const openSize = (k: string) => { const z = tpl.sizes.find((s) => s.key === k); if (z) set({ size_key: k, words: wordsFor(z, draft.words) }); };
   const send = async () => {
@@ -106,9 +125,15 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
     if (lack && !missing.length) { toast.warning(t(`ขนาด ${lack.label} ยังขาดรูป`, `${lack.label} still needs a photo`)); openSize(lack.key); return; }
     if (missing.length) { toast.warning(t(`ใส่รูปช่อง ${missing.map((s) => s.n).join(", ")} ก่อน`, `Add photo ${missing.map((s) => s.n).join(", ")} first`)); setSlot(missing[0].n); return; }
     setBusy("send");
-    const each = await Promise.all(sending.map(async (z) => ({ size_key: z.key, words: wordsFor(z, draft.words), lettering: await letteringFor(tpl.id, z, draft) })));
+    const each = await Promise.all(sending.map(async (z) => ({ size_key: z.key, words: wordsFor(z, draft.words), lettering: await letteringFor(tpl.id, z, draft), elements: inSize(draft.elements, z.key), look: await lookFor(tpl.id, z, draft, theme) })));
+    if (each.some((x) => x.look === false)) { setBusy(null); toast.error(t("โหลดข้อมูลสีและตัวหนังสือของแบบไม่ได้ ลองส่งใหม่", "Couldn't load the design's colours and text. Please send again")); return; }
     if (each.some((x) => x.lettering === false)) { setBusy(null); toast.error(t("หาตำแหน่งหัวเรื่องของแบบไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the headline position. Try again, or remove the lettering")); return; }
-    const body = { template_id: tpl.id, title: draft.title, project_id: draft.project_id || null, photos: draft.photos, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
+    // อบค่าแต่งลงรูปเต็มขนาดก่อน Photoshop จึงได้รูปที่แต่งแล้วเลย
+    const failed = t("เก็บรูปที่แต่งไม่สำเร็จ ลองส่งใหม่", "Couldn't save the styled pictures. Please send again");
+    let photos = draft.photos;
+    try { const [p, ...e] = await Promise.all([bakePhotos(draft.photos, (n) => cutSlots.has(n), failed), ...each.map((x) => bakeElements(x.elements, failed))] as const); photos = p; each.forEach((x, i) => { x.elements = e[i]; }); }
+    catch (e) { setBusy(null); toast.error(e instanceof Error && e.message !== "image" ? e.message : failed); return; }
+    const body = { template_id: tpl.id, title: draft.title, project_id: draft.project_id || null, photos, color: draft.color, brand_theme_id: brandTheme?.id ?? null, festival_id: festival?.id ?? null };
     try {
       if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body, ...each[0] }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
       else {
@@ -116,46 +141,93 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
         toast.undo(phone ? t(`ส่งไปรอที่คอมแล้ว ${n} ขนาด เปิดแผง ISG Studio ใน Photoshop`, `${n} size(s) sent. Open the ISG Studio panel in Photoshop on your computer`) : t(`ส่งแล้ว ${n} ขนาด เปิดแผง ISG Studio ใน Photoshop แล้วกด "ใส่รูปให้"`, `${n} size(s) sent. Open the ISG Studio panel in Photoshop and press "ใส่รูปให้"`),
           async () => { const r = await Promise.allSettled(j.data.map((x) => studioWrite(`/api/studio/psd-jobs/${x.id}`, "PATCH", { action: "cancel" }))), left = r.filter((x) => x.status === "rejected").length; if (left) toast.error(t(`ยกเลิกไม่ได้ ${left} ขนาด ดูที่แท็บ "งานที่ส่งไป"`, `${left} size(s) couldn't be cancelled. See "Sent jobs"`)); onSent(); });
       }
-      onDraft({ ...draft, jobId: null });
+      set({ jobId: null });
       onSent();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
 
-  if (!size) return <ListDetailBody><p className="text-sm text-slate-500">{t("เทมเพลตนี้ยังไม่มีไฟล์", "This template has no files yet")}</p></ListDetailBody>;
-  const main = size.texts.filter((x) => !(dl && isHeadText(x.id)) && /หัวเรื่อง|คำกลาง|ตัวอักษรสติกเกอร์|คอลเลกชัน|^อักษรจีน$|ราคา$/.test(x.label)), rest = size.texts.filter((x) => !main.includes(x) && !(dl && isHeadText(x.id)));
-  const field = (x: (typeof size.texts)[number]) => {
-    const v = draft.words[x.id] ?? x.text, on = (val: string) => { const words = { ...draft.words }; if (!val.trim() || val === x.text) delete words[x.id]; else words[x.id] = val; set({ words }); };
-    return (
-      <label key={x.id} className="min-w-0 text-[12px] text-slate-500">{t(x.label, x.label_en || x.label)}
-        {x.text.includes("\n") ? <textarea rows={3} className={IN} maxLength={300} defaultValue={v} key={`${x.id}${v}`} onBlur={(e) => on(e.target.value)} /> : <TextBox value={v} onChange={on} />}
-      </label>
-    );
+  // ─── ชิ้นส่วน ───
+  const els = (f: (c: DraftElement[]) => DraftElement[]) => set({ elements: f(cur.current.elements) });
+  const pickSel = (v: Sel) => { setSel(v); if (!v) return; if (v.t === "photo") setSlot(v.id); setCat(v.t === "photo" ? "photo" : v.t === "el" ? "element" : "word"); };
+  const addEl = (x: { key: string; label: string; ratio: number }, at?: { x: number; y: number }) => { const r = addElement(cur.current.elements, size.key, x); set({ elements: at ? moveElement(r.list, r.id, size.key, at) : r.list }); pickSel({ t: "el", id: r.id }); };
+  // โยนรูปลงบนภาพ = วางเป็นชิ้นส่วนตรงจุดที่ปล่อย
+  const sheet = useRef<HTMLDivElement>(null), [cutDrop] = usePieceCut(), [placing, setPlacing] = useState(false);
+  const drop = useFileDrop(async (files, _k, info) => {
+    const d = await rz.resolve(); if (!d) return;
+    const room = ELEMENT_MAX - cur.current.elements.length, b = sheet.current?.getBoundingClientRect(), pt = info?.point, at = b && pt && pt.x >= b.left && pt.x <= b.right && pt.y >= b.top && pt.y <= b.bottom ? { x: (pt.x - b.left) / b.width, y: (pt.y - b.top) / b.height } : { x: 0.5, y: 0.5 };
+    if (room <= 0) { toast.warning(t(`วางได้สูงสุด ${ELEMENT_MAX} ชิ้น`, `Up to ${ELEMENT_MAX} elements`)); return; }
+    setPlacing(true);
+    let fail = 0;
+    for (const [i, f] of files.slice(0, room).entries()) {
+      try { const blob = await pieceBlob(f, cutDrop, d), ratio = await blobRatio(blob), label = f.name.replace(/\.\w{3,4}$/, ""), x = await uploadPicture(blob, label, ""); addEl({ key: x.key, label, ratio }, { x: at.x + i * 0.04, y: at.y + i * 0.04 }); } catch { fail++; }
+    }
+    setPlacing(false);
+    if (fail) toast.error(t(`วางไม่สำเร็จ ${fail} รูป ลองใหม่อีกครั้ง`, `${fail} picture(s) couldn't be placed. Please try again`));
+    if (files.length > room) toast.info(t(`วางได้สูงสุด ${ELEMENT_MAX} ชิ้น ที่เกินมาไม่ได้วาง`, `Up to ${ELEMENT_MAX} elements; the extra ones were not placed`));
+  }, { accept: "image/", disabled: !can.edit || placing, folders: false, onReject: () => toast.error(t("โยนได้เฉพาะไฟล์รูป", "Pictures only")) });
+  const copyEl = (id: string) => { const r = copyElement(cur.current.elements, id); if (r) { set({ elements: r.list }); pickSel({ t: "el", id: r.id }); } };
+  const dropEl = (id: string) => { const before = cur.current.elements; set({ elements: before.filter((e) => e.id !== id) }); setSel((v) => (v?.t === "el" && v.id === id ? null : v)); toast.undo(t("ลบชิ้นส่วนแล้ว", "Element deleted"), () => set({ elements: before })); };
+  const el = sel?.t === "el" ? draft.elements.find((e) => e.id === sel.id) ?? null : null;
+  // ─── หน้าตาคำ สี โทน ───
+  const putLook = (f: (c: DraftLook) => DraftLook) => set({ look: f(cur.current.look) });
+  const [allSizes, setAllSizes] = useState(true), [clip, setClip] = useState<TextClip>(null), [boxes, setBoxes] = useState<Record<string, TextBoxAt>>({}), teamFonts = useBrandFonts().fonts;
+  const moveText = (id: string, d: { dx: number; dy: number; k: number; rot: number }) => putLook((c) => {
+    const l = lookIn(c, size.key, id), [lo, hi] = LOOK_RANGE.size, lim = (v: number) => Math.max(-1, Math.min(1, v)), rot = (((l.rot ?? 0) + d.rot + 540) % 360) - 180;
+    return patchText(c, id, allSizes ? null : size.key, { ...(d.dx || d.dy ? { x: lim((l.x ?? 0) + d.dx), y: lim((l.y ?? 0) + d.dy) } : {}), ...(d.k !== 1 ? { size: Math.round(Math.max(lo, Math.min(hi, (l.size ?? 100) * d.k))) } : {}), ...(d.rot ? { rot } : {}) }, size.key);
+  });
+  const gone = useMemo(() => new Set((size?.texts ?? []).filter((x) => lookIn(draft.look, size.key, x.id).hide).map((x) => x.id)), [size, draft.look]);
+  const undoLook = (msg: string, f: (c: DraftLook) => DraftLook) => { const before = cur.current.look; putLook(f); toast.undo(msg, () => putLook(() => before)); };
+  const dropText = (id: string) => {
+    const x = size.texts.find((y) => y.id === id); if (!x) return;
+    const name = t(x.label, x.label_en || x.label), one = !allSizes && tpl.sizes.length > 1;
+    setSel(null); undoLook(one ? t(`ลบ "${name}" เฉพาะ ${size.label} แล้ว`, `"${name}" deleted from ${size.label} only`) : t(`ลบ "${name}" แล้ว`, `"${name}" deleted`), (c) => hideText(c, id, one ? size.key : null, true, size.key));
   };
-  return (
-    <>
-      <ListDetailBody className="space-y-4 p-3">
-        <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => onDraft(newDraft(tpl))} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
+  const dropLetter = () => { const before = cur.current.lettering; if (!before) return; set({ lettering: null }); setSel(null); toast.undo(t("เอาตัวหนังสือแต่งออกแล้ว", "Lettering removed"), () => set({ lettering: before })); };
+  useEditorKeys(hist, (k, e) => {
+    if (can.edit && (k === "Delete" || k === "Backspace")) { if (sel?.t === "text") { dropText(sel.id); return true; } if (sel?.t === "letter") { dropLetter(); return true; } }
+    if (k === "Escape" && sel) { setSel(null); return true; }
+    if (can.edit && sel?.t === "text") { const d = e.shiftKey ? 0.02 : 0.004, m = ({ ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] } as Record<string, [number, number]>)[k]; if (m) { moveText(sel.id, { dx: m[0], dy: m[1], k: 1, rot: 0 }); return true; } }
+    if (!can.edit || !el) return false;
+    if (k === "Delete" || k === "Backspace") { dropEl(el.id); return true; }
+    if (k === "ctrl+d") { copyEl(el.id); return true; }
+    const d = (e.shiftKey ? 0.02 : 0.004), step = ({ ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] } as Record<string, [number, number]>)[k];
+    if (!step) return false;
+    const p = posIn(el, size.key); els((c) => moveElement(c, el.id, size.key, { x: p.x + step[0], y: p.y + step[1] })); return true;
+  });
+  const ws = useWorkStage({ prefKey: "studio-template", content: { w: size?.w ?? 1, h: size?.h ?? 1 }, pad: phone ? 10 : 24 });
+  const [draw, setDraw] = useState<{ s: string; bad: string[] }>({ s: "loading", bad: [] });
+  const onState = useCallback((s: string, bad: string[]) => setDraw({ s, bad }), []);
+  const here = useMemo(() => inSize(draft.elements, size?.key ?? ""), [draft.elements, size?.key]);
+  // ชิ้นที่อยู่หน้ารูปวาดทับบนชั้นลากวาง (ลากลื่น) ผืนภาพจึงวาดเฉพาะชิ้นที่อยู่หลังรูป
+  const shownLook = useMemo(() => renderLook(draft.look, size?.key ?? ""), [draft.look, size?.key]), pvTexts = useMemo(() => (doc ? docTexts(doc) : []), [doc]);
+  const themed = !!theme || Object.keys(draft.look.colors).length > 0;
+  const swatches = ([["main", t("หลัก", "Main")], ["second", t("รอง", "Supporting")], ["mid", t("เน้น", "Accent")]] as const).flatMap(([key, label]) => { const color = draft.look.colors[key] ?? theme?.colors[key]; return color ? [{ key, label, color }] : []; });
+  const behind = useMemo(() => elementArt(draft.elements.filter((e) => e.back), size?.key ?? "", art), [draft.elements, size?.key, art]);
 
-        <Choice use="one" value={size.key} onChange={openSize} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
-        <TemplatePreview templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={lettering} onLook={setLook} />
-
-        {can.edit && themes.length > 0 && <ThemePick th={th} draft={draft} set={set} />}
-
-        {can.edit && <section className="space-y-2">
-          <h3 className="text-sm font-semibold text-slate-700">{t("1. ใส่รูป", "1. Add photos")}</h3>
-          <div className="grid gap-2 sm:grid-cols-2">
+  if (!size) return <div className="p-4"><button type="button" className={BTN} onClick={onBack}><Icon name="arrow-left" /> {t("เทมเพลต", "Templates")}</button><p className="pt-3 text-sm text-slate-500">{t("เทมเพลตนี้ยังไม่มีไฟล์", "This template has no files yet")}</p></div>;
+  const texts = size.texts.filter((x) => !(dl && isHeadText(x.id))), one = sel?.t === "text" && !gone.has(sel.id) ? size.texts.find((x) => x.id === sel.id) ?? null : null, pSlot = sel?.t === "photo" ? size.slots.find((s) => s.n === sel.id) ?? null : null, photo = pSlot && draft.photos[pSlot.n];
+  const setWord = (x: (typeof size.texts)[number], val: string) => { const words = { ...cur.current.words }; if (!val.trim() || val === x.text) delete words[x.id]; else words[x.id] = val; set({ words }); };
+  const field = (x: (typeof size.texts)[number]) => {
+    const v = draft.words[x.id] ?? x.text;
+    return <WordLine key={x.id} name={t(x.label, x.label_en || x.label)} value={v} multi={x.text.includes("\n")} on={one?.id === x.id} onChange={(val) => setWord(x, val)} onFocus={() => pickSel({ t: "text", id: x.id })} />;
+  };
+  const toggleCut = (n: string) => { const p = cur.current.photos[n]; if (p?.raw) set({ photos: { ...cur.current.photos, [n]: { key: p.raw, label: p.label, ...(p.look ? { look: p.look } : {}) } } }); else void cutNow([n]); };
+  const dropPhoto = (n: string) => { const before = cur.current.photos, photos = { ...before }; delete photos[n]; set({ photos }); setSlot(n); toast.undo(t("เอารูปออกแล้ว", "Photo removed"), () => set({ photos: before })); };
+  const photoCat = <section className="space-y-2">
+          <h3 className="text-sm font-semibold text-slate-700">{t("ช่องรูปของแบบนี้", "Photo slots")}</h3>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2">
             {size.slots.map((s) => {
               const p = draft.photos[s.n];
               return (
                 <div key={s.n} className={`flex items-center gap-2 rounded-lg border p-1.5 ${slot === s.n ? "border-violet-500 ring-1 ring-violet-500" : "border-slate-200"}`}>
-                  <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-pressed={slot === s.n} onClick={() => setSlot(s.n)}>
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-pressed={slot === s.n} onClick={() => pickSel({ t: "photo", id: s.n })}>
                     {p // eslint-disable-next-line @next/next/no-img-element
                       ? <img src={r2ImageUrl(p.key, 160) ?? ""} alt="" className="h-14 w-11 shrink-0 rounded object-cover" />
                       : <span className="flex h-14 w-11 shrink-0 items-center justify-center rounded border border-dashed border-slate-300 text-slate-400">{s.n}</span>}
                     <span className="min-w-0 text-[13px] text-slate-700">{t(s.th, s.en)}</span>
                   </button>
-                  {p && cutSlots.has(s.n) && <button type="button" disabled={!!busy} className="shrink-0 text-[12px] text-slate-500 hover:text-violet-700 disabled:opacity-40" onClick={() => { if (p.raw) set({ photos: { ...draft.photos, [s.n]: { key: p.raw, label: p.label } } }); else void cutNow([s.n]); }}>{p.raw ? t("ใช้รูปเดิม", "Use original") : t("ตัดพื้นหลัง", "Cut out")}</button>}
-                  {p && <button type="button" aria-label={t("เอารูปออก", "Remove photo")} title={t("เอารูปออก", "Remove photo")} className="p-1 text-slate-400 hover:text-rose-600" onClick={() => { const photos = { ...draft.photos }; delete photos[s.n]; set({ photos }); setSlot(s.n); toast.undo(t("เอารูปออกแล้ว", "Photo removed"), () => set({ photos: draft.photos })); }}><Icon name="x" /></button>}
+                  {p && cutSlots.has(s.n) && <button type="button" disabled={!!busy} className="shrink-0 text-[12px] text-slate-500 hover:text-violet-700 disabled:opacity-40" onClick={() => toggleCut(s.n)}>{p.raw ? t("ใช้รูปเดิม", "Use original") : t("ตัดพื้นหลัง", "Cut out")}</button>}
+                  {p && <button type="button" aria-label={t("เอารูปออก", "Remove photo")} title={t("เอารูปออก", "Remove photo")} className="p-1 text-slate-400 hover:text-rose-600" onClick={() => dropPhoto(s.n)}><Icon name="x" /></button>}
                 </div>
               );
             })}
@@ -177,32 +249,81 @@ export function TemplateDetail({ tpl, draft, onDraft, can, projects, themes, onS
               ))}
             </div>
           )}
-        </section>}
-
-        {can.edit && <section className="space-y-2">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("2. เลือกคำ", "2. Choose the words")}</h3>
-            {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { set({ words: {} }); toast.undo(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), () => set({ words: draft.words })); }}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
-          <WordBank texts={size.texts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const words = { ...draft.words, ...w }; for (const x of size.texts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: draft.title || title }); }} />
-          {(canLetter || draft.lettering) && <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onChange={(lettering) => set({ lettering })} />}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{main.map(field)}</div>
-          {rest.length > 0 && <button type="button" className="text-[13px] text-violet-700 hover:underline" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? t("ซ่อนคำเล็ก ๆ", "Hide small text") : t(`แก้คำเล็ก ๆ อีก ${rest.length} จุด`, `Edit ${rest.length} smaller texts`)}</button>}
-          {more && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{rest.map(field)}</div>}
-        </section>}
-
-        {can.edit && <ColorPick draft={draft} set={set} theme={th.theme} base={size.color} scenes={doc?.scenes} />}
-
-        {can.edit && !draft.jobId && tpl.sizes.length > 1 && <SendSizes tpl={tpl} draft={draft} photos={urls} theme={theme} active={size.key} picked={picked} onPicked={(send) => set({ send })} onOpen={openSize} />}
-
-        {can.edit && <JobFields tpl={tpl} draft={draft} set={set} projects={projects} />}
-      </ListDetailBody>
-      <ListDetailFooter>
+        </section>;
+  const wordCat = <section className="space-y-3">
+          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("คำบนภาพ", "Words")}</h3>
+            {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { const before = cur.current.words; set({ words: {} }); toast.undo(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), () => set({ words: before })); }}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
+          {/* กดช่องคำ = เลือกคำนั้น: กรอบขึ้นบนภาพ + หน้าตั้งค่าขึ้นทางขวา (มือถือ = สลับไปแผงปรับ) */}
+          <div className={WORD_LINES}>{texts.map((x) => gone.has(x.id) ? (
+            <div key={x.id} className="flex min-w-0 items-center gap-2 border-b border-slate-100 px-1.5 py-1.5 text-[12px] text-slate-400"><span className="min-w-0 flex-1 truncate line-through">{t(x.label, x.label_en || x.label)}</span>
+              <button type="button" className="shrink-0 text-violet-700 hover:underline" onClick={() => { putLook((c) => hideText(c, x.id, allSizes ? null : size.key, false, size.key)); pickSel({ t: "text", id: x.id }); }}>{t("เอากลับมา", "Put back")}</button></div>
+          ) : field(x))}</div>
+          <WordBank texts={allTexts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} ai onApply={(w, title) => { const words = { ...cur.current.words, ...w }; for (const x of allTexts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: cur.current.title || title }); }} />
+          {(canLetter || draft.lettering) && <button type="button" aria-pressed={sel?.t === "letter"} onClick={() => pickSel({ t: "letter", id: "letter" })} className={`${BTN} w-full justify-center`}><Icon name="typography" /> {draft.lettering ? t(`ตัวหนังสือแต่ง: ${draft.lettering.label}`, `Lettering: ${draft.lettering.label}`) : t("ใส่ตัวหนังสือแต่งแทนหัวเรื่อง", "Use lettering as the headline")}</button>}
+        </section>;
+  const fxOf = (id: string) => ({ hist: { undo: hist.undo, canUndo: hist.canUndo }, onCompare: (on: boolean) => setPlain(on ? id : null) });
+  const patchPhoto = (n: string, p: Partial<JobPhoto>) => { const was = cur.current.photos[n]; if (was) set({ photos: { ...cur.current.photos, [n]: { ...was, ...p } } }); };
+  const right = el ? { key: `el:${el.id}`, title: t("ปรับชิ้นส่วน", "Element"), body: <ElementSettings key={el.id} fx={fxOf(`e:${el.id}`)} swatches={swatches} e={el} size={size.key} list={draft.elements} onList={els} onMove={(p) => els((c) => moveElement(c, el.id, size.key, p))} onCopy={() => copyEl(el.id)} onDelete={() => dropEl(el.id)} /> }
+    : sel?.t === "letter" && (canLetter || draft.lettering) ? { key: "letter", title: t("ตัวหนังสือแต่ง", "Lettering"), body: <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onChange={(lettering) => set({ lettering })} /> }
+    : one ? { key: `text:${one.id}`, title: t(one.label, one.label_en || one.label), body: <TextSettings key={one.id} id={one.id} name={t(one.label, one.label_en || one.label)} base={pvTexts.find((x) => x.id === one.id) ?? null} sheetW={doc?.w ?? size.w} size={size.key} sizeLabel={size.label} many={tpl.sizes.length > 1} all={allSizes} onAll={setAllSizes}
+        look={draft.look} onLook={putLook} themed={themed} themeTrack={theme && fontRole(one.id, pvTexts.find((x) => x.id === one.id)?.font ?? "") === "head" ? theme.spacing : 0} fonts={teamFonts} clip={clip} onClip={setClip} word={draft.words[one.id] ?? one.text} onWord={(v) => setWord(one, v)} onDelete={() => dropText(one.id)}
+        inkOfPart={(r?: TextRole | null) => { const b = pvTexts.find((x) => x.id === one.id); if (!b) return "#111827"; const l = lookIn(draft.look, size.key, one.id); return inkOf(b, r === undefined ? l : r ? { role: r } : {}, { theme, color: draft.color, defaultColor: size.color, colors: draft.look.colors }) ?? b.color; }}
+        multi={one.text.includes("\n")} own={draft.words[one.id] != null} onLetter={isHeadText(one.id) && canLetter ? () => pickSel({ t: "letter", id: "letter" }) : undefined} /> }
+    : pSlot ? { key: `photo:${pSlot.n}`, title: t(pSlot.th, pSlot.en), body: <div className="space-y-3">
+        {photo // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={r2ImageUrl(photo.key, 600) ?? ""} alt={photo.label} className="max-h-60 w-full rounded-lg bg-slate-100 object-contain" /> : <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-[13px] text-slate-500">{t("ยังไม่มีรูป ภาพที่เห็นคือตัวอย่างของแบบ", "No photo yet. You're seeing the sample")}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={BTN} disabled={!!busy} onClick={() => setLib(true)}><Icon name="library" /> {photo ? t("เปลี่ยนรูป", "Replace") : t("เลือกจากคลัง", "Pick from the library")}</button>
+          {photo && cutSlots.has(pSlot.n) && <button type="button" className={BTN} disabled={!!busy} onClick={() => toggleCut(pSlot.n)}><Icon name="scissors" /> {busy === "cut" ? t("กำลังตัด…", "Cutting…") : photo.raw ? t("ใช้รูปก่อนตัด", "Use original") : t("ตัดพื้นหลัง", "Cut out")}</button>}
+          {photo && <button type="button" className={`${BTN} text-rose-600`} onClick={() => dropPhoto(pSlot.n)}><Icon name="x" /> {t("เอารูปออก", "Remove")}</button>}
+        </div>
+        {photo && <FxSection id={`p${pSlot.n}`} src={photo.key} label={photo.label} look={photo.look} onLook={(look) => patchPhoto(pSlot.n, { look })} {...fxOf(`p:${pSlot.n}`)} allLabel={t("ใช้การแต่งนี้กับรูปทุกช่อง", "Use this look on every photo")} onEdited={(key) => patchPhoto(pSlot.n, { key })}
+          onAll={Object.keys(draft.photos).length > 1 ? (look) => { const before = cur.current.photos; set({ photos: Object.fromEntries(Object.entries(before).map(([k, p]) => [k, { ...p, look }])) }); toast.undo(t("แต่งเหมือนกันทุกรูปแล้ว", "Same look on every photo"), () => set({ photos: before })); } : undefined} />}
+        <p className="text-[12px] text-slate-500">{t("โยนรูปใหม่หรือค้นรหัสสินค้าได้ที่หมวด \"รูป\"", "Drop a new photo or search a SKU under \"Photos\"")}</p></div> }
+    : null;
+  // ปล่อยเมาส์ตรงไหนต้องอยู่ตรงนั้น: หัวเรื่องชิดซ้ายยึดขอบซ้ายตอนขยาย → คิดกรอบใหม่ก่อน แล้วเลื่อนชดเชยให้จุดกลางตรง
+  const dragLetter = ({ dx, dy, k }: { dx: number; dy: number; k: number }) => {
+    const l = cur.current.lettering, was = rectFor(doc, l, size.key); if (!l || !was) return;
+    const a = adjustFor(l, size.key), lim = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)) * 10) / 10, put = (p: Partial<typeof a>) => ({ ...l, by: { ...l.by, [size.key]: { ...a, ...p } } });
+    const big = Math.round(lim(a.size * k, 30, 400)), now = rectFor(doc, put({ size: big }), size.key) ?? was;
+    set({ lettering: put({ size: big, x: lim(a.x + (was.x + was.w / 2 + dx - now.x - now.w / 2) * 100, -100, 100), y: lim(a.y + (was.y + was.h / 2 + dy - now.y - now.h / 2) * 100, -100, 100) }) });
+  };
+  const stage = (
+    <WorkStage ws={ws} className="min-h-0 flex-1" viewportClassName="bg-slate-200/70" viewportProps={{ onPointerDown: (e) => { if (e.target === e.currentTarget || e.target === e.currentTarget.firstElementChild) setSel(null); } }}>
+      <div ref={sheet} {...drop.zone("stage")} className="absolute inset-0">
+      <div className="absolute inset-0 overflow-hidden shadow" style={{ background: "#fff" }}><TemplatePreview bare thumb templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={lettering} elements={behind} look={shownLook} onTexts={setBoxes} onLook={setLook} onState={onState} /></div>
+      <StageOverlay art={art} doc={doc} size={size} W={size.w * ws.scale} H={size.h * ws.scale} elements={here} lettering={lettering?.rect ?? null} sel={sel} onSel={pickSel} canEdit={can.edit} boxes={boxes} gone={gone} onText={moveText}
+        onElement={(id, p) => els((c) => moveElement(c, id, size.key, p))}
+        onLetter={dragLetter} />
+      {(drop.over === "stage" || placing) && <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-violet-600/15 outline outline-2 outline-violet-600"><span className="rounded-lg bg-white px-3 py-1.5 text-[13px] font-medium text-violet-700 shadow">{placing ? (cutDrop ? t("กำลังตัดพื้นหลังและวาง…", "Cutting out and placing…") : t("กำลังวาง…", "Placing…")) : t("ปล่อยเพื่อวางเป็นชิ้นส่วน", "Drop to place as an element")}</span></div>}
+      </div>
+      {draw.s !== "ok" || draw.bad.length ? <span className="pointer-events-none absolute right-2 top-2 rounded-full bg-white/95 px-2 py-0.5 text-[11px] text-slate-600 shadow-sm">{draw.s === "loading" ? t("กำลังวาด…", "Drawing…") : draw.s === "error" ? t("วาดตัวอย่างไม่ได้ เห็นเป็นแบบต้นฉบับ", "Can't draw the preview. Showing the original") : t(`โหลดรูป ${draw.bad.join(", ")} ไม่ได้ เลือกรูปใหม่`, `Photo ${draw.bad.join(", ")} couldn't be loaded. Pick another`)}</span> : null}
+    </WorkStage>
+  );
+  const jobBody = <>
+    <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => onDraft(newDraft(tpl))} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
+    {can.edit && <JobFields tpl={tpl} draft={draft} set={set} projects={projects} />}
+    <p className="text-[12px] text-slate-500">{t("กดรูป คำ หรือชิ้นส่วนบนภาพเพื่อปรับทีละชิ้น กด Delete เพื่อลบคำหรือชิ้นส่วน ตัวอย่างใกล้เคียง สีจริงดูใน Photoshop", "Click a photo, word or element on the picture to adjust it; press Delete to remove a word or element. This is a close preview; final colours are in Photoshop")}</p>
+  </>;
+  return (
+    <>
+      <EditorShell badge={bar} title={t(tpl.name, tpl.name_en || tpl.name)} onBack={onBack} hist={can.edit ? hist : null} cat={cat} onCat={setCat}
+        cats={can.edit ? [
+          { key: "photo", icon: "i:photo", label: t("รูป", "Photos"), body: photoCat }, { key: "word", icon: "i:typography", label: t("คำ", "Words"), body: wordCat },
+          { key: "element", icon: "i:puzzle", label: t("ชิ้นส่วน", "Elements"), body: <ElementPanel swatches={swatches} list={draft.elements} active={el?.id ?? null} onPick={(id) => pickSel({ t: "el", id })} onAdd={addEl} onList={(elements) => set({ elements })} onDelete={dropEl} /> },
+          { key: "look", icon: "i:palette", label: t("ธีม สี", "Theme"), body: <><ThemeCards th={th} draft={draft} set={set} /><PartColorsPick look={draft.look} onLook={(look) => set({ look })} theme={theme} size={size.key} texts={texts.map((x) => ({ id: x.id, name: t(x.label, x.label_en || x.label) }))} /><TonePick tone={draft.look.tone} onTone={(tone) => putLook((c) => ({ ...c, tone }))} cover={size.cover_key} theme={theme} /><ColorPick draft={draft} set={set} theme={th.theme} base={size.color} scenes={doc?.scenes} /></> },
+        ] : [{ key: "info", icon: "i:photo", label: t("แบบ", "Design"), body: <p className="text-sm text-slate-500">{t("คุณมีสิทธิ์ดูอย่างเดียว", "You have view-only access")}</p> }]}
+        right={right && can.edit ? { ...right, onClear: () => setSel(null) } : { key: "job", title: t("งานนี้", "This job"), body: jobBody }}
+        stage={stage}
+        strip={tpl.sizes.length > 1 ? <SizeStrip art={art} tpl={tpl} draft={draft} photos={urls} theme={theme} active={size.key} picked={picked} onPicked={can.edit && !draft.jobId ? (send) => set({ send }) : undefined} onOpen={openSize} /> : undefined}
+        foot={
         <div className="flex flex-wrap items-center gap-2">
           <a className={BTN} href={psdDownloadHref(size.psd_file_id, `${tpl.code} ${size.key}`)} title={t("โหลดจาก Google Drive มีรูปนางแบบใส่มาให้ดูเป็นตัวอย่าง", "Downloads from Google Drive, with the model photo already in place")}><Icon name="download" /> {t("โหลด PSD", "Download PSD")}{size.psd_bytes ? <span className="text-[11px] text-slate-400">{Math.round(size.psd_bytes / 1048576)} MB</span> : null}</a>
           {can.edit && <button type="button" disabled={!!busy} onClick={() => void send()} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-violet-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
             <Icon name="send" /> {busy === "send" ? t("กำลังส่ง…", "Sending…") : draft.jobId ? t("บันทึกงานที่แก้", "Save changes") : sending.length > 1 ? (phone ? t(`ส่ง ${sending.length} ขนาดไปรอที่คอม`, `Send ${sending.length} sizes to my computer`) : t(`ส่ง ${sending.length} ขนาดเข้า Photoshop`, `Send ${sending.length} sizes to Photoshop`)) : phone ? t("ส่งไปรอที่คอม", "Send to my computer") : t("ส่งไป Photoshop", "Send to Photoshop")}
           </button>}
         </div>
-      </ListDetailFooter>
+        } />
       {lib && <AssetPicker open typeFilter="image" title={t("เลือกรูปใส่เทมเพลต", "Pick a photo for the template")} favoriteKey="studio-template" onClose={() => setLib(false)}
         onSelect={(a) => { setLib(false); const x = a[0]; if (x?.r2_key) pick({ key: x.r2_key, label: x.title ?? x.file_name }); }} />}
     </>

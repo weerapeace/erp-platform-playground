@@ -21,7 +21,8 @@ type Parts = { bg: HTMLCanvasElement; people: HTMLCanvasElement; text: HTMLCanva
 const SCALE = 0.7, PAD = 0.6;   // ย่อชิ้นที่จำไว้ (ประหยัดหน่วยความจำมือถือ) · เผื่อข้างละ 0.6 แผ่นให้คนล้น
 const shrink = (c: HTMLCanvasElement) => { const o = document.createElement("canvas"); o.width = Math.round(c.width * SCALE); o.height = Math.round(c.height * SCALE); o.getContext("2d")?.drawImage(c, 0, 0, o.width, o.height); return o; };
 
-export function AlbumStrip({ templateId, size, pages, photos, words, color, theme, activeUid, onActive, canvasRef, height, cover = null, onLook }: {
+export function AlbumStrip({ templateId, size, pages, photos, words, color, theme, activeUid, onActive, canvasRef, height, cover = null, onLook, art = {} }: {
+  /** รูปที่แต่งแล้ว (รหัสช่อง → รูป) */ art?: Record<string, string>;
   /** ตัวหนังสือแต่งบนแผ่นที่มีหัวเรื่อง (ปก) */ cover?: { uid: string; src: string; rect: Rect01; edge: Edge | null } | null; onLook?: (x: Legibility | null) => void;
   templateId: string; size: TplSize; pages: JobPage[]; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null;
   activeUid: string; onActive: (uid: string) => void; canvasRef: React.RefObject<HTMLCanvasElement | null>; height: number;
@@ -34,7 +35,7 @@ export function AlbumStrip({ templateId, size, pages, photos, words, color, them
   const [bad, setBad] = useState<string[]>([]);
   const pw = (height * size.w) / size.h;
   const types = size.pages ?? [];
-  const sigOf = (p: JobPage, type: TplPage) => JSON.stringify([type.preview_key, albumPage(p.uid, type, { photos, words }), color, theme, cover?.uid === p.uid ? cover : null]);
+  const sigOf = (p: JobPage, type: TplPage) => JSON.stringify([type.preview_key, albumPage(p.uid, type, { photos, words }), color, theme, cover?.uid === p.uid ? cover : null, type.slots.map((s) => art[photoId(p.uid, s.n)] ?? null)]);
   const sig = JSON.stringify([templateId, size.key, pages.map((p) => { const type = types.find((x) => x.key === p.page); return [p.uid, type ? sigOf(p, type) : null]; })]);
 
   useEffect(() => {
@@ -51,7 +52,7 @@ export function AlbumStrip({ templateId, size, pages, photos, words, color, them
           let parts = cache.current.get(key);
           if (!parts) {
             const doc = await loadDoc(templateId, { key: size.key, preview_key: type.preview_key }, type.key), d = albumPage(p.uid, type, { photos, words });
-            const urls = Object.fromEntries(Object.entries(d.photos).map(([n, x]) => [n, r2ImageUrl(x.key, 1200) ?? ""])), cuts: Record<string, CutInput> = Object.fromEntries(Object.entries(d.photos).map(([n, x]) => [n, { blur: x.blur, zoom: x.zoom }]));
+            const urls = Object.fromEntries(Object.entries(d.photos).map(([n, x]) => [n, art[photoId(p.uid, n)] ?? r2ImageUrl(x.key, 1200) ?? ""])), cuts: Record<string, CutInput> = Object.fromEntries(Object.entries(d.photos).map(([n, x]) => [n, { blur: x.blur, zoom: x.zoom }]));
             const draw = async (z: "bg" | "people" | "text") => {
               const c = document.createElement("canvas"), pad = z === "people" ? Math.round(doc.w * PAD) : 0;
               const b = await renderPreview(c, doc, { photos: urls, words: d.words, color, defaultColor: type.color, theme, cuts, lettering: cover?.uid === p.uid ? { ...cover, front: false } : null }, alive, { z, pad });
@@ -100,14 +101,14 @@ export function AlbumStrip({ templateId, size, pages, photos, words, color, them
 
   return (
     <div>
-      <div ref={box} data-no-swipe className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-100">
+      <div ref={box} data-no-swipe data-dark-stage="" className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-100">
         <div className="relative" style={{ width: pw * pages.length, height }}>
           {state !== "ok" && <div className="absolute inset-0 flex">{pages.map((p) => {
             const type = types.find((x) => x.key === p.page);
             // eslint-disable-next-line @next/next/no-img-element
             return <img key={p.uid} src={r2ImageUrl(type?.cover_key, 480) ?? ""} alt="" className="h-full object-cover" style={{ width: pw }} />;
           })}</div>}
-          <canvas ref={canvasRef} width={1} height={1} aria-label={t("ภาพตัวอย่างทั้งอัลบั้ม", "Preview of the whole album")} className={`absolute inset-0 h-full w-full ${state === "error" ? "hidden" : ""}`} />
+          <canvas ref={canvasRef} data-draft-thumb="" width={1} height={1} aria-label={t("ภาพตัวอย่างทั้งอัลบั้ม", "Preview of the whole album")} className={`absolute inset-0 h-full w-full ${state === "error" ? "hidden" : ""}`} />
           {pages.map((p, i) => (
             <button key={p.uid} type="button" aria-pressed={p.uid === activeUid} aria-label={t(`แผ่น ${i + 1}`, `Page ${i + 1}`)} onClick={() => onActive(p.uid)}
               className={`absolute top-0 h-full ${p.uid === activeUid ? "ring-2 ring-inset ring-violet-600" : "border-r border-dashed border-slate-400/70 hover:bg-violet-500/5"}`} style={{ left: i * pw, width: pw }}>

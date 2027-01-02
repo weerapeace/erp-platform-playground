@@ -11,7 +11,7 @@
 //   "ส่วนของแอป" (แท็บ แอปนี้) = ลงทะเบียนใน MY_LOOK_SECTIONS (รายการช่อง + ค่าเริ่ม) — ตัวหน้าจอของส่วนอยู่ components/my-look/sections
 // ============================================================
 import { THEME_PRESETS, mergeThemeConfig, normalizeThemeConfig, type ErpThemeConfig } from "./erp-theme-config";
-import { DARK_PAGES, DIM_DEFAULT, DIM_MAX, DIM_MIN, DIM_STEP, PANDORA_SCENES, PANDORA_SECTION_ID } from "./dark-pages";
+import { DIM_DEFAULT, DIM_MAX, DIM_MIN, DIM_STEP, GRAPHITE_SECTION_ID, PANDORA_SCENES, PANDORA_SECTION_ID, darkPaths } from "./dark-pages";
 
 export const MY_LOOK_KEY = "my_look";
 /** ขึ้นต้น admin_ = แอดมินเท่านั้นที่แก้ได้ · อ่านได้ทุกคนที่ล็อกอิน (LOGIN_READ_KEYS ใน /api/ui-config) */
@@ -79,7 +79,7 @@ export const MY_LOOK_SECTIONS: readonly SectionDef[] = [
   {
     // โหมดมืดแพนดอร่า (lib/dark-pages) — โผล่ในแท็บ "แอปนี้" ทุกหน้าที่เปิดโหมดมืดได้
     id: PANDORA_SECTION_ID, label: "โหมดแพนดอร่า", label_en: "Pandora mode",
-    paths: DARK_PAGES.map((p) => p.path),
+    paths: darkPaths("pandora"),
     fields: [
       { key: "on", kind: "bool", default: false },
       { key: "dim", kind: "range", min: DIM_MIN, max: DIM_MAX, step: DIM_STEP, default: DIM_DEFAULT },
@@ -87,6 +87,15 @@ export const MY_LOOK_SECTIONS: readonly SectionDef[] = [
       { key: "scene", kind: "choice", options: PANDORA_SCENES, default: "auto" },
       { key: "fireflies", kind: "bool", default: true },
       { key: "hover", kind: "bool", default: true },
+    ],
+  },
+  {
+    // โหมดมืดเทาเข้ม (lib/dark-pages look "graphite") — Creative Studio (เจ้าของเลือกแบบ A + ข้อ 1–3 · 2027-01-02)
+    id: GRAPHITE_SECTION_ID, label: "โหมดมืด", label_en: "Dark mode",
+    paths: darkPaths("graphite"),
+    fields: [
+      { key: "on", kind: "bool", default: false },
+      { key: "gray", kind: "bool", default: true },
     ],
   },
 ];

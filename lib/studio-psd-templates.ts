@@ -4,10 +4,13 @@
 //   ภาพตัวอย่างบนเว็บ = ชิ้นส่วนที่ส่งออกจาก PSD จริง (PreviewDoc) · สถานะคิวใช้กติกาเดียวกับ lib/creative-studio-ps (canPsAction)
 //   คู่มือ: docs/studio-psd-templates.md
 // ============================================================
+import { cleanFxPart, type BakedFrom, type PhotoLook } from "@/lib/studio-tpl-fx";
+import { cleanJobLook, type JobLook } from "@/lib/studio-tpl-look";
 import { isUuid } from "@/lib/creative-studio";
 import type { PsJobStatus } from "@/lib/creative-studio-ps";
 import { hasHead, type JobLettering } from "@/lib/studio-lettering";
 import type { AppliedTheme } from "@/lib/studio-themes";
+import { cleanElements, type JobElement } from "@/lib/studio-tpl-elements";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
 export const PSD_JOBS_TABLE = "studio_psd_jobs";
@@ -37,12 +40,12 @@ export type PsdTemplate = {
   created_at: string; updated_at: string; deleted_at: string | null;
 };
 /** รูปในช่อง · raw = รูปก่อนตัดพื้น (สลับกลับได้) · อัลบั้ม: blur 0–100 · zoom 50–120 (%) */
-export type JobPhoto = { key: string; label: string; raw?: string; blur?: number; zoom?: number };
+export type JobPhoto = { key: string; label: string; raw?: string; blur?: number; zoom?: number; /** ค่าแต่งรูป */ look?: PhotoLook; /** รูปเดิมก่อนอบค่าแต่ง (งานที่ส่งแล้ว) */ fx?: BakedFrom };
 /** แผ่นในงานอัลบั้ม เรียงซ้าย → ขวา · uid = รหัสของแผ่นในงานนี้ (แบบแผ่นเดียวกันใช้ซ้ำได้) */
 export type JobPage = { uid: string; page: string };
 export type PsdJob = {
   id: string; template_id: string; template_name: string; template_name_en: string | null; project_id: string | null; project_name: string | null;
-  title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering: JobLettering | null; pages: JobPage[] | null; page_pngs: string[];
+  title: string; size_key: string; size_label: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; theme: AppliedTheme | null; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering: JobLettering | null; /** ชิ้นส่วนที่วางเพิ่ม (อัลบั้มยังไม่มี) */ elements: JobElement[]; /** หน้าตาคำ สี และโทนทั้งภาพ · null = ตามแบบ */ look: JobLook | null; pages: JobPage[] | null; page_pngs: string[];
   status: PsJobStatus; requested_by: string | null; requested_by_name: string | null; claimed_at: string | null; machine: string | null;
   psd_file_id: string | null; psd_link: string | null; psd_bytes: number | null; png_url: string | null; png_at: string | null;
   fonts_missing: string[]; error: string | null; created_at: string; deleted_at: string | null; /** ส่งหลายขนาดพร้อมกัน = เลขเดียวกัน */ batch_id: string | null;
@@ -144,7 +147,7 @@ export function cleanTplEdit(body: Record<string, unknown>): { ok: true; patch: 
   return { ok: true, patch: p };
 }
 
-export type JobInput = { title: string; project_id: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; pages: JobPage[] | null };
+export type JobInput = { title: string; project_id: string | null; size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; pages: JobPage[] | null; elements: JobElement[]; look: JobLook | null };
 /** ตรวจงานก่อนเข้าคิว: รูปครบทุกช่อง · เก็บเฉพาะคำที่ต่างจากแบบ · สีต้องเป็นรหัสสี */
 export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTemplate, "name" | "sizes">, safeKey: (k: string) => boolean): { ok: true; input: JobInput } | { ok: false; error: string } {
   const size = tpl.sizes.find((z) => z.key === body.size_key);
@@ -154,7 +157,7 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
   const color = cleanHex(body.color);
   if (size.pages) {
     const a = cleanAlbum(body, size.pages, safeKey);
-    return a.ok ? { ok: true, input: { ...head, color, ...a.v } } : a;
+    return a.ok ? { ok: true, input: { ...head, color, elements: [], look: null, ...a.v } } : a;
   }
   const rawP = (body.photos ?? {}) as Record<string, unknown>, photos: Record<string, JobPhoto> = {};
   for (const sl of size.slots) {
@@ -162,11 +165,13 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
     if (!key) return { ok: false, error: `ยังไม่ได้ใส่${sl.th}` };
     if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: `${sl.th} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง` };
     const rk = s(p?.raw, 400);
-    photos[sl.n] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}) };
+    photos[sl.n] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}), ...cleanFxPart(p, safeKey) };
   }
   const rawW = (body.words ?? {}) as Record<string, unknown>, words: Record<string, string> = {};
   for (const tx of size.texts) { const v = rawW[tx.id]; if (typeof v === "string" && s(v, 300) && s(v, 300) !== tx.text) words[tx.id] = s(v, 300); }
-  return { ok: true, input: { ...head, photos, words, color, pages: null } };
+  const el = cleanElements(body.elements, safeKey);
+  if (!el.ok) return el;
+  return { ok: true, input: { ...head, photos, words, color, pages: null, elements: el.elements, look: cleanJobLook(body.look, size.texts.map((x) => x.id)) } };
 }
 
 // ─── อัลบั้ม ───  photos["<uid>:<ช่อง>"] · words["<uid>|<ข้อความ>"] · คำที่ชื่อมี (ทุกแผ่น) ใช้ uid = "*"
@@ -190,7 +195,7 @@ function cleanAlbum(body: Record<string, unknown>, types: TplPage[], safeKey: (k
       if (!key) return { ok: false, error: `ยังไม่ได้ใส่รูป ${at}` };
       if (!safeKey(key) || key.startsWith("drive:")) return { ok: false, error: `รูป ${at} ใช้ไม่ได้ เลือกรูปใหม่จากคลัง` };
       const rk = s(p?.raw, 400), blur = num(p?.blur, 0, 100), zoom = num(p?.zoom, 50, 120);
-      photos[photoId(uid, sl.n)] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}), ...(blur !== undefined ? { blur } : {}), ...(zoom !== undefined ? { zoom } : {}) };
+      photos[photoId(uid, sl.n)] = { key, label: s(p?.label, 120), ...(rk && safeKey(rk) && !rk.startsWith("drive:") ? { raw: rk } : {}), ...(blur !== undefined ? { blur } : {}), ...(zoom !== undefined ? { zoom } : {}), ...cleanFxPart(p, safeKey) };
     }
     for (const tx of type.texts) { const k = wordId(uid, tx.id), v = s(rawW[k], 300); if (v && v !== tx.text) words[k] = v; }
   }

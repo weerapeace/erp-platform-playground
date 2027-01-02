@@ -24,6 +24,10 @@ describe("เทมเพลต Photoshop", () => {
     const tpl = { name: "กระดาษฉีก", sizes: [size] }, photos = { 1: { key: "assets/a.jpg" }, 2: { key: "assets/b.jpg" } };
     expect(cleanJobInput({ size_key: "3x4", photos: { 1: photos[1] } }, tpl, safe).ok).toBe(false);
     expect(cleanJobInput({ size_key: "3x4", photos: { ...photos, 2: { key: "../x" } } }, tpl, safe).ok).toBe(false);
+    const el = { id: "e1", key: "decor:gift", label: "", ratio: 1, x: 0.5, y: 0.5, w: 0.2, rot: 10, opacity: 80, flip: false, back: true };
+    const withEl = cleanJobInput({ size_key: "3x4", photos, words: {}, elements: [el] }, tpl, safe);
+    expect(withEl.ok && withEl.input.elements).toEqual([el]);
+    expect(cleanJobInput({ size_key: "3x4", photos, words: {}, elements: [{ ...el, key: "../x" }] }, tpl, safe).ok).toBe(false);
     const r = cleanJobInput({ size_key: "3x4", photos, words: { [size.texts[0].id]: "NEW", [size.texts[1].id]: "SEARCH", hack: "x" }, color: "#4A12FF" }, tpl, safe);
     expect(r).toMatchObject({ ok: true, input: { title: "กระดาษฉีก", words: { [size.texts[0].id]: "NEW" }, color: "#4a12ff", project_id: null } });
     if (r.ok) expect(Object.keys(r.input.words)).toHaveLength(1);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DARK_PAGES, DIM_DEFAULT, darkPageFor, oceanFill, pandoraState } from "../dark-pages";
+import { DARK_PAGES, DIM_DEFAULT, darkPageFor, graphiteState, oceanFill, pandoraState } from "../dark-pages";
 import { sectionForPath, effectiveSection, EMPTY_LOOK, EMPTY_TEAM, setSectionField } from "../my-look";
 
 const qc = DARK_PAGES[0];
@@ -73,5 +73,22 @@ it("ฉากพื้นหลัง: อัตโนมัติ = PC วิ�
     const me = setSectionField(EMPTY_LOOK, "pandora", "scene", "jungle");
     expect(effectiveSection("pandora", me, EMPTY_TEAM).scene).toBe("jungle");
     expect(effectiveSection("pandora", EMPTY_LOOK, EMPTY_TEAM)).toMatchObject({ scene: "auto", fireflies: true, hover: true });
+  });
+});
+
+describe("โหมดมืดเทาเข้ม (Creative Studio)", () => {
+  const studio = darkPageFor("/tasks/studio/themes");
+  it("ใช้ได้ทุกหน้าใน Creative Studio แยกจากแพนดอร่า", () => {
+    expect(studio?.look).toBe("graphite");
+    expect(darkPageFor("/tasks")).toBeNull();
+    expect(sectionForPath("/tasks/studio")?.id).toBe("graphite");
+    expect(pandoraState(studio, { on: true }, desk)).toMatchObject({ on: false, glow: false, fireflies: false });
+    expect(graphiteState(qc, { on: true }).on).toBe(false);
+  });
+  it("ค่าเริ่มปิด · เปิดแล้วพื้นรอบภาพเป็นเทากลาง ปิดเฉพาะเทากลางได้", () => {
+    expect(graphiteState(studio, effectiveSection("graphite", EMPTY_LOOK, EMPTY_TEAM))).toEqual({ on: false, gray: false });
+    const me = setSectionField(EMPTY_LOOK, "graphite", "on", true);
+    expect(graphiteState(studio, effectiveSection("graphite", me, EMPTY_TEAM))).toEqual({ on: true, gray: true });
+    expect(graphiteState(studio, effectiveSection("graphite", setSectionField(me, "graphite", "gray", false), EMPTY_TEAM))).toEqual({ on: true, gray: false });
   });
 });

@@ -527,7 +527,7 @@ export function BoardShortcuts({ open, onClose, groups, zoom = true, fullscreen 
 /** ปุ่มขยายเต็มจอขนาดเท่าปุ่มซูม (ใช้คู่ useFullscreenStage) */
 export function BoardFullscreenButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
   return (
-    <button type="button" onClick={onToggle} aria-pressed={on} title={on ? "ออกจากเต็มจอ (Esc)" : "ขยายกระดานเต็มจอ (F)"} aria-label={on ? "ออกจากเต็มจอ" : "ขยายเต็มจอ"}
+    <button type="button" onClick={onToggle} aria-pressed={on} title={on ? tr("ออกจากเต็มจอ (Esc)", "Leave full screen (Esc)") : tr("ขยายกระดานเต็มจอ (F)", "Full screen (F)")} aria-label={on ? tr("ออกจากเต็มจอ", "Leave full screen") : tr("ขยายเต็มจอ", "Full screen")}
       className={`flex h-8 w-8 items-center justify-center rounded-lg border text-sm shadow-sm ${on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
       <Icon value={on ? "i:minimize" : "i:maximize"} />
     </button>

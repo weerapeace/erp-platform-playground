@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "10"; }
+function isgVersion() { return "13"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -479,7 +479,7 @@ var TP=(function(){
  // หัวเรื่องชิดซ้าย 2 บรรทัด: ยาวได้เท่าบรรทัดที่ยาวที่สุดของแบบ ไม่ขยาย และยึดขอบซ้าย (PvText.max ในเว็บ)
  function leftHead(l){if(!/หัวเรื่อง/.test(l.name)||!/\{(ตัดพื้น|ตัวอ่อน)\}/.test(l.name))return false;try{return l.textItem.justification!==Justification.CENTER}catch(e){return true}}
  function setText(l,str,fx,max){var t=l.textItem,v=str===undefined?t.contents:str.replace(/\r\n|\n/g,"\r"),same=t.contents===v;if(same&&!fx)return;var a=B(l);
-  if(fx){t.font=fx.ps;try{t.fauxItalic=false;t.fauxBold=false}catch(x){}if(fx.track){var tk=0;try{tk=t.tracking}catch(x){}t.tracking=tk+fx.track}}if(!same){t.contents=v;safeFont(t,v)}
+  if(fx){if(fx.ps){t.font=fx.ps;try{t.fauxItalic=false;t.fauxBold=false}catch(x){}}if(fx.track){var tk=0;try{tk=t.tracking}catch(x){}t.tracking=tk+fx.track}}if(!same){t.contents=v;safeFont(t,v)}
   var b=B(l),w=a[2]-a[0],nw=b[2]-b[0],h=a[3]-a[1],nh=b[3]-b[1];
   if(max&&nw>0){var kk=Math.min(max/nw,1);if(kk<1)l.resize(kk*100,kk*100,AnchorPosition.MIDDLECENTER);b=B(l);l.translate(a[0]-b[0],/บน/.test(l.name)?a[3]-b[3]:a[1]-b[1])}
   else if(/หัวเรื่อง|สติกเกอร์/.test(l.name)&&nw>0){var k=Math.min(w/nw,1.35);if(k<1||/หัวเรื่อง/.test(l.name))l.resize(k*100,k*100,AnchorPosition.MIDDLECENTER);b=B(l);l.translate((a[0]+a[2]-b[0]-b[2])/2,/บน/.test(l.name)?a[3]-b[3]:a[1]-b[1])}
@@ -493,10 +493,12 @@ var TP=(function(){
  function findFont(f){function z(x){return String(x).toLowerCase().replace(/[ _-]/g,"")}var want=z(f.family),best=null,bd=999;for(var i=0;i<app.fonts.length;i++){var x=app.fonts[i];if(z(x.family)!==want&&z(x.postScriptName)!==want)continue;if(/italic|oblique/i.test(x.style))continue;var d=Math.abs(styleWeight(x.style)-(f.weight||400));if(d<bd){bd=d;best=x.postScriptName}}return bd<=200?best:null}
  function adj(so,kind,body,name){if(!$.global.ISG_LIVE_TONE){executeAction(c(kind),body,DialogModes.NO);return}so.activeLayer=so.layers[0];var d=new ActionDescriptor(),r=new ActionReference(),u=new ActionDescriptor();r.putClass(c("AdjL"));d.putReference(c("null"),r);u.putObject(c("Type"),c(kind),body);d.putObject(c("Usng"),c("AdjL"),u);executeAction(c("Mk  "),d,DialogModes.NO);so.activeLayer.name=name}
  // ชั้นปรับแสงอยู่ในช่องรูป เหนือรูป → สีตัวหนังสือไม่เพี้ยน และดับเบิลคลิกแก้ต่อได้
- function tone(so,th){if(!$.global.ISG_LIVE_TONE){var ph=photoOf(so);if(!ph)return;var bk=ph.duplicate();bk.name=ORIG;bk.move(ph,ElementPlacement.PLACEAFTER);bk.visible=false;ph.visible=true;so.activeLayer=ph}var i,k,flat=true,ch=[["Rd  ",th.curves.r],["Grn ",th.curves.g],["Bl  ",th.curves.b]],L=new ActionList(),d=new ActionDescriptor();
+ function tone(so,th){if(!$.global.ISG_LIVE_TONE){var ph=photoOf(so);if(!ph)return;var bk=ph.duplicate();bk.name=ORIG;bk.move(ph,ElementPlacement.PLACEAFTER);bk.visible=false;ph.visible=true;so.activeLayer=ph}var P=toneParts(th);for(var i=0;i<P.length;i++)adj(so,P[i].kind,P[i].body,P[i].name)}
+ // ค่าของชั้นปรับ Curves + Hue/Saturation (ใช้ทั้งในช่องรูป และโทนทั้งภาพใน isgTone ของ host.jsx)
+ function toneParts(th){var out=[],i,k,flat=true,ch=[["Rd  ",th.curves.r],["Grn ",th.curves.g],["Bl  ",th.curves.b]],L=new ActionList(),d=new ActionDescriptor();
   for(k=0;k<3;k++){var a=new ActionDescriptor(),r=new ActionReference(),P=new ActionList();r.putEnumerated(c("Chnl"),c("Chnl"),c(ch[k][0]));a.putReference(c("Chnl"),r);for(i=0;i<ch[k][1].length;i++){var p=new ActionDescriptor(),v=ch[k][1][i];if(v[0]!==v[1])flat=false;p.putDouble(c("Hrzn"),v[0]);p.putDouble(c("Vrtc"),v[1]);P.putObject(c("Pnt "),p)}a.putList(c("Crv "),P);L.putObject(c("CrvA"),a)}
-  if(!flat){d.putEnumerated(s("presetKind"),s("presetKindType"),s("presetKindCustom"));d.putList(c("Adjs"),L);adj(so,"Crvs",d,TONE)}
-  if(th.sat){var n=th.sat<0?th.sat*1.8:(1-1/(1+th.sat/50*0.8))*100,h=new ActionDescriptor(),hl=new ActionList(),e=new ActionDescriptor();h.putBoolean(c("Clrz"),false);e.putInteger(c("H   "),0);e.putInteger(c("Strt"),Math.round(n));e.putInteger(c("Lght"),0);hl.putObject(c("Hst2"),e);h.putList(c("Adjs"),hl);adj(so,"HStr",h,SATN)}}
+  if(!flat){d.putEnumerated(s("presetKind"),s("presetKindType"),s("presetKindCustom"));d.putList(c("Adjs"),L);out.push({kind:"Crvs",body:d,name:TONE})}
+  if(th.sat){var n=th.sat<0?th.sat*1.8:(1-1/(1+th.sat/50*0.8))*100,h=new ActionDescriptor(),hl=new ActionList(),e=new ActionDescriptor();h.putBoolean(c("Clrz"),false);e.putInteger(c("H   "),0);e.putInteger(c("Strt"),Math.round(n));e.putInteger(c("Lght"),0);hl.putObject(c("Hst2"),e);h.putList(c("Adjs"),hl);out.push({kind:"HStr",body:h,name:SATN})}return out}
  // ต้องตรงกับ sceneInk ใน lib/studio-themes.ts
  function inkOf(h){var k=col(h).rgb;return 0.299*k.red+0.587*k.green+0.114*k.blue>140?"#8e1016":"#f7ddb0"}
  function setColor(doc,ls,h){for(var i=0;i<ls.length;i++){var l=ls[i];if(l.kind===LayerKind.TEXT){l.textItem.color=col(h);continue}doc.activeLayer=l;var r=new ActionReference(),d=new ActionDescriptor(),t=new ActionDescriptor();
@@ -512,10 +514,12 @@ var TP=(function(){
   var z=w.add("panel",undefined,"3. สีหลัก (รหัสสี)");z.orientation="row";var hx=z.add("edittext",undefined,r.color||"#4a12ff");hx.preferredSize.width=100;z.add("statictext",undefined,"เช่น #4a12ff ม่วง · #1e6fe0 ฟ้า · #c8102e แดง");
   var ck=w.add("checkbox",undefined,"บันทึก JPG ให้เลยหลังใส่รูป");ck.value=true;var a=w.add("group");a.alignment="right";a.add("button",undefined,"ยกเลิก",{name:"cancel"});a.add("button",undefined,"ใส่ลงแบบ",{name:"ok"});
   return {win:w,read:function(){var t=[];for(var i=0;i<ed.length;i++)t.push(ed[i].text.replace(/ ?\/ ?/g,"\r"));return {files:files,texts:t,color:hx.text,jpg:ck.value}}}}
+ // ฟอนต์/ระยะตัวอักษรที่ตั้งเองต่อคำ (ชนะฟอนต์ของธีม) · ต้องใส่พร้อมคำ เพราะกติกาย่อ/ขยายดูความกว้างหลังเปลี่ยนฟอนต์
+ function ownFx(n,lk,f,no){var x=lk&&lk.hasOwnProperty(n)?lk[n]:null;if(!x||(!x.font&&x.track===undefined))return f;var o={ps:f?f.ps:null,track:x.track===undefined?(f?f.track:0):x.track*10};if(x.font){var ps=findFont(x.font);if(ps)o.ps=ps;else no.push("เครื่องนี้ไม่มีฟอนต์ "+x.font.family+" (ใช้ฟอนต์เดิมแทน)")}return o}
  function apply(doc,r,v){var k,i,th=v.theme||null,fx={},no=[],l,role,isHex=/^#?[0-9a-f]{6}$/i;
   if(th)for(k in {head:1,script:1}){var ps=findFont(th[k]);if(ps)fx[k]={ps:ps,track:k==="head"?(th.spacing||0)*10:0};else no.push("เครื่องนี้ไม่มีฟอนต์ของธีม: "+th[k].family+" (ใช้ฟอนต์ของแบบแทน)")}
   var mx=0;for(i=0;i<r.texts.length;i++)if(leftHead(r.texts[i])){var hb=B(r.texts[i]);mx=Math.max(mx,hb[2]-hb[0])}
-  for(i=0;i<r.texts.length;i++){l=r.texts[i];var of="";try{of=l.textItem.font}catch(e){}role=th?fontRole(l.name,of):null;setText(l,v.texts?v.texts[i]:undefined,role?fx[role]:null,mx&&leftHead(l)?mx:0)}
+  for(i=0;i<r.texts.length;i++){l=r.texts[i];var of="";try{of=l.textItem.font}catch(e){}role=th?fontRole(l.name,of):null;setText(l,v.texts?v.texts[i]:undefined,ownFx(l.name,v.look,role?fx[role]:null,no),mx&&leftHead(l)?mx:0)}
   if(th){var g={second:[],mid:[],main:[]},all=r.main.slice(0);for(i=0;i<r.texts.length;i++)if(colorRole(r.texts[i].name)==="mid")all.push(r.texts[i]);for(i=0;i<all.length;i++){role=colorRole(all[i].name);if(role)g[role].push(all[i])}
    setColor(doc,g.main,isHex.test(v.color||"")?v.color:th.colors.main);setColor(doc,g.second,th.colors.second);setColor(doc,g.mid,th.colors.mid);if(r.ink.length)setColor(doc,r.ink,inkOf(isHex.test(v.color||"")?v.color:th.colors.main))}
   else if(v.color&&isHex.test(v.color)&&(!r.color||v.color.replace("#","").toLowerCase()!==r.color.replace("#","").toLowerCase())){setColor(doc,r.main,v.color);if(r.ink.length)setColor(doc,r.ink,inkOf(v.color))}
@@ -523,12 +527,12 @@ var TP=(function(){
   return no}
  // ใส่ตามชื่อเลเยอร์ (แผง ISG Studio / คิวจากเว็บ): words = { "<ชื่อเลเยอร์>": "คำ" }
  function applyNamed(doc,r,v){var i,k,w=[],no=[];for(i=0;i<r.texts.length;i++){w.push(undefined);if(v.words&&v.words.hasOwnProperty(r.texts[i].name))w[i]=v.words[r.texts[i].name]}
-  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme,cuts:v.cuts}))}
- return {putCut:putCut,motion:motion,check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
+  for(k in v.files)if(!r.slots[k])no.push("ไม่มีช่องรูป "+k);return no.concat(apply(doc,r,{texts:w,color:v.color,files:v.files,theme:v.theme,cuts:v.cuts,look:v.look}))}
+ return {toneParts:toneParts,putCut:putCut,motion:motion,check:function(doc,layer){app.activeDocument=doc;doc.activeLayer=layer;executeAction(s("placedLayerEditContents"),new ActionDescriptor(),DialogModes.NO);var so=app.activeDocument,w;try{w=binsOfSlot(so)}finally{so.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc}return diff(w,binsOfLayer(doc,layer))},putPhoto:putPhoto,applyNamed:applyNamed,scan:scan,fonts:fonts,fill:fill,build:build,apply:apply,jpg:jpg}})();
 /** ตัวหนังสือแต่ง (PNG พื้นใสจากเว็บ) แทนหัวเรื่อง: วางเหนือหัวเรื่องบนสุด (หรือหน้าสุด) ตามสัดส่วนที่เว็บคำนวณ แล้วซ่อนคำเดิมไว้ (ไม่ลบ)
     l = { path, name, rect: {x,y,w,h} 0–1 ของแผ่น, front, hide: [ชื่อเลเยอร์] } · คืนข้อความเตือน หรือ null */
 /** ขอบรอบเลเยอร์ (ใช้กับตัวหนังสือแต่งที่จมกับพื้น) — เป็นสไตล์เลเยอร์ ปรับหรือปิดทีหลังได้ */
-function isgStroke(doc, layer, size, hex) {
+function isgEdge(doc, layer, size, hex) {
   doc.activeLayer = layer;
   var d = new ActionDescriptor(), r = new ActionReference(), fx = new ActionDescriptor(), s = new ActionDescriptor(), c = new ActionDescriptor();
   r.putProperty(cid("Prpr"), cid("Lefx")); r.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), r);
@@ -549,9 +553,128 @@ function isgLettering(doc, texts, l) {
   if (l.front) art.move(doc, ElementPlacement.PLACEATBEGINNING); else art.move(top, ElementPlacement.PLACEBEFORE);
   isgFit(art, r.x * W, r.y * H, r.w * W, r.h * H, "contain", false);
   art.name = "ตัวหนังสือแต่ง · " + l.name;
-  if (l.edge) isgStroke(doc, art, l.edge.size * Math.min(W, H), l.edge.color);
+  if (l.edge) isgEdge(doc, art, l.edge.size * Math.min(W, H), l.edge.color);
   for (i = 0; i < hide.length; i++) hide[i].visible = false;
   return null;
+}
+/** หน้าตาคำที่ตั้งบนเว็บ (ขนาด หนา เอียง สี ขอบ เงา ตำแหน่ง หมุน) — กติกาเดียวกับ drawText ใน preview-render.ts
+    ฟอนต์และระยะตัวอักษรใส่ไปแล้วใน TP.applyNamed · was = กรอบเดิมของแบบก่อนเปลี่ยนคำ (เรียงตรงกับ texts) */
+function isgLook(doc, texts, was, look) {
+  var W = px(doc.width), H = px(doc.height), warn = [];
+  for (var i = 0; i < texts.length; i++) {
+    var l = texts[i], k = look.hasOwnProperty(l.name) ? look[l.name] : null, vis = l.visible;
+    if (!k) continue;
+    if (k.hide) { l.visible = false; continue; } /* ลบคำนี้บนเว็บ = ปิดตาเลเยอร์ เปิดกลับใน Photoshop ได้ */
+    try {
+      doc.activeLayer = l; /* เลือกเลเยอร์ที่ซ่อนอยู่ = Photoshop เปิดตาให้เอง จึงคืนค่าตอนจบ */
+      var t = l.textItem, a = was[i], just = Justification.LEFT, b;
+      try { just = t.justification; } catch (e0) { }
+      if (k.color) t.color = isgColor(k.color);
+      if (k.bold !== undefined) t.fauxBold = k.bold;
+      if (k.italic !== undefined) t.fauxItalic = k.italic;
+      if (k.underline !== undefined) t.underline = k.underline ? UnderlineType.UNDERLINELEFT : UnderlineType.UNDERLINEOFF;
+      if (k.leading !== undefined && k.leading !== 100) {
+        var auto = true, base = 0;
+        try { auto = t.useAutoLeading; } catch (e1) { }
+        base = auto ? px(t.size) * 1.2 : px(t.leading);
+        t.useAutoLeading = false; t.leading = new UnitValue(base * k.leading / 100, "px");
+      }
+      if (k.align) {
+        just = k.align === "center" ? Justification.CENTER : (k.align === "right" ? Justification.RIGHT : Justification.LEFT);
+        t.justification = just; b = isgBox(l);
+        l.translate(k.align === "left" ? a[0] - b[0] : (k.align === "right" ? a[2] - b[2] : (a[0] + a[2] - b[0] - b[2]) / 2), 0);
+      }
+      if (k.size && k.size !== 100) l.resize(k.size, k.size, just === Justification.CENTER ? AnchorPosition.MIDDLECENTER : (just === Justification.RIGHT ? AnchorPosition.MIDDLERIGHT : AnchorPosition.MIDDLELEFT));
+      if (k.x || k.y) l.translate((k.x || 0) * W, (k.y || 0) * H);
+      if (k.rot) l.rotate(k.rot, AnchorPosition.MIDDLECENTER);
+      if (k.opacity !== undefined && k.opacity < 100) l.opacity = l.opacity * k.opacity / 100;
+      isgLookFx(l, k, W);
+    } catch (e) { warn.push("ตั้งหน้าตา " + l.name.replace("[ข้อความ] ", "") + " ไม่ครบ: " + e.message); }
+    l.visible = vis;
+  }
+  return warn;
+}
+function isgBox(l) { var b = l.bounds; return [px(b[0]), px(b[1]), px(b[2]), px(b[3])]; }
+/** ขอบ + เงาของคำ: ต่อจากสไตล์เดิมของเลเยอร์ (ตั้งใหม่ทั้งก้อนแล้วสไตล์เดิมหาย) · คำแบบเส้นโปร่งเปลี่ยนสีที่เส้น */
+function isgLookFx(l, k, W) {
+  var hollow = l.fillOpacity < 5, edge = k.stroke !== undefined || k.strokeColor || (hollow && k.color), sh = k.shadow !== undefined;
+  if (!edge && !sh) return;
+  var g = new ActionReference(); g.putProperty(cid("Prpr"), cid("Lefx")); g.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt"));
+  var got = executeActionGet(g), fx = got.hasKey(cid("Lefx")) ? got.getObjectValue(cid("Lefx")) : null, had = !!fx, s;
+  if (!fx) { fx = new ActionDescriptor(); fx.putUnitDouble(cid("Scl "), cid("#Prc"), 100); }
+  if (edge) {
+    var old = fx.hasKey(cid("FrFX")) ? fx.getObjectValue(cid("FrFX")) : null;
+    if (fx.hasKey(sid("frameFXMulti"))) fx.erase(sid("frameFXMulti"));
+    s = old || new ActionDescriptor();
+    s.putBoolean(cid("enab"), k.stroke === undefined ? true : k.stroke > 0);
+    if (!old) { s.putEnumerated(cid("Styl"), cid("FStl"), cid("OutF")); s.putEnumerated(cid("PntT"), cid("FrFl"), cid("SClr")); s.putEnumerated(cid("Md  "), cid("BlnM"), cid("Nrml")); s.putUnitDouble(cid("Opct"), cid("#Prc"), 100); }
+    if (k.stroke !== undefined || !old) s.putUnitDouble(cid("Sz  "), cid("#Pxl"), Math.max(1, Math.round((k.stroke || 0) / 1000 * W)));
+    var c = k.strokeColor || (hollow && k.color) || (old ? null : "#ffffff");
+    if (c) s.putObject(cid("Clr "), cid("RGBC"), isgRgb(c));
+    if (old || k.stroke > 0) fx.putObject(cid("FrFX"), cid("FrFX"), s);
+  }
+  if (sh) {
+    if (fx.hasKey(sid("dropShadowMulti"))) fx.erase(sid("dropShadowMulti"));
+    s = new ActionDescriptor(); s.putBoolean(cid("enab"), k.shadow > 0); s.putEnumerated(cid("Md  "), cid("BlnM"), cid("Mltp"));
+    s.putObject(cid("Clr "), cid("RGBC"), isgRgb("#000000")); s.putUnitDouble(cid("Opct"), cid("#Prc"), 50);
+    s.putBoolean(cid("uglg"), false); s.putUnitDouble(cid("lagl"), cid("#Ang"), 90);
+    s.putUnitDouble(cid("Dstn"), cid("#Pxl"), Math.round(k.shadow * 0.5 * W / 720)); s.putUnitDouble(cid("Ckmt"), cid("#Pxl"), 0); s.putUnitDouble(cid("blur"), cid("#Pxl"), Math.round(k.shadow * 1.4 * W / 720));
+    if (k.shadow > 0 || fx.hasKey(cid("DrSh"))) fx.putObject(cid("DrSh"), cid("DrSh"), s);
+  }
+  if (!had && !(k.stroke > 0) && !(k.shadow > 0) && !hollow) return;
+  var d = new ActionDescriptor(), r = new ActionReference(); r.putProperty(cid("Prpr"), cid("Lefx")); r.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), r);
+  d.putObject(cid("T   "), cid("Lefx"), fx); executeAction(cid("setd"), d, DialogModes.NO);
+}
+/** โทนของทั้งภาพ: ชั้นปรับ Curves + Hue/Saturation บนสุด (ใต้ "ต้นแบบ…" · ชิ้นส่วนที่อยู่หน้าสุดวางทับทีหลังจึงไม่ถูกย้อม เหมือนบนเว็บ) */
+function isgTone(doc, tone) {
+  var parts = TP.toneParts(tone), ref = null, start = null, i;
+  for (i = 0; i < doc.layers.length; i++) { if (!ref && /^ต้นแบบ/.test(doc.layers[i].name)) ref = doc.layers[i]; else if (!start && doc.layers[i].visible) start = doc.layers[i]; }
+  for (i = 0; i < parts.length; i++) {
+    doc.activeLayer = start;
+    var d = new ActionDescriptor(), r = new ActionReference(), u = new ActionDescriptor(); r.putClass(cid("AdjL")); d.putReference(cid("null"), r);
+    u.putObject(cid("Type"), cid(parts[i].kind), parts[i].body); d.putObject(cid("Usng"), cid("AdjL"), u); executeAction(cid("Mk  "), d, DialogModes.NO);
+    var l = doc.activeLayer; if (l.grouped) l.grouped = false;
+    l.name = parts[i].name.replace("ธีม: ", "ทั้งภาพ: "); start = l;
+  }
+}
+/** ชิ้นส่วนที่วางบนหน้าเว็บ (เรียงหลัง → หน้า) → เลเยอร์แยกชิ้นละ 1 ขยับ/ลบต่อได้
+    e = { path, name, ratio, x, y, w (จุดกลางและความกว้าง เป็นสัดส่วนของแผ่น), rot, opacity, flip, back } · back = ใต้ช่องรูปล่างสุด · กติกาเดียวกับ preview-render.ts */
+function isgElements(doc, list) {
+  var W = px(doc.width), H = px(doc.height), warn = [], low = null, i, prev = null;
+  /* กรอบเต็มของไฟล์ที่วาง รวมขอบใส (layer.bounds ตัดขอบใสทิ้ง ขนาดจะเพี้ยน) */
+  function frame(l) {
+    var r = new ActionReference(); r.putIdentifier(sid("layer"), l.id);
+    var t = executeActionGet(r).getObjectValue(sid("smartObjectMore")).getList(sid("transform")), p = [], q;
+    for (q = 0; q < 8; q++) p.push(t.getDouble(q));
+    return { cx: (p[0] + p[2] + p[4] + p[6]) / 4, cy: (p[1] + p[3] + p[5] + p[7]) / 4, w: Math.sqrt((p[2] - p[0]) * (p[2] - p[0]) + (p[3] - p[1]) * (p[3] - p[1])) };
+  }
+  function find(set) { for (var q = 0; q < set.layers.length; q++) { var l = set.layers[q]; if (l.typename === "LayerSet") find(l); else if (/^\[รูป \d\]/.test(l.name)) low = l; } }
+  find(doc);
+  /* รูปที่ตัดอยู่ในกรอบ (clipping) → วางใต้กรอบ ไม่ใช่แทรกกลาง */
+  if (low && low.grouped) { var sibs = low.parent.layers, on = false; for (i = 0; i < sibs.length; i++) { if (sibs[i].id === low.id) on = true; else if (on && !sibs[i].grouped) { low = sibs[i]; break; } } }
+  /* ⚠️ เลือกเลเยอร์ที่ซ่อนอยู่ = Photoshop เปิดตาให้เอง (รูปต้นแบบโผล่มาบังทั้งหน้า) → เริ่มจากเลเยอร์ที่เห็นอยู่ · รูปต้นแบบอยู่บนสุดเสมอ */
+  var ref = null, start = null;
+  for (i = 0; i < doc.layers.length; i++) { if (!ref && /^ต้นแบบ/.test(doc.layers[i].name)) ref = doc.layers[i]; else if (!start && doc.layers[i].visible) start = doc.layers[i]; }
+  for (i = 0; i < list.length; i++) {
+    var e = list[i], lay = null;
+    try {
+      if (start) doc.activeLayer = start;
+      lay = isgPlace(doc, e.path);
+      if (lay.grouped) lay.grouped = false;
+      if (e.back && low) { if (prev) lay.move(prev, ElementPlacement.PLACEBEFORE); else lay.move(low, ElementPlacement.PLACEAFTER); prev = lay; }
+      else if (ref) lay.move(ref, ElementPlacement.PLACEAFTER);
+      else lay.move(doc, ElementPlacement.PLACEATBEGINNING);
+      if (lay.grouped) lay.grouped = false;
+      var k = (e.w * W * 100) / frame(lay).w, kx = k;
+      if (e.flip) kx = -k;
+      lay.resize(kx, k, AnchorPosition.MIDDLECENTER);
+      if (e.rot) lay.rotate(e.rot, AnchorPosition.MIDDLECENTER);
+      var c = frame(lay); lay.translate(e.x * W - c.cx, e.y * H - c.cy);
+      if (e.opacity < 100) lay.opacity = e.opacity;
+      lay.name = "ชิ้นส่วน · " + e.name;
+    } catch (x) { warn.push("วาง " + e.name + " ไม่ได้"); try { if (lay) lay.remove(); } catch (y) { } if (prev === lay) prev = null; }
+  }
+  return warn;
 }
 /** เปิด PSD เทมเพลต (สำเนาในเครื่อง) → ใส่รูป/คำ/สี → บันทึกเป็นไฟล์งานใหม่ ค้างเปิดไว้ให้แก้ต่อ
     job = { words: { "<ชื่อเลเยอร์>": "คำ" }, color: "#rrggbb" | null, theme: ค่าธีมจากเว็บ | null } · files = { "1": path } */
@@ -568,8 +691,13 @@ function isgTemplate(tplPath, job, files, outPath) {
     var r = TP.scan(doc), n = 0, k;
     for (k in r.slots) n++;
     if (!n) throw new Error("ไฟล์นี้ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])");
-    var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files }), missing = TP.fonts(r);
+    var look = job.look || null, was = [], i;
+    for (i = 0; i < r.texts.length; i++) was.push(isgBox(r.texts[i]));
+    var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files, look: look ? look.texts : null }), missing = TP.fonts(r);
+    if (look) warn = warn.concat(isgLook(doc, r.texts, was, look.texts));
     if (job.lettering) { var lw = isgLettering(doc, r.texts, job.lettering); if (lw) warn.push(lw); }
+    if (look && look.tone) isgTone(doc, look.tone);
+    if (job.elements && job.elements.length) warn = warn.concat(isgElements(doc, job.elements));
     app.activeDocument = doc; doc.save();
     return isgJson({ ok: true, path: doc.fullName.fsName, missing: missing, warnings: warn, slots: n });
   } catch (e) {

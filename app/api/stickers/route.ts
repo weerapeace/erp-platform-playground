@@ -1,6 +1,6 @@
 /**
  * คลังสติกเกอร์กลาง (lib/stickers · components/sticker-library)
- * GET  /api/stickers?q=&kind=&category=&origin=&brand=&offset=&limit=&trash=1 → { data, total, counts, ready }   สิทธิ์ assets.view
+ * GET  /api/stickers?q=&kind=&category=&origin=&brand=&offset=&limit=&trash=1 → { data, total, counts, categories, ready }   สิทธิ์ assets.view
  * POST (form) file=PNG/WEBP/JPG ภาพนิ่ง · vector=SVG? · lottie=JSON? · name · name_en · category · brand_id · origin · origin_page · force=1
  *      ไฟล์ซ้ำ (เนื้อหาเดียวกัน) และไม่ได้ส่ง force → { duplicate: StickerRow | null, library_asset } ไม่เพิ่มให้ ให้หน้าจอถามก่อน   สิทธิ์ assets.upload
  * POST (json) { asset_id, … } → ทำไฟล์ที่อยู่ในคลังแล้วให้เป็นสติกเกอร์ (ไม่อัปซ้ำ)
@@ -41,8 +41,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const all = await loadStickers(supabaseAdmin(), { trash: sp.get("trash") === "1" });
     const g = (k: string) => sp.get(k) ?? "";
-    const { rows, counts } = filterStickers(all, { q: g("q").slice(0, 100), kind: g("kind"), category: g("category"), origin: g("origin"), brand: g("brand") });
-    return NextResponse.json({ data: rows.slice(offset, offset + limit), total: rows.length, counts, ready: true, error: null });
+    const { rows, counts, categories } = filterStickers(all, { q: g("q").slice(0, 100), kind: g("kind"), category: g("category"), origin: g("origin"), brand: g("brand") });
+    return NextResponse.json({ data: rows.slice(offset, offset + limit), total: rows.length, counts, categories, ready: true, error: null });
   } catch (e) {
     if (isMissingTable(e)) return NextResponse.json({ data: [], total: 0, counts: { all: 0, lottie: 0, svg: 0, png: 0 }, ready: false, error: null });
     console.error("[stickers]", e);

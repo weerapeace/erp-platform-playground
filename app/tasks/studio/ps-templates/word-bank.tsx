@@ -4,19 +4,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
+import { AiPriceTag, useAiCostNotice } from "@/components/ai-price-tag";
 import { ERPModal } from "@/components/modal";
 import { Choice } from "@/components/choice";
 import { SaveButton } from "@/components/save-button";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import { SearchableSelect } from "@/components/searchable-select";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import type { TplText } from "@/lib/studio-psd-templates";
-import { WORD_GROUPS, WORD_LANGS, applyWords, nextDouble, wordTitle, type WordGroup, type WordLang, type WordSet } from "@/lib/studio-tpl-words";
+import { WORDS_AI_COUNT, WORDS_AI_KEY, SUB_MAX, WORD_GROUPS, WORD_LANGS, applyWords, nextDouble, subWords, wordTitle, type SubWords, type WordGroup, type WordLang, type WordSet } from "@/lib/studio-tpl-words";
 import { studioWrite } from "../use-studio";
 
 const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1 text-sm focus:border-violet-500 focus:outline-none";
 
-export function WordBank({ texts, canEdit, themeWords = [], themeName = "", onApply }: { themeWords?: WordSet[]; themeName?: string; texts: TplText[]; canEdit: boolean; onApply: (words: Record<string, string>, title: string) => void }) {
+const VIOLET = "#7c3aed";
+
+export function WordBank({ texts, canEdit, themeWords = [], themeName = "", ai = false, onApply }: { /** มีปุ่ม AI คิดคำใหม่ (เฉพาะหน้าเทมเพลต) */ ai?: boolean; themeWords?: WordSet[]; themeName?: string; texts: TplText[]; canEdit: boolean; onApply: (words: Record<string, string>, title: string) => void }) {
   const t = useT();
   const [list, setList] = useState<WordSet[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +29,8 @@ export function WordBank({ texts, canEdit, themeWords = [], themeName = "", onAp
   const [lang, setLang] = useState<WordLang>("th");
   const [last, setLast] = useState<string | null>(null);
   const [edit, setEdit] = useState(false);
+  const toast = useToast(), aiCost = useAiCostNotice(WORDS_AI_KEY);
+  const [fresh, setFresh] = useState<WordSet[]>([]), [extra, setExtra] = useState(""), [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(async () => {
     setError(null);
     try { const r = await apiFetch("/api/studio/psd-words"), j = await r.json(); if (!r.ok || j.error) throw new Error(j.error); setList(j.data); }
@@ -39,11 +45,40 @@ export function WordBank({ texts, canEdit, themeWords = [], themeName = "", onAp
   // สลับภาษา: ถ้าใช้สำนวนไหนอยู่ เปลี่ยนทั้งชุดเป็นคำเดียวกันของภาษานั้นเลย (จับคู่ด้วยอักษรจีน)
   const swap = (k: WordLang) => { setLang(k); const from = list?.find((w) => w.id === last), to = from?.zh ? list?.find((w) => w.group === from.group && w.lang === k && w.zh === from.zh) : null; if (to) applySet(to); };
 
+  const want: WordGroup = group === "theme" ? "other" : group;
+  const think = async () => {
+    setBusy("ai");
+    try {
+      const avoid = [...fresh, ...shown].map((w) => wordTitle(w, day));
+      const j = await studioWrite<{ data: WordSet[] }>("/api/studio/psd-words/ai", "POST", { group: want, lang, extra, avoid });
+      setFresh((f) => [...j.data, ...f].slice(0, 30));
+      const msg = t(`AI คิดคำใหม่ให้ ${j.data.length} ชุด`, `AI wrote ${j.data.length} new sets`);
+      if (!(await aiCost.notify(1, msg))) toast.success(msg);
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  };
+  // อ่านคลังล่าสุดก่อนเก็บเสมอ กันทับคำที่เพื่อนเพิ่งเพิ่ม
+  const store = async (f: (l: WordSet[]) => WordSet[]) => { const r = await apiFetch("/api/studio/psd-words"), j = await r.json(); if (!r.ok || j.error) throw new Error(j.error); setList((await studioWrite<{ data: WordSet[] }>("/api/studio/psd-words", "PUT", { words: f(j.data) })).data); };
+  const keep = async (w: WordSet) => {
+    setBusy(w.id);
+    try { await store((l) => [...l.filter((x) => x.id !== w.id), w]); toast.undo(t("เก็บเข้าคลังคำแล้ว ทีมหยิบใช้ได้เลย", "Saved to the word bank for the whole team"), () => store((l) => l.filter((x) => x.id !== w.id)).catch((e) => toast.error((e as Error).message))); }
+    catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  };
+  const aiShown = fresh.filter((w) => w.group === want && (!w.lang || w.lang === lang));
+  const cards = (rows: WordSet[], isNew: boolean) => <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">{rows.map((w) => { const on = last === w.id, kept = isNew && !!list?.some((x) => x.id === w.id), f = (x: string) => x.replace(/\{d\}/g, String(day)); return (
+    <div key={w.id} className={`flex flex-col overflow-hidden rounded-lg border bg-white ${on ? "border-violet-600 ring-2 ring-violet-600" : "border-slate-200 hover:border-violet-400"}`}>
+      <button type="button" aria-pressed={on} onClick={() => applySet(w)} title={t("กดเพื่อใส่บนภาพ", "Press to put it on the picture")} className="flex min-h-24 flex-1 flex-col items-center justify-center px-1.5 py-2 text-center text-slate-800">
+        <span className="max-w-full break-words text-[17px] font-bold leading-5">{f(w.top)}</span>
+        {w.mid && <span className="text-[14px] italic leading-5 text-violet-700">{f(w.mid)}</span>}
+        <span className="max-w-full break-words text-[17px] font-bold leading-5">{f(w.bottom)}</span>
+        {w.line && <span className="line-clamp-2 pt-1 text-[10px] leading-3 text-slate-500">{f(w.line)}</span>}
+      </button>
+      {isNew && <button type="button" disabled={kept || !!busy} onClick={() => void keep(w)} className="border-t border-slate-100 py-1 text-[12px] text-violet-700 hover:bg-violet-50 disabled:text-slate-400">{kept ? t("เก็บแล้ว", "Saved") : busy === w.id ? t("กำลังเก็บ…", "Saving…") : <><Icon name="star" /> {t("เก็บเข้าคลัง", "Save to bank")}</>}</button>}
+    </div>); })}</div>;
+
   return (
     <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/50 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[13px] font-medium text-slate-700">{t("คลังคำ", "Word bank")}</span>
-        <div className="w-52"><SearchableSelect value={group} onChange={(v) => v && setGroup(v as WordGroup | "theme")} options={[...(has ? [{ value: "theme", label: t(`คำของธีม ${themeName}`, `Theme: ${themeName}`) }] : []), ...WORD_GROUPS.map((g) => ({ value: g.key as string, label: t(g.th, g.en) }))]} /></div>
         {group === "double" && (
           <select aria-label={t("รอบ", "Date")} value={day} onChange={(e) => setDay(Number(e.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">
             {Array.from({ length: 12 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}.{d}</option>)}
@@ -51,13 +86,18 @@ export function WordBank({ texts, canEdit, themeWords = [], themeName = "", onAp
         )}
         {canEdit && list && <button type="button" onClick={() => setEdit(true)} className="ml-auto text-[12px] text-slate-500 hover:text-violet-700"><Icon name="edit" /> {t("แก้คลังคำ", "Edit words")}</button>}
       </div>
+      <ScrollTabs variant="tiles" ariaLabel={t("ประเภทคำ", "Kind of words")} activeKey={group} onChange={(k) => setGroup(k as WordGroup | "theme")}
+        items={[...(has ? [{ key: "theme", icon: "i:palette", label: t("ของธีม", "Theme"), title: t(`คำของธีม ${themeName}`, `Theme: ${themeName}`), color: VIOLET }] : []), ...WORD_GROUPS.map((g) => ({ key: g.key as string, icon: g.icon, label: t(g.short, g.short_en), title: t(g.th, g.en), color: VIOLET }))]} />
       {langs && <Choice use="one" value={lang} onChange={(k) => swap(k as WordLang)} options={WORD_LANGS.map((l) => ({ key: l.key, label: t(l.th, l.en) }))} />}
       {error ? <p className="text-[12px] text-rose-600">{error} <button type="button" className="underline" onClick={() => void load()}>{t("ลองใหม่", "Retry")}</button></p>
         : !list ? <p className="text-[12px] text-slate-400">{t("กำลังโหลด…", "Loading…")}</p>
         : !shown.length ? <p className="text-[12px] text-slate-500">{t("หมวดนี้ยังไม่มีคำ กด \"แก้คลังคำ\" เพื่อเพิ่ม", "No words here yet. Press \"Edit words\" to add some.")}</p>
-        : <div className="flex flex-wrap gap-1.5">{shown.map((w) => (
-            <button key={w.id} type="button" onClick={() => applySet(w)} title={w.line.replace(/\{d\}/g, String(day))} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[13px] text-slate-700 hover:border-violet-500 hover:text-violet-700">{wordTitle(w, day)}</button>
-          ))}</div>}
+        : cards(shown, false)}
+      {ai && canEdit && list && <div className="space-y-2 border-t border-violet-200 pt-2">
+        <input className={IN} maxLength={120} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder={t("อยากได้แนวไหน (ไม่ใส่ก็ได้) เช่น สนุก วัยรุ่น", "What mood? (optional) such as fun, young")} aria-label={t("แนวคำที่อยากได้", "Mood of the words")} />
+        <div className="flex items-center gap-1.5"><button type="button" disabled={!!busy} onClick={() => void think()} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40"><Icon name="sparkles" /> {busy === "ai" ? t("กำลังคิด…", "Thinking…") : t(`AI คิดคำใหม่ ${WORDS_AI_COUNT} ชุด`, `AI: ${WORDS_AI_COUNT} new sets`)}</button><AiPriceTag k="ai.studio_words" place="bank" /></div>
+        {aiShown.length > 0 && <><div className="text-[12px] text-slate-500">{t("AI เพิ่งคิด · กดเก็บชุดที่ชอบไว้ให้ทีมใช้ซ้ำ", "Fresh from AI. Save the ones you like for the team")}</div>{cards(aiShown, true)}</>}
+      </div>}
       {edit && list && <WordEditor list={list} group={group === "theme" ? "other" : group} onClose={() => setEdit(false)} onSaved={setList} />}
     </div>
   );
@@ -96,6 +136,8 @@ function WordEditor({ list, group, onClose, onSaved }: { list: WordSet[]; group:
   );
 }
 
+/** คำประกอบ: ไม่กรอก = ใช้คำตั้งต้นของหมวด (โชว์จาง ๆ ในช่อง) */
+const SUB_FIELDS: { key: keyof SubWords; th: string; en: string }[] = [{ key: "tag", th: "คำโปรย", en: "Tagline" }, { key: "th", th: "คำโปรยไทย", en: "Thai tagline" }, { key: "left", th: "มุมซ้าย", en: "Left corner" }, { key: "right", th: "มุมขวา", en: "Right corner" }];
 /** ช่องแก้ 1 สำนวน (คลังคำ · คำประจำธีม) · narrow = แผงแคบ */
 export function WordRow({ w, narrow = false, onChange, onDelete }: { w: WordSet; narrow?: boolean; onChange: (p: Partial<WordSet>) => void; onDelete: () => void }) {
   const t = useT();
@@ -110,6 +152,9 @@ export function WordRow({ w, narrow = false, onChange, onDelete }: { w: WordSet;
         <label>{t("ภาษา", "Language")}<select className={IN} value={w.lang} onChange={(e) => onChange({ lang: e.target.value as WordLang })}>{WORD_LANGS.map((l) => <option key={l.key} value={l.key}>{t(l.th, l.en)}</option>)}</select></label>
         <label>{t("อักษรจีน 4 ตัว", "4 Chinese characters")}<input className={IN} maxLength={8} value={w.zh ?? ""} onChange={(e) => onChange({ zh: e.target.value })} /></label>
       </div>}
+      <div className={`col-span-2 grid grid-cols-2 gap-2 md:col-span-full md:order-last ${narrow ? "" : "md:grid-cols-4"}`}>
+        {SUB_FIELDS.map((f) => <label key={f.key}>{t(f.th, f.en)}<input className={IN} maxLength={SUB_MAX[f.key]} value={w.sub?.[f.key] ?? ""} placeholder={subWords({ ...w, sub: undefined })[f.key]} onChange={(e) => onChange({ sub: { ...w.sub, [f.key]: e.target.value } })} /></label>)}
+      </div>
       <button type="button" aria-label={t("ลบ", "Delete")} title={t("ลบสำนวนนี้", "Delete this phrase")} className="h-8 justify-self-end px-2 text-rose-600" onClick={onDelete}><Icon name="trash" /></button>
     </div>
   );

@@ -8,6 +8,7 @@
  *   - พื้นหลัง fixed หลังเนื้อหา: วิดีโอ (R2 ผ่าน erp-img) หรือภาพนิ่ง + ม่านความมืดตามที่ตั้ง · แสงเรืองตามเมาส์อยู่บนสุดทับทุกอย่าง (กดทะลุได้)
  *   - มือถือ / ปิดแอนิเมชัน / ประหยัดเน็ต → ภาพนิ่ง ไม่เล่นวิดีโอ · สลับไปแท็บอื่น = หยุดวิดีโอ
  *   ค่าของคน = หน้าตาของฉัน ส่วน "pandora" (ย้อนกลับได้จากแจ้งผลมุมจอ · คืนค่าได้ในแผง)
+ *   หน้าที่ look = "graphite" (Creative Studio) ไม่ใช้ตัวนี้ → GraphiteLayer
  * วางที่: ThemeApplier (ทุกเชลล์) — หน้าไม่ต้องแก้อะไร
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -49,7 +50,7 @@ export function PandoraLayer() {
     return () => { delete root.dataset.erpDark; delete root.dataset.pdHover; };
   }, [st.on, st.hover, motion]);
 
-  if (!page) return null;
+  if (page?.look !== "pandora") return null;
   const toggle = () => save(setSectionField(me, PANDORA_SECTION_ID, "on", !st.on),
     st.on ? t("ปิดโหมดแพนดอร่าแล้ว", "Pandora mode off") : t("เปิดโหมดแพนดอร่าแล้ว", "Pandora mode on"));
 

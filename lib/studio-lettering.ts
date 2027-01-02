@@ -155,7 +155,7 @@ export type JobLettering = { id: string; key: string; label: string; width: numb
 const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 export function cleanAdjust(v: unknown): LetteringAdjust {
   const a = (v ?? {}) as Record<string, unknown>;
-  return { size: Math.round(n(a.size, 30, 400, 100)), x: Math.round(n(a.x, -100, 100, 0)), y: Math.round(n(a.y, -100, 100, 0)), front: a.front === true, edge: a.edge === "light" || a.edge === "dark" ? a.edge : null };
+  return { size: Math.round(n(a.size, 30, 400, 100)), x: Math.round(n(a.x, -100, 100, 0) * 10) / 10, y: Math.round(n(a.y, -100, 100, 0) * 10) / 10, front: a.front === true, edge: a.edge === "light" || a.edge === "dark" ? a.edge : null };
 }
 /** ค่าที่หน้าเว็บส่งมากับงาน · null = ไม่ใช้ตัวหนังสือแต่ง · false = ข้อมูลผิด (ที่อยู่ไฟล์ไม่รับจากเบราว์เซอร์ — เซิร์ฟเวอร์หาจาก id เอง) */
 export function cleanJobLettering(v: unknown): { id: string; adjust: LetteringAdjust; rect: Rect01 } | null | false {

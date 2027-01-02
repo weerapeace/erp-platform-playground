@@ -2,7 +2,7 @@
 
 /** 🎞 ใช้เทมเพลตอัลบั้ม: แถบยาวต่อแผ่น → โยนรูปทั้งชุด (ตัดพื้นให้เอง) → สลับ/ปรับเบลอ → คำ → สี → ส่งไป Photoshop */
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -10,7 +10,6 @@ import { Choice } from "@/components/choice";
 import { AssetPicker } from "@/components/asset-picker";
 import { SkuPicker } from "@/components/pickers";
 import { RangeInput } from "@/components/range-input";
-import { ListDetailBody, ListDetailFooter } from "@/components/list-detail-layout";
 import { ImageDropBox, resizeAndCap, useUploadResize } from "@/components/upload-resize";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { apiFetch } from "@/lib/api";
@@ -22,10 +21,14 @@ import type { StudioTheme } from "@/lib/studio-themes";
 import type { Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
 import { AlbumStrip } from "./album-strip";
+import { EditorShell } from "./editor-shell";
+import { useEditorDraft, useEditorKeys } from "./use-editor-draft";
 import { LetteringSection } from "./lettering-section";
 import { lookOf, rectFor } from "./size-look";
-import { adjustFor, BTN, ColorPick, DetailHead, IN, JobFields, TextBox, ThemePick, newDraft, useDraftTheme, type Draft } from "./detail-parts";
+import { adjustFor, BTN, ColorPick, DetailHead, JobFields, ThemePick, WORD_LINES, WordLine, newDraft, useDraftTheme, type Draft } from "./detail-parts";
 import { cutOut, hasAlpha } from "./cut-photo";
+import { bakePhotos, useFxArt } from "./fx-art";
+import { FxSection } from "./fx-section";
 import { loadDoc } from "./template-preview";
 import type { TplCan } from "./use-ps-templates";
 import { WordBank } from "./word-bank";
@@ -33,19 +36,22 @@ import { WordBank } from "./word-bank";
 const AlbumPost = dynamic(() => import("./album-post").then((m) => m.AlbumPost), { ssr: false });
 const TOOL = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
-export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
-  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
-  onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
+export function AlbumDetail({ tpl, draft, onDraft, bar, can, projects, themes, onBack, onSent, onLesson, onEdit, onApprove, onUnpublish, onDelete }: {
+  tpl: PsdTemplate; draft: Draft; onDraft: (d: Draft) => void; /** เมนูดราฟต์ย่อย */ bar: ReactNode; can: TplCan; projects: StudioListRow[]; themes: StudioTheme[];
+  onBack: () => void; onSent: () => void; onLesson: () => void; onEdit: () => void; onApprove: () => void; onUnpublish: () => void; onDelete: () => void;
 }) {
   const t = useT();
   const toast = useToast();
   const phone = !useMediaQuery("(min-width: 768px)");
   const rz = useUploadResize("gift_card", { initial: 2400 });
   const strip = useRef<HTMLCanvasElement>(null);
+  // แถบอัลบั้มสูงเท่าที่ช่องกลางมี (เหลือที่ให้แถวเลือกขนาดกับข้อความใต้ภาพ)
+  const [area, setArea] = useState<HTMLDivElement | null>(null), [tall, setTall] = useState(260);
+  useEffect(() => { const e = area; if (!e) return; const ro = new ResizeObserver(() => setTall(Math.round(Math.max(140, Math.min(640, e.clientHeight - 130)) / 20) * 20)); ro.observe(e); return () => ro.disconnect(); }, [area]);
   const size = tpl.sizes.find((s) => s.key === draft.size_key) ?? tpl.sizes[0], types = useMemo(() => size?.pages ?? [], [size]);
   const pages = draft.pages;
   const [activeUid, setActive] = useState(pages[0]?.uid ?? "");
-  const [slot, setSlot] = useState<string | null>(pages[0] ? photoId(pages[0].uid, "1") : null);
+  const [slot, setSlot] = useState<string | null>(null), [tapped, setTapped] = useState(false), [cat, setCat] = useState("photo");
   const [swap, setSwap] = useState(false);
   const [pick, setPick] = useState<"add" | "change" | null>(null);
   const [auto, setAuto] = useState(true);
@@ -55,15 +61,19 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
   const [blurs, setBlurs] = useState<Record<string, number>>({});
   const drag = useRef<string | null>(null);
 
-  // งานอัปโหลด/ตัดพื้นใช้เวลา ผู้ใช้อาจแก้อย่างอื่นไปแล้ว → เขียนทับจากค่าล่าสุดเสมอ
-  const cur = useRef(draft); cur.current = draft;
-  const set = (p: Partial<Draft>) => { const d = { ...cur.current, ...p }; cur.current = d; onDraft(d); };
+  const { cur, set, hist } = useEditorDraft(draft, onDraft);
+  useEditorKeys(hist, (k) => { if (k !== "Escape" || !slot) return false; setSlot(null); setTapped(false); return true; });
   const album = (): Album => ({ pages: cur.current.pages, photos: cur.current.photos, words: cur.current.words });
   const th = useDraftTheme(themes, draft), { theme, themeWords } = th;
   const active = pages.find((p) => p.uid === activeUid) ?? pages[0], at = pages.findIndex((p) => p.uid === active?.uid), type = types.find((x) => x.key === active?.page);
   const slots = slotsOf(pages, types), empty = slots.filter((s) => !draft.photos[s.id]), sel = slot && slots.some((s) => s.id === slot) ? slot : null, photo = sel ? draft.photos[sel] : undefined;
   const slotName = (id: string) => { const [u, n] = id.split(":"), i = pages.findIndex((p) => p.uid === u), sl = types.find((x) => x.key === pages[i]?.page)?.slots.find((s) => s.n === n); return t(`แผ่น ${i + 1} ${sl?.th ?? ""}`, `Page ${i + 1} ${sl?.en ?? ""}`); };
   const baseBlur = (id: string) => { const [u, n] = id.split(":"); return blurs[`${pages.find((p) => p.uid === u)?.page}:${n}`] ?? 0; };
+
+  // รูปที่แต่งไว้ (แผงแต่งรูปกลาง) อบสดให้แถบตัวอย่างใช้ · ช่องไดคัตเผื่อขอบให้เงา/เส้นขอบ
+  const padded = (id: string) => { const [u, n] = id.split(":"); return `${pages.find((p) => p.uid === u)?.page}:${n}` in blurs; }, [plain, setPlain] = useState<string | null>(null);
+  const baked = useFxArt(Object.entries(draft.photos).map(([id, p]) => ({ id, key: p.key, look: p.look, pad: padded(id) })));
+  const artUrls = useMemo(() => Object.fromEntries(Object.entries(baked).flatMap(([id, a]) => (id === plain ? [] : [[id, a.url]]))), [baked, plain]);
 
   // ค่าเบลอตั้งต้นของแต่ละช่อง (มากับไฟล์ตัวอย่าง) → ให้แถบเลื่อนเริ่มตรงกับภาพที่เห็น
   useEffect(() => {
@@ -138,7 +148,7 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
   const fromLibrary = async (list: { key: string; label: string }[]) => { try { await addKeys(list); } finally { setBusy(null); } };
   const tapSlot = (id: string) => {
     if (swap && sel && sel !== id) { undoable(t("สลับรูปแล้ว", "Photos swapped"), { ...album(), photos: swapPhotos(cur.current.photos, sel, id) }); setSwap(false); choose(id); return; }
-    choose(id);
+    choose(id); setTapped(true); setCat("photo");
   };
 
   const send = async () => {
@@ -146,7 +156,10 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
     const dl = coverUid ? draft.lettering : null;
     if (dl && !coverRect) { toast.error(t("หาตำแหน่งหัวเรื่องหน้าปกไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the cover headline position. Try again, or remove the lettering")); return; }
     setBusy("send");
-    const body = { lettering: dl && coverRect ? { id: dl.id, adjust: adjustFor(dl, size.key), rect: coverRect } : null, template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, pages, photos: draft.photos, words: draft.words, color: draft.color, brand_theme_id: th.brandTheme?.id ?? null, festival_id: th.festival?.id ?? null };
+    const failed = t("เก็บรูปที่แต่งไม่สำเร็จ ลองส่งใหม่", "Couldn't save the styled pictures. Please send again");
+    let photos: Record<string, JobPhoto>;
+    try { photos = await bakePhotos(draft.photos, padded, failed); } catch (e) { setBusy(null); toast.error(e instanceof Error && e.message !== "image" ? e.message : failed); return; }
+    const body = { lettering: dl && coverRect ? { id: dl.id, adjust: adjustFor(dl, size.key), rect: coverRect } : null, template_id: tpl.id, size_key: size.key, title: draft.title, project_id: draft.project_id || null, pages, photos, words: draft.words, color: draft.color, brand_theme_id: th.brandTheme?.id ?? null, festival_id: th.festival?.id ?? null };
     try {
       if (draft.jobId) { await studioWrite(`/api/studio/psd-jobs/${draft.jobId}`, "PATCH", { action: "edit", ...body }); toast.success(t("แก้งานแล้ว รออยู่ในคิว Photoshop", "Job updated and waiting for Photoshop")); }
       else {
@@ -157,26 +170,66 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
 
-  if (!size || !types.length || !active || !type) return <ListDetailBody><p className="text-sm text-slate-500">{t("อัลบั้มนี้ยังไม่มีแบบแผ่น", "This album has no page designs yet")}</p></ListDetailBody>;
+  if (!size || !types.length || !active || !type) return <div className="p-4"><button type="button" className={BTN} onClick={onBack}><Icon name="arrow-left" /> {t("เทมเพลต", "Templates")}</button><p className="pt-3 text-sm text-slate-500">{t("อัลบั้มนี้ยังไม่มีแบบแผ่น", "This album has no page designs yet")}</p></div>;
   const texts = type.texts, own = texts.filter((x) => !isSharedText(x.id)), shared = [...new Map(pages.flatMap((p) => types.find((x) => x.key === p.page)?.texts ?? []).filter((x) => isSharedText(x.id)).map((x) => [x.id, x])).values()];
   const setWords = (uid: string, list: TplText[], vals: Record<string, string>) => { const words = { ...cur.current.words }; for (const x of list) { const v = vals[x.id]; if (v === undefined) continue; const k = wordId(uid, x.id); if (!v.trim() || v === x.text) delete words[k]; else words[k] = v; } return words; };
   const field = (x: TplText) => {
     const v = draft.words[wordId(active.uid, x.id)] ?? x.text, on = (val: string) => set({ words: setWords(active.uid, [x], { [x.id]: val }) });
-    return <label key={wordId(active.uid, x.id)} className="min-w-0 text-[12px] text-slate-500">{t(x.label.replace(" (ทุกแผ่น)", ""), x.label_en || x.label)}{x.text.includes("\n") ? <textarea rows={2} className={IN} maxLength={300} defaultValue={v} key={v} onBlur={(e) => on(e.target.value)} /> : <TextBox value={v} onChange={on} />}</label>;
+    return <WordLine key={wordId(active.uid, x.id)} name={t(x.label.replace(" (ทุกแผ่น)", ""), x.label_en || x.label)} value={v} multi={x.text.includes("\n")} onChange={on} />;
   };
   const headPage = pages.find((p) => types.find((x) => x.key === p.page)?.texts.some((x) => /หัวเรื่อง/.test(x.id))), headTexts = types.find((x) => x.key === headPage?.page)?.texts ?? [];
+  // คลังคำลงหน้าปก + ช่องที่ใช้ร่วมกันทุกแผ่น (มุมบน แถบล่าง)
+  const bankTexts = [...headTexts, ...types.flatMap((x) => x.texts).filter((x, i, a) => isSharedText(x.id) && !headTexts.some((h) => h.id === x.id) && a.findIndex((y) => y.id === x.id) === i)];
 
+  const slotBody = sel && <div className="space-y-2 ">
+            <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
+              {photo && <>
+                <button type="button" className={TOOL} disabled={!!busy} onClick={() => { if (photo.raw) { const { raw, ...rest } = photo; set({ photos: { ...cur.current.photos, [sel]: { ...rest, key: raw } } }); } else void cutMany([sel]).finally(() => setBusy(null)); }}><Icon name="scissors" /> {photo.raw ? t("ใช้รูปก่อนตัดพื้น", "Use the uncut photo") : t("ตัดพื้นหลัง", "Remove background")}</button>
+                <button type="button" aria-pressed={swap} className={`${TOOL} ${swap ? "border-violet-500 bg-violet-50 text-violet-700" : ""}`} onClick={() => setSwap((v) => !v)}>{swap ? t("กดช่องที่จะสลับด้วย", "Now tap the other slot") : t("สลับกับช่องอื่น", "Swap with another slot")}</button>
+                <button type="button" className={`${TOOL} text-rose-600`} onClick={() => { const photos = { ...cur.current.photos }; delete photos[sel]; undoable(t("เอารูปออกแล้ว", "Photo removed"), { ...album(), photos }); }}><Icon name="x" /> {t("เอารูปออก", "Remove photo")}</button>
+              </>}
+            </div>
+            {photo ? <div className="grid grid-cols-1 gap-3">
+              <RangeInput label={t("เบลอเคลื่อนไหว", "Motion blur")} ariaLabel={t("เบลอเคลื่อนไหว", "Motion blur")} value={photo.blur ?? baseBlur(sel)} defaultValue={baseBlur(sel)} min={0} max={100} hardMin={0} hardMax={100} unit="%" onChange={(v) => patchPhoto(sel, { blur: v })} />
+              <RangeInput label={t("ขนาดคน", "Person size")} ariaLabel={t("ขนาดคน", "Person size")} value={photo.zoom ?? 100} defaultValue={100} min={50} max={120} hardMin={50} hardMax={120} unit="%" onChange={(v) => patchPhoto(sel, { zoom: v })} />
+              <FxSection id={sel} src={photo.key} label={photo.label} look={photo.look} onLook={(look) => patchPhoto(sel, { look })} hist={{ undo: hist.undo, canUndo: hist.canUndo }} onCompare={(on) => setPlain(on ? sel : null)} allLabel={t("ใช้การแต่งนี้กับทุกรูปในอัลบั้ม", "Use this look on every photo in the album")} onEdited={(key) => patchPhoto(sel, { key })}
+                onAll={Object.keys(draft.photos).length > 1 ? (look) => undoable(t("แต่งเหมือนกันทุกรูปแล้ว", "Same look on every photo"), { ...album(), photos: Object.fromEntries(Object.entries(cur.current.photos).map(([k, p]) => [k, { ...p, look }])) }) : undefined} />
+            </div> : <SkuPicker value={null} placeholder={t("หรือใช้รูปสินค้า: ค้นรหัส SKU", "Or use a product photo: search SKU")} onChange={(v) => { if (!v) return; if (!v.image_key) { toast.error(t(`${v.code} ยังไม่มีรูป`, `${v.code} has no photo yet`)); return; } void fromLibrary([{ key: v.image_key, label: v.code }]); }} />}
+          </div>;
   return (
     <>
-      <ListDetailBody className="space-y-4 p-3">
-        <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => { const d = newDraft(tpl); onDraft(d); setActive(d.pages[0]?.uid ?? ""); setSlot(null); }} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
-        <div className="flex flex-wrap items-center gap-2">
-          <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
-          <button type="button" className={`${BTN} ml-auto`} onClick={() => setPost(true)}><Icon name="eye" /> {t("ดูแบบโพสต์จริง", "See it as a post")}</button>
-        </div>
-        <AlbumStrip templateId={tpl.id} size={size} pages={pages} photos={draft.photos} words={draft.words} color={draft.color} theme={theme} activeUid={active.uid} onActive={pickPage} canvasRef={strip} height={phone ? 260 : 360} cover={cover} onLook={setLook} />
-
-        {can.edit && <section className="space-y-2">
+      <EditorShell badge={bar} title={t(tpl.name, tpl.name_en || tpl.name)} onBack={onBack} hist={can.edit ? hist : null} cat={cat} onCat={setCat}
+        cats={can.edit ? [
+          { key: "photo", icon: "i:photo", label: t("รูป", "Photos"), body: <section className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("ใส่รูปทั้งชุด", "Add all the photos")}</h3>
+            <span className="text-[12px] text-slate-500">{empty.length ? t(`ใส่แล้ว ${slots.length - empty.length} จาก ${slots.length} รูป`, `${slots.length - empty.length} of ${slots.length} added`) : t("ครบทุกช่องแล้ว", "Every slot is filled")}</span>
+            <label className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-slate-600"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> {t("ตัดพื้นหลังให้อัตโนมัติ", "Remove backgrounds automatically")}</label></div>
+          <ImageDropBox rz={rz} busy={!!busy} onFiles={(f) => void upload(f)} title={busy && busy !== "send" ? busy : t("โยนรูปทั้งชุดมาทีเดียว ระบบเรียงลงช่องว่างให้", "Drop all the photos at once. They fill the empty slots in order")}
+            extra={<button type="button" className={BTN} disabled={!!busy} onClick={() => setLib(true)}><Icon name="library" /> {t("จากคลังรูป", "From the library")}</button>} />
+          <div className="flex flex-wrap gap-3 pb-1">
+            {pages.map((p, i) => (
+              <div key={p.uid} className="shrink-0">
+                <div className={`pb-0.5 text-[11px] ${p.uid === active.uid ? "font-medium text-violet-700" : "text-slate-500"}`}>{t(`แผ่น ${i + 1}`, `Page ${i + 1}`)}</div>
+                <div className="flex gap-1">
+                  {slots.filter((s) => s.uid === p.uid).map((s) => {
+                    const ph = draft.photos[s.id];
+                    return (
+                      <button key={s.id} type="button" draggable={!!ph} aria-pressed={sel === s.id} title={slotName(s.id)} aria-label={`${slotName(s.id)}${ph ? "" : t(" ยังไม่มีรูป", " empty")}`} onClick={() => tapSlot(s.id)}
+                        onDragStart={(e) => { drag.current = s.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }} onDragOver={(e) => { if (drag.current) e.preventDefault(); }} onDragEnd={() => { drag.current = null; }}
+                        onDrop={(e) => { const from = drag.current; drag.current = null; if (!from || from === s.id) return; e.preventDefault(); e.stopPropagation(); undoable(t("สลับรูปแล้ว", "Photos swapped"), { ...album(), photos: swapPhotos(cur.current.photos, from, s.id) }); choose(s.id); }}
+                        className={`flex h-16 w-12 items-center justify-center overflow-hidden rounded border text-[12px] ${sel === s.id ? "border-violet-600 ring-1 ring-violet-600" : swap ? "border-dashed border-violet-400" : ph ? "border-slate-200" : "border-dashed border-slate-300 text-slate-400"} ${ph ? "bg-slate-100" : "bg-white"}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        {ph ? <img src={r2ImageUrl(ph.key, 160) ?? ""} alt="" draggable={false} className="h-full w-full object-contain" /> : s.n}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[12px] text-slate-500">{t("รูปที่เห็นทั้งหัวและไม่โดนตัดขอบบน จะออกมาสวยที่สุด", "Photos that show the whole head, not cropped at the top, look best")}</p>
+        </section> },
+          { key: "page", icon: "i:layout-cards", label: t("แผ่น", "Pages"), body: <section className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-[13px] font-medium text-slate-700">{t(`แผ่น ${at + 1}: ${type.label}`, `Page ${at + 1}: ${type.label_en || type.label}`)}</span>
             <button type="button" className={TOOL} disabled={at === 0} aria-label={t("เลื่อนแผ่นไปซ้าย", "Move page left")} title={t("เลื่อนแผ่นไปซ้าย", "Move page left")} onClick={() => set(movePage(album(), active.uid, -1))}><Icon name="chevron-left" /></button>
@@ -199,73 +252,36 @@ export function AlbumDetail({ tpl, draft, onDraft, can, projects, themes, onSent
               </button>
             ))}
           </div>}
-        </section>}
-
-        {can.edit && <section className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("1. ใส่รูปทั้งชุด", "1. Add all the photos")}</h3>
-            <span className="text-[12px] text-slate-500">{empty.length ? t(`ใส่แล้ว ${slots.length - empty.length} จาก ${slots.length} รูป`, `${slots.length - empty.length} of ${slots.length} added`) : t("ครบทุกช่องแล้ว", "Every slot is filled")}</span>
-            <label className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-slate-600"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> {t("ตัดพื้นหลังให้อัตโนมัติ", "Remove backgrounds automatically")}</label></div>
-          <ImageDropBox rz={rz} busy={!!busy} onFiles={(f) => void upload(f)} title={busy && busy !== "send" ? busy : t("โยนรูปทั้งชุดมาทีเดียว ระบบเรียงลงช่องว่างให้", "Drop all the photos at once. They fill the empty slots in order")}
-            extra={<button type="button" className={BTN} disabled={!!busy} onClick={() => setLib(true)}><Icon name="library" /> {t("จากคลังรูป", "From the library")}</button>} />
-          <div className="flex gap-3 overflow-x-auto pb-1">
-            {pages.map((p, i) => (
-              <div key={p.uid} className="shrink-0">
-                <div className={`pb-0.5 text-[11px] ${p.uid === active.uid ? "font-medium text-violet-700" : "text-slate-500"}`}>{t(`แผ่น ${i + 1}`, `Page ${i + 1}`)}</div>
-                <div className="flex gap-1">
-                  {slots.filter((s) => s.uid === p.uid).map((s) => {
-                    const ph = draft.photos[s.id];
-                    return (
-                      <button key={s.id} type="button" draggable={!!ph} aria-pressed={sel === s.id} title={slotName(s.id)} aria-label={`${slotName(s.id)}${ph ? "" : t(" ยังไม่มีรูป", " empty")}`} onClick={() => tapSlot(s.id)}
-                        onDragStart={(e) => { drag.current = s.id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", s.id); }} onDragOver={(e) => { if (drag.current) e.preventDefault(); }} onDragEnd={() => { drag.current = null; }}
-                        onDrop={(e) => { const from = drag.current; drag.current = null; if (!from || from === s.id) return; e.preventDefault(); e.stopPropagation(); undoable(t("สลับรูปแล้ว", "Photos swapped"), { ...album(), photos: swapPhotos(cur.current.photos, from, s.id) }); choose(s.id); }}
-                        className={`flex h-16 w-12 items-center justify-center overflow-hidden rounded border text-[12px] ${sel === s.id ? "border-violet-600 ring-1 ring-violet-600" : swap ? "border-dashed border-violet-400" : ph ? "border-slate-200" : "border-dashed border-slate-300 text-slate-400"} ${ph ? "bg-slate-100" : "bg-white"}`}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {ph ? <img src={r2ImageUrl(ph.key, 160) ?? ""} alt="" draggable={false} className="h-full w-full object-contain" /> : s.n}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-          {sel && <div className="space-y-2 rounded-lg border border-slate-200 p-2.5">
-            <div className="flex flex-wrap items-center gap-1.5 text-[13px]"><span className="mr-1 font-medium text-slate-700">{slotName(sel)}</span>
-              {photo && <>
-                <button type="button" className={TOOL} disabled={!!busy} onClick={() => { if (photo.raw) { const { raw, ...rest } = photo; set({ photos: { ...cur.current.photos, [sel]: { ...rest, key: raw } } }); } else void cutMany([sel]).finally(() => setBusy(null)); }}><Icon name="scissors" /> {photo.raw ? t("ใช้รูปก่อนตัดพื้น", "Use the uncut photo") : t("ตัดพื้นหลัง", "Remove background")}</button>
-                <button type="button" aria-pressed={swap} className={`${TOOL} ${swap ? "border-violet-500 bg-violet-50 text-violet-700" : ""}`} onClick={() => setSwap((v) => !v)}>{swap ? t("กดช่องที่จะสลับด้วย", "Now tap the other slot") : t("สลับกับช่องอื่น", "Swap with another slot")}</button>
-                <button type="button" className={`${TOOL} text-rose-600`} onClick={() => { const photos = { ...cur.current.photos }; delete photos[sel]; undoable(t("เอารูปออกแล้ว", "Photo removed"), { ...album(), photos }); }}><Icon name="x" /> {t("เอารูปออก", "Remove photo")}</button>
-              </>}
-            </div>
-            {photo ? <div className="grid gap-3 sm:grid-cols-2">
-              <RangeInput label={t("เบลอเคลื่อนไหว", "Motion blur")} ariaLabel={t("เบลอเคลื่อนไหว", "Motion blur")} value={photo.blur ?? baseBlur(sel)} defaultValue={baseBlur(sel)} min={0} max={100} hardMin={0} hardMax={100} unit="%" onChange={(v) => patchPhoto(sel, { blur: v })} />
-              <RangeInput label={t("ขนาดคน", "Person size")} ariaLabel={t("ขนาดคน", "Person size")} value={photo.zoom ?? 100} defaultValue={100} min={50} max={120} hardMin={50} hardMax={120} unit="%" onChange={(v) => patchPhoto(sel, { zoom: v })} />
-            </div> : <SkuPicker value={null} placeholder={t("หรือใช้รูปสินค้า: ค้นรหัส SKU", "Or use a product photo: search SKU")} onChange={(v) => { if (!v) return; if (!v.image_key) { toast.error(t(`${v.code} ยังไม่มีรูป`, `${v.code} has no photo yet`)); return; } void fromLibrary([{ key: v.image_key, label: v.code }]); }} />}
-          </div>}
-          <p className="text-[12px] text-slate-500">{t("รูปที่เห็นทั้งหัวและไม่โดนตัดขอบบน จะออกมาสวยที่สุด", "Photos that show the whole head, not cropped at the top, look best")}</p>
-        </section>}
-
-        {can.edit && themes.length > 0 && <ThemePick th={th} draft={draft} set={set} />}
-
-        {can.edit && <section className="space-y-2">
-          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("2. เลือกคำ", "2. Choose the words")}</h3>
+        </section> },
+          { key: "word", icon: "i:typography", label: t("คำ", "Words"), body: <section className="space-y-2">
+          <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("คำบนภาพ", "Words")}</h3>
             {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => undoable(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), { ...album(), words: {} })}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
-          {headPage && <WordBank texts={headTexts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const before = { words: draft.words, title: draft.title }; set({ words: setWords(headPage.uid, headTexts, w), title: draft.title || title }); setActive(headPage.uid); toast.undo(t("ใส่คำลงหน้าปกแล้ว", "Words added to the cover"), () => set(before)); }} />}
+          {own.length > 0 && <><div className="text-[12px] font-medium text-slate-600">{t(`คำในแผ่น ${at + 1}`, `Words on page ${at + 1}`)}</div><div className={WORD_LINES}>{own.map(field)}</div></>}
+          {shared.length > 0 && <><div className="text-[12px] font-medium text-slate-600">{t("คำที่ใช้ทุกแผ่น", "Words on every page")}</div><div className={WORD_LINES}>{shared.map(field)}</div></>}
+          {headPage && <WordBank texts={bankTexts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} onApply={(w, title) => { const before = { words: draft.words, title: draft.title }; set({ words: setWords(headPage.uid, bankTexts, w), title: draft.title || title }); setActive(headPage.uid); toast.undo(t("ใส่คำลงอัลบั้มแล้ว", "Words added to the album"), () => set(before)); }} />}
           {(coverUid || draft.lettering) && <LetteringSection album value={draft.lettering} usable={!!coverUid} size={size.key} look={look} onChange={(lettering) => { set({ lettering }); if (coverUid) setActive(coverUid); }} />}
-          {own.length > 0 && <><div className="text-[12px] font-medium text-slate-600">{t(`คำในแผ่น ${at + 1}`, `Words on page ${at + 1}`)}</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{own.map(field)}</div></>}
-          {shared.length > 0 && <><div className="text-[12px] font-medium text-slate-600">{t("คำที่ใช้ทุกแผ่น", "Words on every page")}</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{shared.map(field)}</div></>}
-        </section>}
+        </section> },
+          { key: "look", icon: "i:palette", label: t("ธีม สี", "Theme"), body: <>{themes.length > 0 && <ThemePick th={th} draft={draft} set={set} />}<ColorPick draft={draft} set={set} theme={theme} base={types.find((x) => x.color)?.color ?? null} /></> },
+        ] : [{ key: "info", icon: "i:photo", label: t("แบบ", "Design"), body: <p className="text-sm text-slate-500">{t("คุณมีสิทธิ์ดูอย่างเดียว", "You have view-only access")}</p> }]}
+        right={slotBody && sel && can.edit ? { key: tapped ? `slot:${sel}` : "job", title: slotName(sel), body: slotBody, onClear: () => { setSlot(null); setTapped(false); } } : { key: "job", title: t("งานนี้", "This job"), body: <>
+        <DetailHead tpl={tpl} can={can} editing={!!draft.jobId} onNew={() => { const d = newDraft(tpl); onDraft(d); setActive(d.pages[0]?.uid ?? ""); setSlot(null); }} onLesson={onLesson} onEdit={onEdit} onApprove={onApprove} onUnpublish={onUnpublish} onDelete={onDelete} />
+        {can.edit && <JobFields tpl={tpl} draft={draft} set={set} projects={projects} />}</> }}
+        stage={<div ref={setArea} className="flex min-h-0 flex-1 flex-col justify-center gap-3 overflow-y-auto bg-slate-50 p-3">
+        <AlbumStrip templateId={tpl.id} size={size} pages={pages} photos={draft.photos} words={draft.words} color={draft.color} theme={theme} activeUid={active.uid} onActive={pickPage} art={artUrls} canvasRef={strip} height={tall} cover={cover} onLook={setLook} />
 
-        {can.edit && <ColorPick draft={draft} set={set} theme={theme} base={types.find((x) => x.color)?.color ?? null} />}
-        {can.edit && <JobFields tpl={tpl} draft={draft} set={set} projects={projects} />}
-      </ListDetailBody>
-      <ListDetailFooter>
+        <div className="flex flex-wrap items-center gap-2">
+          <Choice use="one" value={size.key} onChange={(k) => set({ size_key: k })} options={tpl.sizes.map((s) => ({ key: s.key, label: s.label, hint: `${s.w}×${s.h}` }))} />
+          <button type="button" className={`${BTN} ml-auto`} onClick={() => setPost(true)}><Icon name="eye" /> {t("ดูแบบโพสต์จริง", "See it as a post")}</button>
+        </div>
+        </div>}
+        foot={
         <div className="flex flex-wrap items-center gap-2">
           <a className={BTN} href={psdDownloadHref(size.psd_file_id, `${tpl.code} ${size.key}`)} title={t("ไฟล์ตัวอย่างทั้งชุดต่อกันเป็นผืนยาว จาก Google Drive", "The whole sample album as one long file, from Google Drive")}><Icon name="download" /> {t("โหลด PSD ตัวอย่างทั้งชุด", "Download the sample PSD")}{size.psd_bytes ? <span className="text-[11px] text-slate-400">{Math.round(size.psd_bytes / 1048576)} MB</span> : null}</a>
           {can.edit && <button type="button" disabled={!!busy} onClick={() => void send()} className="ml-auto inline-flex items-center gap-1 rounded-lg bg-violet-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-40">
             <Icon name="send" /> {busy === "send" ? t("กำลังส่ง…", "Sending…") : draft.jobId ? t("บันทึกงานที่แก้", "Save changes") : phone ? t("ส่งไปรอที่คอม", "Send to my computer") : t("ส่งไป Photoshop", "Send to Photoshop")}
           </button>}
         </div>
-      </ListDetailFooter>
+        } />
       {lib && <AssetPicker open multiple typeFilter="image" title={t("เลือกรูปใส่อัลบั้ม", "Pick photos for the album")} favoriteKey="studio-template" onClose={() => setLib(false)}
         onSelect={(a) => { setLib(false); const list = a.flatMap((x) => (x.r2_key ? [{ key: x.r2_key, label: x.title ?? x.file_name ?? "" }] : [])); if (list.length) void fromLibrary(list); }} />}
       {post && <AlbumPost source={strip.current} count={pages.length} onClose={() => setPost(false)} />}

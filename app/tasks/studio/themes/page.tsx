@@ -5,7 +5,6 @@
  *   ซ้าย = ธีมแบรนด์/เทศกาล (เทศกาลที่กำลังมาถึงขึ้นก่อน) · ขวา = ตัวอย่างบนเทมเพลตจริง + ปรับสี ฟอนต์ โทนแสง วันที่ คำ
  *   กติกา lib/studio-themes.ts · API /api/studio/themes · คู่มือ docs/studio-themes.md
  */
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { Icon } from "@/components/icon";
@@ -19,10 +18,10 @@ import { useTemplates } from "../ps-templates/use-ps-templates";
 import { studioWrite, useStudioData } from "../use-studio";
 import { useBrandFonts } from "../use-type";
 import { ThemeEditor } from "./theme-editor";
+import { StudioNav } from "../studio-nav";
 import { useThemes } from "./use-themes";
 import { WhenBadge } from "./when-badge";
 
-const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50";
 const pick = (x: ThemeInput): ThemeInput => Object.fromEntries(THEME_FIELDS.map((k) => [k, x[k]])) as ThemeInput;
 const same = (a: ThemeInput, b: ThemeInput) => JSON.stringify(pick(a)) === JSON.stringify(pick(b));
 
@@ -105,12 +104,8 @@ function ThemesPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-3 p-3 sm:p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link href="/tasks/studio/ps-templates" className={BTN}><Icon name="arrow-left" /> {t("คลังเทมเพลต", "Templates")}</Link>
-        <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold text-slate-800">{t("ธีมประจำ", "Themes")}</h1>
-          <p className="hidden text-[13px] text-slate-500 sm:block">{t("ตั้งสี ฟอนต์ และโทนแสงของแบรนด์กับเทศกาลไว้ครั้งเดียว แล้วเลือกใช้กับทุกเทมเพลต", "Set each brand's and festival's colours, fonts and light once, then use them on any template")}</p></div>
-        {api.can.edit && <button type="button" className={BTN} onClick={() => { setTrash((v) => !v); setActive(null); }}><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}</button>}
-      </div>
+      <StudioNav active="themes" trash={trash} onTrash={api.can.edit ? () => { setTrash((v) => !v); setActive(null); } : undefined}
+        hint={t("ตั้งสี ฟอนต์ และโทนแสงของแบรนด์กับเทศกาลไว้ครั้งเดียว แล้วเลือกใช้กับทุกเทมเพลต", "Set each brand's and festival's colours, fonts and light once, then use them on any template")} />
       <ListDetailLayout ids={trash ? [] : [...(draftNew ? ["new"] : []), ...brandList.map((r) => r.id), ...festList.map((r) => r.id)]} activeId={cur && !trash ? active : null} onActivate={setActive} storageKey="studio-themes" detailWidth="minmax(480px,78%)"
         mobileTitle={cur ? t(cur.name, cur.name_en || cur.name) : undefined} emptyDetail={t("เลือกธีมทางซ้ายเพื่อดูและปรับ", "Pick a theme on the left to view and adjust it")} list={list}
         detail={cur && active && <ThemeEditor key={active} id={active} value={cur} dirty={dirtyOf(active)} saving={saving} canEdit={api.can.edit} templates={tpls.rows} brands={studio.data.brands} fonts={fonts.fonts} brandThemes={brandList}

@@ -31,7 +31,7 @@ export function PandoraLookSection() {
     if (x !== Number(v.dim)) set("dim", x, t(`ความมืด ${x}%`, `Darkness ${x}%`));
   };
   const dim = dimLive ?? Number(v.dim);
-  const pages = DARK_PAGES.map((p) => (lang === "en" ? p.label_en : p.label)).join(" · ");
+  const pages = DARK_PAGES.filter((p) => p.look === "pandora").map((p) => (lang === "en" ? p.label_en : p.label)).join(" · ");
 
   const toggle = (k: string, label: string, hint?: string) => (
     <label key={k} className={`flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 ${lk(k) ? "opacity-60" : ""}`}>

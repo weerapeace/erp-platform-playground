@@ -1,0 +1,122 @@
+"use client";
+
+/**
+ * 🎯 ชั้นกด/ลากบนภาพของตัวแก้เทมเพลต: กดรูป คำ ตัวหนังสือแต่ง หรือชิ้นส่วน = เลือกชิ้นนั้น
+ *   ชิ้นส่วนและตัวหนังสือแต่ง ลากย้าย/ลากมุมย่อขยายได้ (ชิ้นส่วนหมุนได้ด้วย) · ใกล้กึ่งกลางแผ่น = ดูดเข้า
+ *   ชิ้นส่วนที่อยู่หน้ารูปวาดตรงนี้เลย (ลากลื่น) · ที่อยู่หลังรูปอยู่ในผืนภาพ โผล่ตรงนี้เฉพาะตอนลาก
+ */
+import { useMemo, useRef, useState } from "react";
+import { useT } from "@/components/i18n";
+import type { Rect01 } from "@/lib/studio-lettering";
+import type { PreviewDoc, TplSize } from "@/lib/studio-psd-templates";
+import { growBox } from "@/lib/studio-tpl-fx";
+import type { FxArt } from "./fx-art";
+import type { TextBoxAt } from "./preview-render";
+import { cleanPos, elementName, elementUrl, rotateTo, scaleBy, type ElementPos, type JobElement, type Pt } from "@/lib/studio-tpl-elements";
+
+export type Sel = { t: "photo" | "text" | "el"; id: string } | { t: "letter"; id: "letter" } | null;
+/** กรอบกดได้ หน่วย = สัดส่วนของแผ่น */
+type Hit = { sel: NonNullable<Sel>; name: string; pos: ElementPos; /** สูง (สัดส่วนของความสูงแผ่น) */ h: number; drag: boolean };
+type Drag = { hit: Hit; mode: "move" | "size" | "rot"; from: Pt; /** จุดกดบนจอ: พอเลือกชิ้น แผงขวาเปิดแล้วภาพเลื่อน ระยะลากจึงต้องนับจากจอ ไม่ใช่จากภาพ */ sx: number; sy: number; c: Pt; moved: boolean };
+const SNAP = 6;
+
+export function StageOverlay({ doc, size, W, H, elements, lettering, sel, onSel, canEdit, onElement, onLetter, boxes, onText, gone, art }: {
+  /** รูปที่แต่งแล้ว (แทนรูปเดิม เผื่อขอบเงาไว้) */ art: FxArt;
+  doc: PreviewDoc | null; size: TplSize; /** ขนาดที่เห็นบนจอ (px) */ W: number; H: number; elements: JobElement[]; lettering: Rect01 | null; sel: Sel; onSel: (s: Sel) => void; canEdit: boolean;
+  /** คำที่ลบออกจากขนาดนี้ */ gone: ReadonlySet<string>; /** กรอบจริงของคำที่ตั้งหน้าตาเอง */ boxes: Record<string, TextBoxAt>; onText: (id: string, d: { dx: number; dy: number; k: number; rot: number }) => void;
+  onElement: (id: string, p: ElementPos) => void; /** เลื่อน (ส่วนของแผ่น) และย่อขยาย (เท่า) */ onLetter: (d: { dx: number; dy: number; k: number }) => void;
+}) {
+  const t = useT(), root = useRef<HTMLDivElement>(null), drag = useRef<Drag | null>(null);
+  const [live, setLive] = useState<{ id: string; p: ElementPos; k: number } | null>(null), [guide, setGuide] = useState({ x: false, y: false });
+
+  const hits = useMemo(() => {
+    const out: Hit[] = [];
+    if (doc) {
+      const seen = new Set<string>();
+      for (const l of doc.layers) if (l.t === "photo" && l.shadow == null && !seen.has(l.slot)) {
+        seen.add(l.slot);
+        const q = l.quad, s = size.slots.find((x) => x.n === l.slot);
+        out.push({ sel: { t: "photo", id: l.slot }, name: t(s?.th ?? `รูป ${l.slot}`, s?.en ?? `Photo ${l.slot}`), drag: false, h: Math.hypot(q[6] - q[0], q[7] - q[1]) / doc.h, pos: { x: (q[2] + q[6]) / 2 / doc.w, y: (q[3] + q[7]) / 2 / doc.h, w: Math.hypot(q[2] - q[0], q[3] - q[1]) / doc.w, rot: (Math.atan2(q[3] - q[1], q[2] - q[0]) * 180) / Math.PI } });
+      }
+    }
+    const el = (e: JobElement): Hit => ({ sel: { t: "el", id: e.id }, name: elementName(e, t("th", "en") === "en"), drag: canEdit, h: (e.w * size.w) / e.ratio / size.h, pos: e });
+    out.push(...elements.filter((e) => e.back).map(el));
+    if (doc) {
+      const seen = new Set<string>(), texts: Hit[] = [];
+      for (const l of doc.layers) {
+        const x = l.t === "art" ? l.text : l.mask?.text, tx = x && size.texts.find((y) => y.id === x.id);
+        if (!x || !tx || seen.has(x.id) || gone.has(x.id) || (lettering && /หัวเรื่อง|คำกลาง/.test(x.id))) continue;
+        seen.add(x.id);
+        const [bx, by, bw, bh] = x.box, b = boxes[x.id];
+        texts.push({ sel: { t: "text", id: x.id }, name: t(tx.label, tx.label_en || tx.label), drag: canEdit, h: b ? b.h + 6 / doc.h : (bh + 6) / doc.h, pos: b ? { x: b.x, y: b.y, w: b.w + 6 / doc.w, rot: b.rot } : { x: (bx + bw / 2) / doc.w, y: (by + bh / 2) / doc.h, w: (bw + 6) / doc.w, rot: 0 } });
+      }
+      // คำชิ้นเล็กอยู่บนสุด จะได้กดโดนแม้ทับกับหัวเรื่องใหญ่
+      out.push(...texts.sort((a, b) => b.h * b.pos.w - a.h * a.pos.w));
+    }
+    if (lettering) out.push({ sel: { t: "letter", id: "letter" }, name: t("ตัวหนังสือแต่ง", "Lettering"), drag: canEdit, h: lettering.h, pos: { x: lettering.x + lettering.w / 2, y: lettering.y + lettering.h / 2, w: lettering.w, rot: 0 } });
+    out.push(...elements.filter((e) => !e.back).map(el));
+    return out;
+  }, [doc, size, elements, lettering, canEdit, boxes, gone, t]);
+
+  const at = (e: React.PointerEvent): Pt => { const r = root.current?.getBoundingClientRect(); return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) }; };
+  const down = (hit: Hit, mode: Drag["mode"]) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation(); onSel(hit.sel);
+    // กดบนภาพ = เลิกพิมพ์ในช่องซ้าย/ขวา ไม่งั้นปุ่ม Delete และลูกศรยังไปลงที่ช่องนั้น
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    if (!hit.drag) return;
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ไม่มี pointer จริง */ }
+    drag.current = { hit, mode, from: at(e), sx: e.clientX, sy: e.clientY, c: { x: hit.pos.x * W, y: hit.pos.y * H }, moved: false };
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current; if (!d) return;
+    const p = at(e), dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (!d.moved && Math.hypot(dx, dy) < 3) return;
+    d.moved = true;
+    const o = d.hit.pos;
+    if (d.mode === "rot") { setLive({ id: d.hit.sel.id, k: 1, p: { ...o, rot: rotateTo(d.c, p) } }); return; }
+    if (d.mode === "size") { const k = Math.max(0.05, scaleBy(d.c, d.from, p)), next = d.hit.sel.t === "el" ? cleanPos({ ...o, w: o.w * k }).w : o.w * k; setLive({ id: d.hit.sel.id, k: next / o.w, p: { ...o, w: next } }); return; }
+    let x = o.x * W + dx, y = o.y * H + dy;
+    const gx = Math.abs(x - W / 2) < SNAP, gy = Math.abs(y - H / 2) < SNAP;
+    if (gx) x = W / 2; if (gy) y = H / 2;
+    setGuide((g) => (g.x === gx && g.y === gy ? g : { x: gx, y: gy }));
+    setLive({ id: d.hit.sel.id, k: 1, p: { ...o, x: x / W, y: y / H } });
+  };
+  const up = () => {
+    const d = drag.current; drag.current = null; setGuide({ x: false, y: false });
+    if (d?.moved && live) { if (d.hit.sel.t === "el") onElement(d.hit.sel.id, cleanPos(live.p)); else if (d.hit.sel.t === "text") onText(d.hit.sel.id, { dx: live.p.x - d.hit.pos.x, dy: live.p.y - d.hit.pos.y, k: live.k, rot: live.p.rot - d.hit.pos.rot }); else onLetter({ dx: live.p.x - d.hit.pos.x, dy: live.p.y - d.hit.pos.y, k: live.k }); }
+    setLive(null);
+  };
+  const grab = { onPointerMove: move, onPointerUp: up, onPointerCancel: () => { drag.current = null; setLive(null); setGuide({ x: false, y: false }); } };
+  const box = (p: ElementPos, h: number): React.CSSProperties => ({ left: p.x * W, top: p.y * H, width: p.w * W, height: h * H, transform: `translate(-50%,-50%) rotate(${p.rot}deg)` });
+
+  return (
+    <div ref={root} className="absolute inset-0 select-none" onPointerDown={(e) => { if (e.target === e.currentTarget && e.button === 0) onSel(null); }}>
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {elements.map((e) => { const l = live?.id === e.id ? live.p : null; if (e.back && !l) return null; const a = art[`e:${e.id}`], p = growBox({ ...(l ?? e), ratio: e.ratio }, a?.pad ?? 0); return (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img key={e.id} src={a?.url ?? elementUrl(e.key, 1200)} alt="" draggable={false} className="absolute max-w-none" style={{ ...box(p, (p.w * W) / p.ratio / H), opacity: (e.opacity / 100) * (e.back ? 0.6 : 1), transform: `translate(-50%,-50%) rotate(${p.rot}deg)${e.flip ? " scaleX(-1)" : ""}` }} />
+        ); })}
+      </div>
+      {guide.x && <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-violet-500" />}
+      {guide.y && <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-violet-500" />}
+      {hits.map((h) => {
+        const on = sel?.t === h.sel.t && sel.id === h.sel.id, l = on && live ? live : null, hh = h.h * (l?.k ?? 1);
+        return (
+          <div key={`${h.sel.t}:${h.sel.id}`} role="button" tabIndex={-1} aria-label={h.name} aria-pressed={on} title={on ? undefined : h.name} onPointerDown={down(h, "move")} {...grab}
+            className={`absolute outline-offset-1 ${h.drag ? "cursor-move touch-none" : "cursor-pointer"} ${on ? "outline outline-2 outline-violet-600" : "hover:outline hover:outline-2 hover:outline-violet-400/80"}`} style={box(l?.p ?? h.pos, hh)}>
+            {on && !h.drag && <span className="pointer-events-none absolute left-0 top-0 max-w-full truncate bg-violet-600 px-1.5 py-0.5 text-[11px] text-white">{h.name}</span>}
+          </div>
+        );
+      })}
+      {/* จุดจับของชิ้นที่เลือก อยู่บนสุดเสมอ ไม่โดนชิ้นอื่นบัง */}
+      {hits.filter((h) => h.drag && sel?.t === h.sel.t && sel.id === h.sel.id).map((h) => (
+        <div key="grip" className="pointer-events-none absolute" style={box(live?.p ?? h.pos, h.h * (live?.k ?? 1))}>
+          {["-left-2 -top-2 cursor-nwse-resize", "-right-2 -top-2 cursor-nesw-resize", "-bottom-2 -left-2 cursor-nesw-resize", "-bottom-2 -right-2 cursor-nwse-resize"].map((c) => <span key={c} title={t("ลากเพื่อย่อขยาย", "Drag to resize")} onPointerDown={down(h, "size")} {...grab} className={`pointer-events-auto absolute h-4 w-4 touch-none rounded-full border-2 border-violet-600 ${c}`} style={{ background: "#fff" }} />)}
+          {h.sel.t !== "letter" && <span title={t("ลากเพื่อหมุน", "Drag to rotate")} onPointerDown={down(h, "rot")} {...grab} className="pointer-events-auto absolute -top-9 left-1/2 h-5 w-5 -translate-x-1/2 cursor-grab touch-none rounded-full border-2 border-violet-600 bg-violet-100" />}
+        </div>
+      ))}
+    </div>
+  );
+}

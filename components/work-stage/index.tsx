@@ -241,7 +241,10 @@ function bottomCover(el: HTMLElement): number {
   for (const n of document.elementsFromPoint(r.left + r.width / 2, H - 4)) {
     if (el.contains(n) || n.contains(el)) continue;
     const pos = getComputedStyle(n).position;
-    if (pos === "fixed" || pos === "sticky") cover = Math.max(cover, H - n.getBoundingClientRect().top);
+    if (pos !== "fixed" && pos !== "sticky") continue;
+    const b = n.getBoundingClientRect();
+    if (b.height > H / 2) continue;   // ฉากหลังเต็มจอของเมนู/ป๊อปที่เปิดอยู่ ไม่ใช่แถบล่าง
+    cover = Math.max(cover, H - b.top);
   }
   return Math.min(Math.max(0, cover), H / 3);
 }

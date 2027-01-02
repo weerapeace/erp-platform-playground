@@ -16,19 +16,17 @@ import { ListDetailBody, ListDetailFooter } from "@/components/list-detail-layou
 import { loadBrandFont } from "@/lib/brand-font-loader";
 import { extractColors } from "@/lib/creative-studio-palette";
 import type { BrandFont } from "@/lib/creative-studio-type";
-import { uploadFontFamily } from "@/lib/gift-card-design";
 import { apiFetch } from "@/lib/api";
 import type { PsdTemplate } from "@/lib/studio-psd-templates";
 import { HEAD_FONTS, MAX_THEME_WORDS, NO_TONE, SCRIPT_FONTS, SPACING, TONE_FIELDS, colorsFromPalette, mergeTheme, previewTheme, toneFromPixels, type StudioTheme, type ThemeColors, type ThemeFont, type ThemeInput } from "@/lib/studio-themes";
 import { applyWords, nextDouble, wordTitle, type WordSet } from "@/lib/studio-tpl-words";
 import { TemplatePreview } from "../ps-templates/template-preview";
 import { WordRow } from "../ps-templates/word-bank";
+import { cssFamily, fontKey, teamFonts } from "./font-css";
 
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-violet-500 focus:outline-none disabled:bg-slate-50";
 const H = "text-sm font-semibold text-slate-700";
-const fontKey = (f: ThemeFont) => `${f.font_id ?? ""}|${f.family}|${f.weight}`;
-const cssFamily = (f: ThemeFont) => `"${f.font_id ? uploadFontFamily(f.font_id) : f.family}", serif`;
 
 /** อ่านพิกเซลรูปต้นแบบในเครื่อง (ไม่อัปโหลด) */
 async function readPixels(file: File): Promise<Uint8ClampedArray> {
@@ -41,7 +39,7 @@ async function readPixels(file: File): Promise<Uint8ClampedArray> {
 
 function FontField({ label, value, list, fonts, disabled, onChange }: { label: string; value: ThemeFont; list: ThemeFont[]; fonts: BrandFont[]; disabled: boolean; onChange: (f: ThemeFont) => void }) {
   const t = useT();
-  const own = useMemo(() => fonts.filter((f) => !f.italic && !f.deleted_at).map((f): ThemeFont => ({ family: f.family || f.name, weight: f.weight || 400, font_id: f.id })), [fonts]);
+  const own = useMemo(() => teamFonts(fonts), [fonts]);
   const all = [...list, ...own], opts = all.some((f) => fontKey(f) === fontKey(value)) ? all : [value, ...all];
   useEffect(() => { if (value.font_id) void loadBrandFont(value.font_id, { weight: value.weight }); }, [value.font_id, value.weight]);
   return (

@@ -12,7 +12,7 @@
 
 ## หน้าที่รองรับ
 
-`lib/dark-pages.ts` → `DARK_PAGES` (ตอนนี้: `/master/qc-warehouse`)
+`lib/dark-pages.ts` → `DARK_PAGES` · แต่ละหน้ามี `look`: `pandora` (`/master/qc-warehouse`) หรือ `graphite` (`/tasks/studio` ทุกหน้าใน Creative Studio)
 
 **เพิ่มหน้า:** เพิ่มแถวใน `DARK_PAGES` → เปิดหน้านั้นแล้วกดโหมดแพนดอร่า → เจอตัวหนังสือ/พื้นที่ยังขาว = คลาส Tailwind ที่ยังไม่มีในส่วน "โหมดมืดแพนดอร่า" ของ `app/globals.css` → เพิ่มที่นั่นที่เดียว
 
@@ -59,3 +59,13 @@
 - กรอบเรืองตอนชี้ (`hover`): CSS กลางจับทุก button / a / role=button / role=tab / .cursor-pointer · html `data-pd-hover` = 1 (เต้น) / still (นิ่ง ตอนปิดแอนิเมชัน) · มือถือเรืองตอนแตะ · แถวตารางแค่พื้นสว่าง
 - หิ่งห้อย (`fireflies`): ThemeParticles kind="fireflies" (ของกลาง) · ปิดเองบนมือถือ/ปิดแอนิเมชัน
 - แสงตามเมาส์ 3 สี: ฟ้า 62% · ม่วง 31% · เหลือง 7%
+
+## แบบเทาเข้ม (graphite) — Creative Studio (2027-01-02)
+เจ้าของเลือกแบบ A เทาเข้มแบบ Photoshop + ปุ่มสลับรายคน + มืดทุกหน้าในสตูดิโอ + พื้นรอบภาพเทากลาง
+- ใช้กับหน้าที่ต้องดูสีรูป: ไม่มีวิดีโอ แสง หรือปุ่มลอย · สีหลักของบริษัทเหมือนเดิม
+- ค่ารายคน = หน้าตาของฉัน ส่วน `graphite`: `on` (ค่าเริ่มปิด) · `gray` พื้นรอบภาพ #808080 (ค่าเริ่มเปิด)
+- ตัวทาสี `components/erp-theme/graphite-layer.tsx` วางใน `layout.tsx` ของกลุ่มหน้า เพราะ StandaloneShell ไม่มี ThemeApplier (มีตัวเปิดแผงหน้าตาของฉันมาให้ด้วย)
+- ปุ่มพระจันทร์/พระอาทิตย์ `components/erp-theme/dark-toggle.tsx` วางบนแถบของหน้า (StudioNav + แถบบนหน้าแก้แบบ) · หัวหน้าล็อก = ไม่โชว์
+- พื้นเทากลางจับ `[data-work-stage]` (WorkStage) และ `[data-dark-stage]` (แถบอัลบั้ม)
+- สีอยู่ใน `html[data-erp-dark="graphite"]` ของ `app/globals.css` (รวมตัวแปร `--ui-*`) · แผ่นงาน/จุดจับที่ต้องขาวเสมอ → เขียน `style={{ background: "#fff" }}` ไม่ใช้ `bg-white`
+- เพิ่มหน้าใหม่แบบนี้ = เพิ่มแถว look graphite + วาง GraphiteLayer ใน layout + วาง DarkToggle

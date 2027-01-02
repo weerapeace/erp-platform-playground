@@ -475,7 +475,7 @@ html[data-pk-dark] img, html[data-pk-dark] video, html[data-pk-dark] canvas, htm
    คลาส Tailwind เป็นสีตายตัว จึงจับคู่ทีละคลาส: พื้นขาว = แผงน้ำทะเลโปร่ง · เทา = ฟ้าจาง · ตัวหนังสือเข้ม = สว่าง
    สีหลัก/สีเน้น (blue-* / violet-*) → ฟ้าเรือง/เขียวน้ำทะเล · รูป/วิดีโอ/3D ไม่ถูกแตะ
    เพิ่มหน้าใหม่แล้วเจอคลาสที่ยังไม่มีในนี้ → เพิ่มที่นี่ที่เดียว (ทุกหน้าที่รองรับได้ตาม) */
-html[data-erp-dark] {
+html[data-erp-dark="pandora"] {
   --pd-panel: rgba(7, 30, 47, 0.8); --pd-soft: rgba(95, 240, 255, 0.06); --pd-soft-2: rgba(95, 240, 255, 0.11);
   --pd-line: rgba(95, 240, 255, 0.17); --pd-line-2: rgba(95, 240, 255, 0.32);
   --pd-text: #e6fbff; --pd-text-2: #a8d8e4; --pd-text-3: #6ea6b6;
@@ -489,25 +489,43 @@ html[data-erp-dark] {
   --tm-accent-600: 147 51 234 !important; --tm-accent-700: 126 34 206 !important; --tm-accent-800: 107 33 168 !important;
   --tm-accent-900: 88 28 135 !important; --tm-accent-950: 59 7 100 !important;
   --pd-violet: 192 132 252; --pd-cyan: 95 240 255; --pd-firefly: 253 230 138;
+  --pd-bar: rgba(3, 16, 28, 0.85); --pd-pop: #071a2b; --pd-mid: rgba(95, 240, 255, 0.18); --pd-hov: rgba(95, 240, 255, 0.12); --pd-field: rgba(0, 10, 20, 0.45); --pd-thumb: rgba(95, 240, 255, 0.22);
   background: #030b14; color-scheme: dark;
 }
+/* เทาเข้มเรียบ (Creative Studio · เจ้าของเลือกแบบ A 2027-01-02) — สีหลัก/สีเน้นตามธีมบริษัทเดิม ไม่มีวิดีโอ/แสง */
+html[data-erp-dark="graphite"] {
+  --pd-panel: #262629; --pd-soft: #2d2d31; --pd-soft-2: #353539; --pd-line: #3f3f45; --pd-line-2: #55555d;
+  --pd-text: #ececee; --pd-text-2: #b4b4bb; --pd-text-3: #92929b;
+  --pd-bar: #202022; --pd-pop: #2a2a2d; --pd-mid: #434349; --pd-hov: #3a3a3f; --pd-field: #1e1e20; --pd-thumb: #55555d;
+  /* ชิ้นที่ใช้ตัวแปร --ui-* (docs/ui-mode.md เช่น แถวเพลง) → โทนเดียวกัน */
+  --ui-page: #1e1e20; --ui-page-2: #1e1e20; --ui-panel: #262629; --ui-raised: #353539; --ui-hover: #3a3a3f;
+  --ui-border: #3f3f45; --ui-border-soft: #3f3f45; --ui-border-strong: #55555d;
+  --ui-text: #ececee; --ui-text-2: #b4b4bb; --ui-text-3: #a0a0a8; --ui-muted: #92929b;
+  --ui-danger-bg: #3a1d22; --ui-danger-text: #f28b82; --ui-danger-border: #6b2e35; --ui-warn-bg: #3a3018; --ui-warn-text: #f3c969; --ui-warn-border: #6b5520;
+  --ui-ok-bg: #17332a; --ui-ok-text: #7fd49b; --ui-ai-bg: #2a2344; --ui-ai-text: #cfc4ff; --ui-ai-border: #4b3f86; --ui-accent-soft: #3a2618; --ui-accent-text: #f5a46e;
+  --ui-info-bg: #1b2a47; --ui-info-text: #8ab4f8; --ui-info-border: #34507f;
+  background: #1b1b1d; color-scheme: dark;
+}
+html[data-erp-dark="graphite"] [data-work-stage] { background-color: #141416; }
+html[data-dark-gray] :is([data-work-stage], [data-dark-stage]) { background-color: #808080 !important; }
+html[data-dark-gray] [data-dark-stage] { box-shadow: 0 0 0 6px #808080; }
 html[data-erp-dark] body { background: transparent; color: var(--pd-text); }
 html[data-erp-dark] [data-shell-root] { background: transparent; }
 html[data-erp-dark] :is(.bg-white, .bg-white\/95, .bg-white\/90, .bg-white\/80, .bg-white\/70, .bg-slate-50\/95, .bg-gray-50\/95) { background-color: var(--pd-panel); }
-html[data-erp-dark] [data-shell-topbar], html[data-erp-dark] [data-shell-chrome] { background-color: rgba(3, 16, 28, 0.85); backdrop-filter: blur(8px); }
+html[data-erp-dark] [data-shell-topbar], html[data-erp-dark] [data-shell-chrome] { background-color: var(--pd-bar); backdrop-filter: blur(8px); }
 /* ป๊อป/แผงข้าง/จอเต็ม = พื้นทึบ ไม่ให้วิดีโอทะลุ (เจ้าของเจอ 2026-12-20 ป๊อปแก้จอทีวี) · ชั้นในยังโปร่งตามเดิม */
-html[data-erp-dark] :is([data-tm-pop], [data-erp-modal].bg-white, [data-erp-modal].bg-slate-50, [data-erp-modal].bg-slate-100) { background-color: #071a2b !important; }
+html[data-erp-dark] :is([data-tm-pop], [data-erp-modal].bg-white, [data-erp-modal].bg-slate-50, [data-erp-modal].bg-slate-100) { background-color: var(--pd-pop) !important; }
 html[data-erp-dark] :is(.bg-slate-50, .bg-gray-50, .bg-zinc-50, .bg-neutral-50, .bg-slate-50\/60, .bg-slate-50\/50, .bg-slate-50\/40, .bg-slate-50\/80) { background-color: var(--pd-soft); }
 html[data-erp-dark] :is(.bg-slate-100, .bg-gray-100, .bg-zinc-100, .bg-neutral-100) { background-color: var(--pd-soft-2); }
-html[data-erp-dark] :is(.bg-slate-200, .bg-gray-200, .bg-slate-300, .bg-gray-300, .bg-slate-200\/80, .bg-slate-200\/60, .bg-gray-200\/80, .bg-slate-100\/80) { background-color: rgba(95, 240, 255, 0.18); }
-html[data-erp-dark] :is(.hover\:bg-slate-50, .hover\:bg-gray-50, .hover\:bg-white, .hover\:bg-slate-100, .hover\:bg-gray-100):hover { background-color: rgba(95, 240, 255, 0.12); }
+html[data-erp-dark] :is(.bg-slate-200, .bg-gray-200, .bg-slate-300, .bg-gray-300, .bg-slate-200\/80, .bg-slate-200\/60, .bg-gray-200\/80, .bg-slate-100\/80) { background-color: var(--pd-mid); }
+html[data-erp-dark] :is(.hover\:bg-slate-50, .hover\:bg-gray-50, .hover\:bg-white, .hover\:bg-slate-100, .hover\:bg-gray-100):hover { background-color: var(--pd-hov); }
 html[data-erp-dark] :is(.text-slate-900, .text-slate-800, .text-slate-700, .text-gray-900, .text-gray-800, .text-gray-700, .text-black, .text-zinc-800, .text-neutral-800) { color: var(--pd-text); }
 html[data-erp-dark] :is(.text-slate-600, .text-slate-500, .text-gray-600, .text-gray-500, .text-zinc-500, .text-neutral-500) { color: var(--pd-text-2); }
 html[data-erp-dark] :is(.text-slate-400, .text-slate-300, .text-gray-400, .text-gray-300) { color: var(--pd-text-3); }
 html[data-erp-dark] :is(.border-slate-50, .border-slate-100, .border-slate-200, .border-slate-300, .border-gray-100, .border-gray-200, .border-gray-300, .border-zinc-200) { border-color: var(--pd-line); }
 html[data-erp-dark] :is(.border-slate-400, .border-gray-400, .hover\:border-slate-300:hover, .hover\:border-slate-400:hover) { border-color: var(--pd-line-2); }
 html[data-erp-dark] :is(.divide-slate-50, .divide-slate-100, .divide-slate-200, .divide-gray-100, .divide-gray-200) > :not([hidden]) ~ :not([hidden]) { border-color: var(--pd-line); }
-html[data-erp-dark] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea) { background-color: rgba(0, 10, 20, 0.45); color: var(--pd-text); border-color: var(--pd-line-2); }
+html[data-erp-dark] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea) { background-color: var(--pd-field); color: var(--pd-text); border-color: var(--pd-line-2); }
 html[data-erp-dark] :is(input, textarea)::placeholder { color: var(--pd-text-3); }
 html[data-erp-dark] :is(.shadow, .shadow-sm, .shadow-md, .shadow-lg, .shadow-xl) { --tw-shadow-color: rgba(0, 0, 0, 0.5); }
 html[data-erp-dark] :is(.ring-slate-200, .ring-slate-100, .ring-gray-200) { --tw-ring-color: var(--pd-line); }
@@ -516,7 +534,28 @@ html[data-erp-dark] [data-tab-key][style*="background: rgb(255, 255, 255)"] { ba
 html[data-erp-dark] [data-tab-key][style*="border-color: rgb(226, 232, 240)"] { border-color: var(--pd-line) !important; }
 html[data-erp-dark] [data-tab-key][style*="color: rgb(71, 85, 105)"] { color: var(--pd-text-2) !important; }
 html[data-erp-dark] [style*="background: rgb(241, 245, 249)"]:has(> [data-tab-key]) { background: var(--pd-soft) !important; }
-html[data-erp-dark] ::-webkit-scrollbar-thumb { background-color: rgba(95, 240, 255, 0.22); }
+html[data-erp-dark] ::-webkit-scrollbar-thumb { background-color: var(--pd-thumb); }
+/* เก็บรายละเอียดเฉพาะเทาเข้ม: ช่องกรอกเรียบ (เส้นโผล่ตอนชี้/พิมพ์) · เงาขาวปลายแถบเลื่อน · สีม่วงของแท็บ · กราฟในแผงปรับภาพ */
+html[data-erp-dark="graphite"] :is(input, textarea, select).border-transparent:not(:hover):not(:focus) { border-color: transparent !important; background-color: transparent !important; }
+html[data-erp-dark="graphite"] :is(input, textarea, select):focus { border-color: #a78bfa !important; }
+html[data-erp-dark="graphite"] .bg-gradient-to-r.from-white { background-image: linear-gradient(to right, var(--pd-panel) 45%, transparent); }
+html[data-erp-dark="graphite"] .bg-gradient-to-l.from-white { background-image: linear-gradient(to left, var(--pd-panel) 45%, transparent); }
+html[data-erp-dark="graphite"] .bg-slate-200\/70 { background-color: var(--pd-mid); }
+/* แท็บกลางวาดสีเป็น style ตรง — หน้าจากเซิร์ฟเวอร์เขียน "background:#ffffff" · วาดในเครื่องเขียน "background: rgb(255, 255, 255)" → ต้องจับทั้งสองแบบ */
+html[data-erp-dark="graphite"] [data-tab-key]:is([style*="background:#fff"], [style*="background: rgb(255, 255, 255)"]) { background: var(--pd-soft-2) !important; }
+html[data-erp-dark="graphite"] [data-tab-key]:is([style*="border-color:#e2e8f0"], [style*="border-color: rgb(226, 232, 240)"], [style*="solid rgb(226, 232, 240)"]) { border-color: var(--pd-line) !important; }
+html[data-erp-dark="graphite"] [data-tab-key]:is([style*="color:#475569"], [style*="color: rgb(71, 85, 105)"]) { color: var(--pd-text-2) !important; }
+html[data-erp-dark="graphite"] [data-tab-key][aria-selected="true"]:is([style*="background:rgba("], [style*="background: rgba("]) { color: #c4b5fd !important; background: rgb(139 92 246 / .24) !important; }
+html[data-erp-dark="graphite"] [data-tab-key] > span:first-child[style^="color"] { filter: brightness(1.55); }
+html[data-erp-dark="graphite"] [data-tab-key] span:is([style*="padding:0 6px"], [style*="padding: 0px 6px"]):is([style*="rgba("]) { color: #c4b5fd !important; }
+html[data-erp-dark="graphite"] button[aria-haspopup="listbox"]:is([style*="background:rgba("], [style*="background: rgba("]), html[data-erp-dark="graphite"] [role="option"]:is([style*="background:rgba("], [style*="background: rgba("]) { color: #c4b5fd !important; background: rgb(139 92 246 / .24) !important; }
+html[data-erp-dark="graphite"] [role="option"]:is([style*="color:#334155"], [style*="color: rgb(51, 65, 85)"]) { color: var(--pd-text) !important; }
+html[data-erp-dark="graphite"] .min-h-screen:is(.bg-slate-50, .bg-white) { background-color: #1b1b1d; }
+html[data-erp-dark="graphite"] [role="switch"] .bg-white { background-color: #fff; }
+html[data-erp-dark="graphite"] svg rect[fill="#f8fafc"] { fill: #1e1e20; stroke: #55555d; }
+html[data-erp-dark="graphite"] svg rect:is([fill="#e2e8f0"], [fill="#cbd5e1"]) { fill: #55555d; }
+html[data-erp-dark="graphite"] svg line:is([stroke="#e5e7eb"], [stroke="#cbd5e1"]) { stroke: #3f3f45; }
+html[data-erp-dark="graphite"] svg line[stroke="#0f172a"] { stroke: #ececee; }
 html[data-erp-dark] :is(.bg-amber-50,.bg-amber-100){background-color:rgb(251 191 36 / .14)}
 html[data-erp-dark] .bg-amber-200{background-color:rgb(251 191 36 / .24)}
 html[data-erp-dark] :is(.text-amber-600,.text-amber-700,.text-amber-800,.text-amber-900){color:#fcd34d}
@@ -625,8 +664,9 @@ html[data-erp-dark] :is([class*="bg-blue-50/"],[class*="bg-blue-100/"]){backgrou
 html[data-erp-dark] :is([class*="bg-brand-50/"],[class*="bg-brand-100/"]){background-color:rgb(var(--tm-primary-400) / .14)}
 html[data-erp-dark] :is([class*="bg-violet-50/"],[class*="bg-violet-100/"]){background-color:rgb(var(--tm-accent-400) / .14)}
 html[data-erp-dark] :is([class*="bg-slate-50/"],[class*="bg-gray-50/"],[class*="bg-slate-100/"],[class*="bg-gray-100/"]){background-color:var(--pd-soft)}
-html[data-erp-dark] :is(.bg-white.shadow-lg, .bg-white.shadow-xl, .bg-white.shadow-2xl, [role=menu].bg-white, [role=listbox].bg-white){background-color:#071a2b}
+html[data-erp-dark] :is(.bg-white.shadow-lg, .bg-white.shadow-xl, .bg-white.shadow-2xl, [role=menu].bg-white, [role=listbox].bg-white){background-color:var(--pd-pop)}
 /* PANDORA-HEX:START — สร้างโดย scripts/gen-pandora-hex.mjs ห้ามแก้มือ */
+html[data-erp-dark] :is(.bg-\[\#93c5fd\]) { background-color: hsl(212 75% 55% / 0.24); }
 html[data-erp-dark] :is(.bg-\[\#AFA9EC\]) { background-color: hsl(245 64% 55% / 0.24); }
 html[data-erp-dark] :is(.bg-\[\#BFDCC3\]) { background-color: hsl(128 29% 55% / 0.24); }
 html[data-erp-dark] :is(.bg-\[\#CFCEC8\], .bg-\[\#D1D5DB\], .bg-\[\#DCDBD6\], .bg-\[\#E6E5E1\], .hover\:bg-\[\#E6E5E1\]:hover) { background-color: var(--pd-line); }
@@ -635,7 +675,8 @@ html[data-erp-dark] :is(.bg-\[\#DCE5FB\], .hover\:bg-\[\#E2E9FB\]:hover) { backg
 html[data-erp-dark] :is(.bg-\[\#DCFCE7\]) { background-color: hsl(141 75% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#E3F2E8\]) { background-color: hsl(140 37% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#E3F4EA\]) { background-color: hsl(145 44% 55% / 0.16); }
-html[data-erp-dark] :is(.bg-\[\#E5E7EB\], .bg-\[\#ECEBE7\], .bg-\[\#EEEDE9\], .bg-\[\#EEF0F2\], .bg-\[\#EFEDE8\], .bg-\[\#F0EFEB\], .bg-\[\#F1EFEA\], .bg-\[\#F1F0EC\], .bg-\[\#F3F2EF\], .bg-\[\#F3F4F6\], .bg-\[\#F4F2EE\], .bg-\[\#F4F4F2\], .bg-\[\#F6F6F4\], .hover\:bg-\[\#ECEBE7\]:hover, .hover\:bg-\[\#F3F2EF\]:hover, .hover\:bg-\[\#F4F4F2\]:hover, .hover\:bg-\[\#F6F6F4\]:hover) { background-color: var(--pd-soft-2); }
+html[data-erp-dark] :is(.bg-\[\#E5E7EB\], .bg-\[\#ECEBE7\], .bg-\[\#EEEDE9\], .bg-\[\#EEF0F2\], .bg-\[\#EFEDE8\], .bg-\[\#F0EFEB\], .bg-\[\#F1EFEA\], .bg-\[\#F1F0EC\], .bg-\[\#F3F2EF\], .bg-\[\#F3F4F6\], .bg-\[\#F4F2EE\], .bg-\[\#F4F4F2\], .bg-\[\#F6F6F4\], .bg-\[\#efeeea\], .bg-\[\#f3f1ee\], .hover\:bg-\[\#ECEBE7\]:hover, .hover\:bg-\[\#F3F2EF\]:hover, .hover\:bg-\[\#F4F4F2\]:hover, .hover\:bg-\[\#F6F6F4\]:hover) { background-color: var(--pd-soft-2); }
+html[data-erp-dark] :is(.bg-\[\#E9EDF8\]) { background-color: hsl(224 52% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#EEF2FC\]) { background-color: hsl(223 70% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#EEF2FD\], .bg-\[\#F3F6FE\]) { background-color: hsl(224 75% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#EEF3FF\], .bg-\[\#F5F8FF\]) { background-color: hsl(222 75% 55% / 0.16); }
@@ -650,6 +691,7 @@ html[data-erp-dark] :is(.bg-\[\#F4EFE6\]) { background-color: hsl(39 39% 55% / 0
 html[data-erp-dark] :is(.bg-\[\#F6F4EF\]) { background-color: hsl(43 28% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#F6F7F9\], .bg-\[\#F9FAFB\], .bg-\[\#FAFAF8\], .bg-\[\#FCFCFB\], .bg-\[\#fbfbfc\], .hover\:bg-\[\#FAFAF8\]:hover) { background-color: var(--pd-panel); }
 html[data-erp-dark] :is(.bg-\[\#F7F5F0\]) { background-color: hsl(43 30% 55% / 0.16); }
+html[data-erp-dark] :is(.bg-\[\#F7F9FF\]) { background-color: hsl(225 75% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#FBE5E5\], .hover\:bg-\[\#FBE5E5\]:hover) { background-color: hsl(0 73% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#FBF0D9\], .bg-\[\#FDF0D5\]) { background-color: hsl(41 75% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#FDE8E6\]) { background-color: hsl(5 75% 55% / 0.16); }
@@ -658,15 +700,22 @@ html[data-erp-dark] :is(.bg-\[\#FDF3F2\]) { background-color: hsl(5 73% 55% / 0.
 html[data-erp-dark] :is(.bg-\[\#FEF3C7\]) { background-color: hsl(48 75% 55% / 0.24); }
 html[data-erp-dark] :is(.bg-\[\#FFF4DF\], .bg-\[\#FFF6E5\]) { background-color: hsl(39 75% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#FFF8EA\]) { background-color: hsl(40 75% 55% / 0.16); }
+html[data-erp-dark] :is(.bg-\[\#bae6fd\]) { background-color: hsl(201 75% 55% / 0.24); }
+html[data-erp-dark] :is(.bg-\[\#e6c99a\]) { background-color: hsl(37 60% 55% / 0.24); }
+html[data-erp-dark] :is(.bg-\[\#e8f0f7\]) { background-color: hsl(208 48% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#e8f8ec\]) { background-color: hsl(135 53% 55% / 0.16); }
+html[data-erp-dark] :is(.bg-\[\#f1e3c8\]) { background-color: hsl(40 59% 55% / 0.24); }
+html[data-erp-dark] :is(.bg-\[\#f3dfbd\]) { background-color: hsl(38 69% 55% / 0.24); }
 html[data-erp-dark] :is(.bg-\[\#f8f7f4\]) { background-color: hsl(45 22% 55% / 0.16); }
 html[data-erp-dark] :is(.bg-\[\#fbfaf7\]) { background-color: hsl(45 33% 55% / 0.16); }
+html[data-erp-dark] :is(.bg-\[\#fdf6e6\]) { background-color: hsl(42 75% 55% / 0.16); }
 html[data-erp-dark] :is(.border-\[\#93C5FD\], .hover\:border-\[\#93C5FD\]:hover) { border-color: hsl(212 75% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#BBF7D0\]) { border-color: hsl(141 75% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#BFDCC3\]) { border-color: hsl(128 29% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#C9C8C2\], .border-\[\#CFCEC8\], .border-\[\#D1D5DB\], .border-\[\#D9D8D3\], .border-\[\#DCDBD6\], .border-\[\#E5E7EB\], .border-\[\#E6E5E1\], .border-\[\#ECEBE7\], .border-\[\#EEEDE9\], .border-\[\#F0EFEB\], .border-\[\#F1F0EC\], .border-\[\#F3F2EF\], .border-\[\#F3F4F6\]) { border-color: var(--pd-line); }
 html[data-erp-dark] :is(.border-\[\#C9D5F5\]) { border-color: hsl(224 69% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#C9D6F5\]) { border-color: hsl(222 69% 62% / 0.45); }
+html[data-erp-dark] :is(.border-\[\#C9D6F7\]) { border-color: hsl(223 74% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#C9DBEE\]) { border-color: hsl(211 52% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#E8C4C4\]) { border-color: hsl(0 44% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#ECE7DA\]) { border-color: hsl(43 32% 62% / 0.45); }
@@ -677,14 +726,15 @@ html[data-erp-dark] :is(.border-\[\#F2C7C2\]) { border-color: hsl(6 65% 62% / 0.
 html[data-erp-dark] :is(.border-\[\#F2D9A6\]) { border-color: hsl(40 75% 62% / 0.45); }
 html[data-erp-dark] :is(.border-\[\#FECACA\]) { border-color: hsl(0 75% 62% / 0.45); }
 html[data-erp-dark] :is(.hover\:bg-\[\#FAF8F3\]:hover) { background-color: hsl(43 41% 55% / 0.16); }
-html[data-erp-dark] :is(.hover\:text-\[\#1C1C1B\]:hover, .text-\[\#1C1C1B\], .text-\[\#1f1f1f\], .text-\[\#2A2A28\], .text-\[\#374151\], .text-\[\#3E3E3A\], .text-\[\#4A4A46\]) { color: var(--pd-text); }
+html[data-erp-dark] :is(.hover\:text-\[\#1C1C1B\]:hover, .text-\[\#1C1C1B\], .text-\[\#1f1f1f\], .text-\[\#2A2A28\], .text-\[\#2a2523\], .text-\[\#374151\], .text-\[\#3E3E3A\], .text-\[\#4A4A46\]) { color: var(--pd-text); }
 html[data-erp-dark] :is(.hover\:text-\[\#1D3E9A\]:hover, .text-\[\#1D3E9A\]) { color: hsl(224 68% 74% / 1); }
-html[data-erp-dark] :is(.hover\:text-\[\#6B6B66\]:hover, .hover\:text-\[\#8A8984\]:hover, .text-\[\#4B5563\], .text-\[\#5E5E59\], .text-\[\#6B6B66\], .text-\[\#6B7280\], .text-\[\#80848e\], .text-\[\#8A8984\], .text-\[\#8A8A84\]) { color: var(--pd-text-2); }
+html[data-erp-dark] :is(.hover\:text-\[\#6B6B66\]:hover, .hover\:text-\[\#8A8984\]:hover, .text-\[\#4B5563\], .text-\[\#5E5E59\], .text-\[\#6B6B66\], .text-\[\#6B7280\], .text-\[\#6b635e\], .text-\[\#80848e\], .text-\[\#8A8984\], .text-\[\#8A8A84\]) { color: var(--pd-text-2); }
 html[data-erp-dark] :is(.hover\:text-\[\#A8A7A1\]:hover, .text-\[\#949ba4\], .text-\[\#9A9993\], .text-\[\#9CA3AF\], .text-\[\#A8A7A1\], .text-\[\#B4B3AD\], .text-\[\#B5B4AE\], .text-\[\#B8B7B1\], .text-\[\#BDBCB6\], .text-\[\#CFCEC8\]) { color: var(--pd-text-3); }
 html[data-erp-dark] :is(.hover\:text-\[\#C92A2A\]:hover) { color: hsl(0 65% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#00a8fc\]) { color: hsl(200 85% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#06C755\]) { color: hsl(145 85% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#111827\]) { color: hsl(221 39% 74% / 1); }
+html[data-erp-dark] :is(.text-\[\#12395b\]) { color: hsl(208 67% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#15803D\]) { color: hsl(142 72% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#166534\]) { color: hsl(143 64% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#17613A\]) { color: hsl(148 62% 74% / 1); }
@@ -695,6 +745,7 @@ html[data-erp-dark] :is(.text-\[\#1E40AF\]) { color: hsl(226 71% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#1E5A33\]) { color: hsl(141 50% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#1E7B4A\]) { color: hsl(148 61% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#1F4E79\]) { color: hsl(209 59% 74% / 1); }
+html[data-erp-dark] :is(.text-\[\#1b7a43\]) { color: hsl(145 64% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#2563EB\]) { color: hsl(221 83% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#2B4A9A\]) { color: hsl(223 56% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#2B55C8\]) { color: hsl(224 65% 74% / 1); }
@@ -721,4 +772,6 @@ html[data-erp-dark] :is(.text-\[\#C2410C\]) { color: hsl(17 85% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#C98A00\]) { color: hsl(41 85% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#DC2626\]) { color: hsl(0 72% 74% / 1); }
 html[data-erp-dark] :is(.text-\[\#E8590C\]) { color: hsl(21 85% 74% / 1); }
+html[data-erp-dark] :is(.text-\[\#b3202f\]) { color: hsl(354 70% 74% / 1); }
+html[data-erp-dark] :is(.text-\[\#b3261e\]) { color: hsl(3 71% 74% / 1); }
 /* PANDORA-HEX:END */

@@ -54,7 +54,7 @@ export function swapPhotos(photos: Record<string, JobPhoto>, x: string, y: strin
   const out = { ...photos }, a = photos[x], b = photos[y];
   const put = (id: string, p: JobPhoto | undefined, was: JobPhoto | undefined) => {
     if (!p) { delete out[id]; return; }
-    const n: JobPhoto = { key: p.key, label: p.label, ...(p.raw ? { raw: p.raw } : {}) };
+    const n: JobPhoto = { key: p.key, label: p.label, ...(p.raw ? { raw: p.raw } : {}), ...(p.look ? { look: p.look } : {}) };
     if (was?.blur !== undefined) n.blur = was.blur;
     if (was?.zoom !== undefined) n.zoom = was.zoom;
     out[id] = n;

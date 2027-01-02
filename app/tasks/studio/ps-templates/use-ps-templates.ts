@@ -7,7 +7,7 @@ import { tr } from "@/lib/lang";
 import type { PsdJob, PsdTemplate } from "@/lib/studio-psd-templates";
 
 export type TplCan = { edit: boolean; approve: boolean; manage: boolean };
-async function get<T>(path: string): Promise<T> {
+export async function get<T>(path: string): Promise<T> {
   const res = await apiFetch(path), j = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw new Error(j.error || tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Couldn't load the data, please try again"));
   return j as T;

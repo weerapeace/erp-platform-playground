@@ -157,8 +157,12 @@ function useHistogram(src: string | null | undefined): number[] | null {
 type EyeDropperCtor = new () => { open: () => Promise<{ sRGBHex: string }> };
 
 export function PhotoFxPanel({
-  value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, pieceMask, prefScope = "card", targetId,
+  value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, pieceMask, prefScope = "card", targetId, noBlend = false, defaultMode = "simple",
 }: {
+  /** โหมดที่เปิดมาครั้งแรก (หลังจากนั้นจำที่เลือกล่าสุด แยกตาม prefScope) */
+  defaultMode?: "simple" | "adv";
+  /** ซ่อนโหมดผสม — ที่ที่อบค่าแต่งลงไฟล์รูป (ไม่รู้สีที่อยู่ข้างใต้) เช่น ตัวแก้เทมเพลต Studio */
+  noBlend?: boolean;
   value: PhotoLook | undefined;
   /** key = รวมการลากแถบเป็นขั้นย้อนเดียว (ส่งต่อให้ตัวเก็บประวัติของผู้เรียก) */
   onChange: (look: PhotoLook | undefined, key?: string) => void;
@@ -183,7 +187,7 @@ export function PhotoFxPanel({
 }) {
   const t = useT();
   const toast = useToast();
-  const [ui, setUi] = useUserPref<UiPref>(`photo-fx-ui:${prefScope}`, { mode: "simple" }, parseUi);
+  const [ui, setUi] = useUserPref<UiPref>(`photo-fx-ui:${prefScope}`, { mode: defaultMode }, parseUi);
   const [mine, setMine] = useUserPref<MyPreset[]>("photo-fx-mine", [], parseMine);
   const [open, setOpen] = useState<AdvKey | null>(null);
   const [clip, setClip] = useState<PhotoLook | undefined>(undefined);
@@ -427,7 +431,7 @@ export function PhotoFxPanel({
     { key: "stroke", grp: "fx", icon: "i:square-rounded", th: "เส้นขอบ", en: "Stroke", on: !!fin.stroke },
     { key: "shadow", grp: "fx", icon: "i:moon", th: "เงา", en: "Shadow", on: !!fin.shadow },
     { key: "glow", grp: "fx", icon: "i:sparkles", th: "เรืองแสง", en: "Glow", on: !!fin.glow },
-    { key: "blend", grp: "piece", icon: "i:layers-subtract", th: "โหมดผสม", en: "Blend", on: !!fin.blend },
+    { key: "blend", grp: "piece", icon: "i:layers-subtract", th: "โหมดผสม", en: "Blend", on: !!fin.blend, hide: noBlend },
     { key: "opacity", grp: "piece", icon: "i:eye", th: "ความทึบ", en: "Opacity", on: (opacity ?? 1) < 1, hide: !onOpacity },
     { key: "flip", grp: "piece", icon: "i:arrows-horizontal", th: "กลับด้าน", en: "Flip", on: !!flipX || !!fin.flipY },
     { key: "erase", grp: "piece", icon: "i:eraser", th: "ยางลบ", en: "Eraser", on: !!erase?.erased, hide: !erase },

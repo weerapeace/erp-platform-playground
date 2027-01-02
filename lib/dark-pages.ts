@@ -7,20 +7,26 @@
 //   ตัวทา = components/erp-theme/pandora-layer (วางใน ThemeApplier · ทุกเชลล์)
 // ============================================================
 
+export type DarkLook = "pandora" | "graphite";
 export type DarkPageDef = {
   /** หน้าที่รองรับ (ขึ้นต้นด้วย) */
   path: string;
   label: string; label_en: string;
+  /** pandora = ทะเลมืด (ปุ่มลอยมุมขวาล่าง) · graphite = เทาเข้มเรียบ ไม่มีวิดีโอ/แสง (หน้าที่ต้องดูสีรูป · ปุ่มอยู่บนแถบของหน้าเอง = DarkToggle) */
+  look: DarkLook;
   /** เล่นวิดีโอพื้นหลังได้ (false = ภาพนิ่ง + แสงเรือง) */
   video: boolean;
 };
 
 export const DARK_PAGES: readonly DarkPageDef[] = [
-  { path: "/master/qc-warehouse", label: "โกดัง QC", label_en: "QC warehouse", video: true },
+  { path: "/master/qc-warehouse", label: "โกดัง QC", label_en: "QC warehouse", look: "pandora", video: true },
+  { path: "/tasks/studio", label: "Creative Studio", label_en: "Creative Studio", look: "graphite", video: false },
 ];
 
 /** id ส่วนในหน้าตาของฉัน */
 export const PANDORA_SECTION_ID = "pandora";
+export const GRAPHITE_SECTION_ID = "graphite";
+export const darkPaths = (look: DarkLook): string[] => DARK_PAGES.filter((p) => p.look === look).map((p) => p.path);
 
 /** ไฟล์บน R2 (ส่งผ่านตัวเสิร์ฟรูป erp-img) — วิดีโอ 10 วิ วนไป-กลับ 1080p ~1.5MB · ภาพนิ่ง ~40KB */
 export const PANDORA_MEDIA = {
@@ -44,6 +50,12 @@ export function darkPageFor(path: string | null | undefined): DarkPageDef | null
   return DARK_PAGES.find((p) => path === p.path || path.startsWith(p.path + "/")) ?? null;
 }
 
+/** โหมดเทาเข้มของหน้านี้ · gray = พื้นรอบภาพเป็นเทากลาง 50% (ตาไม่หลอกสีรูป) */
+export function graphiteState(page: DarkPageDef | null, v: Record<string, unknown>): { on: boolean; gray: boolean } {
+  const on = page?.look === "graphite" && v.on === true;
+  return { on, gray: on && v.gray !== false };
+}
+
 export type PandoraEnv = { mobile: boolean; motionOff: boolean; saveData: boolean };
 export type PandoraState = {
   on: boolean;
@@ -61,7 +73,7 @@ export type PandoraState = {
 
 /** ค่าที่ใช้จริงบนหน้านี้ (ค่าของคน + เครื่อง) */
 export function pandoraState(page: DarkPageDef | null, v: Record<string, unknown>, env: PandoraEnv): PandoraState {
-  const on = !!page && v.on === true;
+  const on = page?.look === "pandora" && v.on === true;
   const dimRaw = Number(v.dim);
   const dim = Number.isFinite(dimRaw) ? Math.min(DIM_MAX, Math.max(DIM_MIN, dimRaw)) : DIM_DEFAULT;
   const lite = env.mobile || env.motionOff || env.saveData;

@@ -2,7 +2,7 @@
  * 🖼 คิว "ใส่รูปลงเทมเพลต Photoshop"
  * GET  /api/studio/psd-jobs            → งานของฉันล่าสุด · ?all=1 ทั้งทีม · ?queue=1 เฉพาะที่รอ/กำลังทำ (แผง Photoshop) · ?trash=1
  * POST /api/studio/psd-jobs            → { template_id, size_key, title, project_id?, photos, words, color, brand_theme_id?, festival_id? } เข้าคิว
- *   + sizes: [{ size_key, words, lettering }] (2–8) = ส่งหลายขนาดครั้งเดียว ได้งานละขนาด batch_id เดียวกัน → data เป็นรายการ
+ *   + sizes: [{ size_key, words, lettering, elements, look }] (2–8) = ส่งหลายขนาดครั้งเดียว ได้งานละขนาด batch_id เดียวกัน → data เป็นรายการ
  * สิทธิ์ studio.view (ดู) · studio.edit (ส่ง) · audit
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // ตรวจทุกขนาดให้ผ่านก่อน แล้วค่อยบันทึกครั้งเดียว — ไม่มีขนาดไหนเข้าคิวไปครึ่งเดียว
   const list: { input: JobInput; lettering: JobLettering | null }[] = [];
   for (const one of many ?? [body]) {
-    const r = cleanJobInput({ ...body, size_key: one.size_key, words: one.words }, tpl, isSafeR2Key), at = many ? `${tpl.sizes.find((z) => z.key === one.size_key)?.label ?? ""}: ` : "";
+    const r = cleanJobInput({ ...body, size_key: one.size_key, words: one.words, elements: one.elements, look: one.look }, tpl, isSafeR2Key), at = many ? `${tpl.sizes.find((z) => z.key === one.size_key)?.label ?? ""}: ` : "";
     if (!r.ok) return bad(at + r.error);
     const lt = await resolveJobLettering(admin, one.lettering).catch(() => ({ ok: false as const, error: "โหลดตัวหนังสือแต่งไม่สำเร็จ กรุณาลองใหม่" }));
     if (!lt.ok) return bad(at + lt.error);

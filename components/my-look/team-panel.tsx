@@ -20,6 +20,8 @@ const FIELD_LABEL: Record<string, [string, string]> = {
   flash: ["สีตอนยิงถูก/ผิด", "Scan colours"], flashOk: ["สียิงถูก (เลือกเอง)", "Right colour (custom)"], flashBad: ["สียิงผิด (เลือกเอง)", "Wrong colour (custom)"],
   volume: ["ความดังเสียง (%)", "Sound volume (%)"], imgSize: ["ขนาดรูปสินค้า", "Product image size"], dark: ["พื้นมืด", "Dark background"],
   showCam: ["โชว์ภาพกล้อง", "Show camera view"], showPack: ["โชว์บรรจุภัณฑ์", "Show packaging"],
+  on: ["เปิดโหมดมืด", "Dark mode on"], gray: ["พื้นรอบภาพเป็นเทากลาง", "Neutral gray around the picture"], dim: ["ความมืดพื้นหลัง (%)", "Background darkness (%)"],
+  glow: ["แสงเรืองตามเมาส์", "Glow under the mouse"], scene: ["ฉากพื้นหลัง", "Background scene"], fireflies: ["หิ่งห้อย", "Fireflies"], hover: ["กรอบเรืองตอนชี้", "Glowing border on hover"],
 };
 const CHOICE_LABEL: Record<string, [string, string]> = { s: ["เล็ก", "Small"], m: ["กลาง", "Medium"], l: ["ใหญ่", "Large"] };
 

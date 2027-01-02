@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/icon";
 import { useLang, useT } from "@/components/i18n";
 import { ConfirmDialog } from "@/components/modal";
@@ -24,6 +25,7 @@ import { apiFetch } from "@/lib/api";
 import type { CreativeTaskPickerValue, ParentSkuPickerValue } from "@/components/pickers";
 import { formatDateTime } from "@/lib/date";
 import { STUDIO_STATUSES, filterProjects, statusInfo, type StudioListRow, type StudioStatus } from "@/lib/creative-studio";
+import { StudioNav } from "./studio-nav";
 import { studioWrite, useStudioData } from "./use-studio";
 import { ProjectFormModal } from "./project-form-modal";
 import { SizesSettingsModal } from "./sizes-settings-modal";
@@ -57,7 +59,8 @@ export function StudioProjects() {
     try {
       const u = new URL(window.location.href);
       if (id) u.searchParams.set("p", id); else u.searchParams.delete("p");
-      u.searchParams.delete("new"); u.searchParams.delete("task");
+      u.searchParams.set("view", "projects");   // อยู่หน้าโปรเจกต์ต่อ ไม่เด้งกลับหน้าเทมเพลต
+      u.searchParams.delete("new"); u.searchParams.delete("task"); u.searchParams.delete("parent");
       window.history.replaceState(window.history.state, "", u.toString());
     } catch { /* */ }
   };
@@ -83,6 +86,16 @@ export function StudioProjects() {
         .catch(() => setForm({ mode: "new" }));
     }
   }, [deepLinked, loading, trash, data.rows, editable]);
+
+  // เมนู ⋯ "ขนาดแพลตฟอร์ม" (?sizes=1) → เปิดหน้าต่างตั้งขนาด แล้วเอาออกจากลิงก์
+  const wantSizes = useSearchParams().get("sizes") === "1";
+  useEffect(() => {
+    if (!wantSizes || loading) return;
+    if (can.manage && !isPhone) setSizesOpen(true);
+    const u = new URL(window.location.href);
+    u.searchParams.delete("sizes");
+    window.history.replaceState(null, "", u.toString());
+  }, [wantSizes, loading, can.manage, isPhone]);
 
   const rows = useMemo(
     () => filterProjects(data.rows, { q, brandId, status, mineId: mine ? user?.id ?? null : null }),
@@ -161,51 +174,22 @@ export function StudioProjects() {
           onBack={() => openDetail(null)} onEdit={() => setForm({ mode: "edit", row: detailRow })}
           onStatus={(to) => void setRowStatus(detailRow, to)} />
       ) : (<>
-        {/* หัวหน้า */}
-        <div className="flex flex-wrap items-start gap-3">
+        {/* หัวหน้า — แถบรวมของ Studio (เมนู ⋯ มีขนาดแพลตฟอร์ม/ฟอนต์/ถังขยะ) */}
+        <StudioNav active="projects" trash={trash} onTrash={() => setTrash((v) => !v)} />
+        <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1">
-            <h1 className="text-lg font-semibold text-slate-800">{trash ? t("ถังขยะ Creative Studio", "Creative Studio trash") : "Creative Studio"}</h1>
+            <h2 className="text-base font-semibold text-slate-800">{t("โปรเจกต์แบนเนอร์เดิม", "Older banner projects")}</h2>
             <p className="text-sm text-slate-500">
-              {trash ? t("โปรเจกต์ที่ลบไว้ กู้คืนได้ทุกเมื่อ", "Deleted projects — restore any time") : isPhone ? t("ดูงานและอนุมัติ · แก้งานเต็มใช้บนคอม", "View and approve · full editing on desktop") : t("โปรเจกต์แบนเนอร์ — 1 โปรเจกต์ทำได้หลายขนาด ผูกสินค้าและใบงาน Creative ได้", "Banner projects — one project, many sizes; link products and Creative tasks")}
+              {trash ? t("โปรเจกต์ที่ลบไว้ กู้คืนได้ทุกเมื่อ", "Deleted projects — restore any time") : isPhone ? t("ดูงานและอนุมัติ · แก้งานเต็มใช้บนคอม", "View and approve · full editing on desktop") : t("1 โปรเจกต์ทำได้หลายขนาด ผูกสินค้าและใบงาน Creative ได้", "One project, many sizes; link products and Creative tasks")}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {can.manage && !trash && !isPhone && (
-              <button type="button" onClick={() => setSizesOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-                <Icon name="settings" /> {t("ขนาดแพลตฟอร์ม", "Platform sizes")}
-              </button>
-            )}
-            {!trash && (
-              <Link href="/tasks/studio/ps-templates" className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-sm text-violet-700 hover:bg-violet-100">
-                <Icon name="image" /> {t("เทมเพลต Photoshop", "Photoshop templates")}
-              </Link>
-            )}
-            {!trash && (
-              <Link href="/tasks/studio/lettering" className="inline-flex items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-sm text-violet-700 hover:bg-violet-100">
-                <Icon name="typography" /> {t("ตัวหนังสือแต่งแบนเนอร์", "Banner lettering")}
-              </Link>
-            )}
-            {!trash && (
-              <Link href="/tasks/studio/fonts" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-                <Icon name="typography" /> {t("คลังฟอนต์", "Font library")}
-              </Link>
-            )}
-            {!trash && (
-              <Link href="/tasks/studio/effects" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50" title="ทดสอบว่า AI อ่านเอฟเฟกต์ออกไหม">
-                <Icon name="sparkles" /> {t("ชุดทดสอบเอฟเฟกต์", "Effect tests")}
-              </Link>
-            )}
-            <button type="button" onClick={() => setTrash((v) => !v)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-              <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}
+          {editable && !trash && (
+            <button type="button" onClick={() => setForm({ mode: "new" })} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700">
+              <Icon name="plus" /> {t("โปรเจกต์ใหม่", "New project")}
             </button>
-            {editable && !trash && (
-              <button type="button" onClick={() => setForm({ mode: "new" })} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700">
-                <Icon name="plus" /> {t("โปรเจกต์ใหม่", "New project")}
-              </button>
-            )}
-          </div>
+          )}
         </div>
-  
+
         {/* ตัวกรอง */}
         {!trash && (
           <div className="flex flex-wrap items-center gap-2">
@@ -279,15 +263,16 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
 }) {
   const t = useT();
   const st = statusInfo(row.status);
-  const cover = imgUrl(row.cover_key);
+  const [dead, setDead] = useState<string | null>(null);   // รูปปกที่ไฟล์หายไปแล้ว → ขึ้น "ยังไม่มีภาพ" แทนช่องเทา
+  const coverUrl = imgUrl(row.cover_key), cover = coverUrl === dead ? null : coverUrl;
   const more = row.products.length > 1 ? ` +${row.products.length - 1}` : "";
   return (
     <div className={`group overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:border-slate-300 hover:shadow-sm ${busy ? "opacity-60" : ""}`}>
       <button type="button" onClick={onOpen} className="relative block w-full text-left" aria-label={t(`เปิด ${row.name}`, `Open ${row.name}`)}>
-        <div className={`flex w-full items-end bg-slate-100 bg-cover bg-center p-2 ${phone ? "aspect-[16/7]" : "aspect-[4/5]"}`}
-          style={cover ? { backgroundImage: `url("${cover}")` } : undefined}>
-          {!cover && <Icon name="photo" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-3xl text-slate-300" />}
-          <ToneChip tone={st.tone} size="sm">{t(st.th, st.en)}</ToneChip>
+        <div className={`flex w-full items-end bg-slate-100 p-2 ${phone ? "aspect-[16/7]" : "aspect-[4/5]"}`}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {cover ? <img src={cover} alt="" loading="lazy" onError={() => setDead(cover)} className="absolute inset-0 h-full w-full object-contain" /> : <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-xs text-slate-500"><Icon value="i:photo" size={32} className="text-slate-400" />{t("ยังไม่มีภาพ", "No image yet")}</span>}
+          <ToneChip tone={st.tone} size="sm" className="relative">{t(st.th, st.en)}</ToneChip>
         </div>
       </button>
       <div className="space-y-0.5 p-2.5">

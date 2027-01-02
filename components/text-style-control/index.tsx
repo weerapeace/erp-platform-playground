@@ -16,7 +16,9 @@ const QUICK_COLORS = ["#1e293b", "#64748b", "#633806", "#791F1F", "#be123c", "#c
 const QUICK_HIGHLIGHTS = ["#fef08a", "#fde68a", "#bbf7d0", "#bfdbfe", "#fbcfe8", "#ddd6fe", "#fed7aa", "#e2e8f0"];
 const QUICK_SIZES = [8, 10, 12, 14, 16, 18, 20, 22, 24];
 
-export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes, onReset, extra, className = "", optIn }: {
+export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes, onReset, extra, className = "", optIn, flat = false }: {
+  /** กางปุ่มหนา/เอียง/ขีดเส้นใต้ และจัดซ้าย/กลาง/ขวา เป็นไอคอนเรียงในแถวเลย ไม่ต้องเปิดเมนู (แผงแคบที่มีไม่กี่ปุ่ม) */
+  flat?: boolean;
   value: TextStyle;
   onChange: (next: TextStyle) => void;
   /** รายการฟอนต์ · ไม่ส่ง = ไม่มีปุ่มฟอนต์ */
@@ -50,6 +52,13 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
   );
   const note = (f: TextStyleFeature) => notes?.[f] ? <div className="mt-1 text-[11px] leading-snug text-amber-700">{notes[f]}</div> : null;
 
+  const STYLES = ([["bold", "bold", t("หนา", "Bold")], ["italic", "italic", t("เอียง", "Italic")], ["underline", "underline", t("ขีดเส้นใต้", "Underline")], ["strike", "strikethrough", t("ขีดฆ่า", "Strikethrough")]] as [TextStyleFeature & keyof TextStyle, string, string][]).filter(([k]) => show(k));
+  const ALIGNS: [TextAlign, string][] = [["left", t("ชิดซ้าย", "Left")], ["center", t("กึ่งกลาง", "Center")], ["right", t("ชิดขวา", "Right")]];
+  const flatRow = flat && <>
+    {STYLES.map(([k, icon, label]) => <button key={k} type="button" onClick={() => set({ [k]: !v[k] } as Partial<TextStyle>)} title={notes?.[k] ?? label} aria-label={label} aria-pressed={!!v[k]} className={`${btn(!!v[k])} ${notes?.[k] ? "opacity-60" : ""}`}><Icon value={`i:${icon}`} size={15} /></button>)}
+    {STYLES.length > 0 && show("align") && <span className="mx-0.5 h-5 w-px bg-slate-200" />}
+    {show("align") && ALIGNS.map(([a, label]) => <button key={a} type="button" onClick={() => set({ align: a })} title={label} aria-label={label} aria-pressed={(v.align ?? "left") === a} className={btn((v.align ?? "left") === a)}><Icon value={`i:align-${a}`} size={15} /></button>)}
+  </>;
   return (
     <div className={`flex flex-wrap items-center gap-1 ${className}`}>
       {show("font") && (
@@ -87,7 +96,8 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
           </div>}
         </Popover>
       )}
-      {(show("bold") || show("italic") || show("underline") || show("strike") || show("light")) && (
+      {flatRow}
+      {!flat && (show("bold") || show("italic") || show("underline") || show("strike") || show("light")) && (
         <Popover panelClassName="w-56 p-2" trigger={(toggle, open) => (
           <button type="button" onClick={toggle} title={t("หนา · เอียง · ขีดเส้น", "Bold · italic · lines")} className={btn(open || styleOn)}>
             <Icon value="i:bold" size={15} />{caret}
@@ -132,7 +142,7 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
           </div>}
         </Popover>
       )}
-      {show("align") && (
+      {!flat && show("align") && (
         <Popover panelClassName="p-1.5" trigger={(toggle, open) => (
           <button type="button" onClick={toggle} title={t("จัดตำแหน่ง", "Alignment")} className={btn(open)}>
             <Icon value={`i:align-${v.align ?? "left"}`} size={15} />{caret}
