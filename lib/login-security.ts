@@ -52,15 +52,21 @@ export function deviceLabel(deviceType: string, browser: string, os: string): st
   return `${kind} · ${browser}/${os}`;
 }
 
+/** เวลาไทยเสมอ — เซิร์ฟเวอร์เว็บจริงเป็น UTC ถ้าไม่ระบุโซนจะช้าไป 7 ชม. */
+export function loginTimeLabel(at: Date = new Date()): string {
+  return at.toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" });
+}
+
 /**
  * ส่งเตือนเข้า LINE (reuse line_config ของ china-pay) — เงียบถ้ายังไม่ตั้งค่า
- * ส่งไปกลุ่ม "security" ถ้ามี ไม่งั้นใช้กลุ่มหลัก (group_id)
+ * ส่งเข้ากลุ่ม "security" ที่ตั้งไว้ในศูนย์ LINE เท่านั้น · ห้ามถอยไป group_id
+ * (group_id = กลุ่มล่าสุดที่บอทเห็นข้อความ เปลี่ยนเองตลอด → แจ้งเตือนเคยโดดไปมาระหว่างกลุ่ม · เจ้าของแจ้ง 2027-01-02)
  */
 export async function pushSecurityLine(admin: Admin, text: string): Promise<void> {
   try {
     const cfg = await loadLineConfig(admin);
-    const target = cfg.groups?.security || cfg.group_id || "";
+    const target = cfg.groups?.security?.trim() || "";
     if (!cfg.token || !target) return;
-    await linePush(cfg, { to: target, slot: cfg.groups?.security ? "security" : null, messages: [lineText(text)], urgent: true });
+    await linePush(cfg, { to: target, slot: "security", messages: [lineText(text)], urgent: true });
   } catch { /* เงียบ — LINE ล้มไม่กระทบการบันทึก */ }
 }

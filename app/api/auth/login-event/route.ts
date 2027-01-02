@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { parseUserAgent, geoFromHeaders, locationLabel, deviceLabel, pushSecurityLine } from "@/lib/login-security";
+import { parseUserAgent, geoFromHeaders, locationLabel, deviceLabel, loginTimeLabel, pushSecurityLine } from "@/lib/login-security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
 
   if (isNewDevice && (totalCount ?? 0) > 0) {
     const loc = locationLabel(geo);
-    const when = new Date().toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" });
+    const when = loginTimeLabel();
     const dev = deviceLabel(deviceType, browser, os);
     try {
       await admin.from("erp_notifications").insert({

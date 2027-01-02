@@ -60,6 +60,7 @@ const SLOT_EN: Record<LineSlotKey, string> = {
   goods_receipt: "Goods receipt group", purchase_capture: "Order photo group", creative: "Creative group", design_intake: "Design hand-in group",
   design_idea: "Idea group", bills: "China bills group", transfers: "Transfers / rate group", webshop: "Web shop group", cats: "Cats group",
   online_receive: "Online receiving group", lay_customer: "Fabric layout customer group", problem_intake: "Order problem group",
+  security: "Security alert group",
 };
 /** ชื่อช่องแบบสั้น (ตัดคำอธิบายในวงเล็บ) */
 export const lineSlotName = (s: LineSlotKey): { th: string; en: string } => ({ th: LINE_SLOTS[s].label.replace(/\s*\(.*$/, ""), en: SLOT_EN[s] });

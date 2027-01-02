@@ -340,7 +340,7 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
     files: ["app/api/cron/perf-watch/route.ts", "vercel.json", "lib/notify-recipients.ts", "lib/perf-check.ts"] },
   { id: "security_new_device", area: "system", label: "เข้าระบบจากเครื่องใหม่", events: ["security.new_device"],
     when: "มีคนล็อกอินจากเครื่อง/เบราว์เซอร์ที่ไม่เคยใช้",
-    send: [B("เจ้าของบัญชี"), G("กลุ่มหลัก", ["main"])],
+    send: [B("เจ้าของบัญชี"), G("กลุ่มเตือนความปลอดภัย", ["security"])],
     files: ["app/api/auth/login-event/route.ts", "lib/login-security.ts"] },
   { id: "social_publish_failed", area: "system", label: "โพสต์โซเชียลไม่สำเร็จ", events: ["social_publish_failed"],
     when: "คิวโพสต์ Facebook / IG อัตโนมัติล้ม",
