@@ -18,7 +18,9 @@ import {
 } from "@dnd-kit/core";
 import { taskTypeLabel } from "./use-options";
 import { statusMeta, isTerminal, canTransitionTo, transitionsFrom, type Status } from "./use-statuses";
-import { closedRecent, isLate, isOtherTask, otherTypesOf, searchClosed, otherCardOf, OTHER_MIN_W } from "@/lib/wip-board";
+import dynamic from "next/dynamic";
+import { closedRecent, isLate, isOtherTask, otherTypesOf, searchClosed, otherCardOf, previewCut, OTHER_MIN_W, LANE_PREVIEW, STAGE_PREVIEW_ROWS } from "@/lib/wip-board";
+import { MoreBtn, smallCardCfg } from "./lane-more";
 import { Popover } from "@/components/popover";
 import { OtherCardControls } from "./kanban-settings";
 import { todayBangkok } from "@/lib/date";
@@ -32,6 +34,7 @@ import { dueDiffDays } from "./task-card";
 import { ovStatusBg } from "./overview-theme";
 
 const NONE = "__none__";
+const LaneAllModal = dynamic(() => import("./lane-all-modal").then((m) => m.LaneAllModal), { ssr: false });
 
 type Col = { key: string; label: string; dotClass?: string; dotColor?: string; barColor?: string };
 
@@ -101,6 +104,7 @@ export function OverviewKanban({ tasks, statuses, brands, cfg, accent, statusCol
   const t = useT();
   const [activeId, setActiveId] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const [allCol, setAllCol] = useState<Col | null>(null);   // คอลัมน์ที่เปิดป๊อปดูทั้งหมด
   const activeTask = tasks.find((x) => x.id === activeId) ?? null;
   const animCls = `${anim?.hover ? "ov-hover" : ""} ${anim?.entrance ? "ov-enter" : ""}`.trim();
   // สีสถานะที่ผู้ใช้ตั้งเอง (ไล่สีได้) → ใช้กับจุด/แถบหัวคอลัมน์
@@ -155,12 +159,13 @@ export function OverviewKanban({ tasks, statuses, brands, cfg, accent, statusCol
       <div className="flex gap-3 overflow-x-auto p-3">
         {columns.map((col) => (
           <Column key={col.key} col={col} cfg={cfg} accent={accent} animCls={animCls} onCardClick={onCardClick}
-            limit={cfg.groupBy === "status" && isTerminal(col.key) ? CLOSED_PREVIEW : undefined}
-            onShowAll={() => onShowAllStatus?.(col.key)}
+            limit={cfg.groupBy === "status" && isTerminal(col.key) ? CLOSED_PREVIEW : LANE_PREVIEW}
+            onShowAll={() => (cfg.groupBy === "status" && isTerminal(col.key) ? onShowAllStatus?.(col.key) : setAllCol(col))}
             tasks={tasks.filter((x) => groupValue(x, cfg.groupBy) === col.key)} />
         ))}
       </div>
       <DragOverlay dropAnimation={null}>{activeTask ? <div className="w-64"><CardBody task={activeTask} cfg={cfg} dragging /></div> : null}</DragOverlay>
+      {allCol && <LaneAllModal label={allCol.label} tasks={tasks.filter((x) => groupValue(x, cfg.groupBy) === allCol.key)} cfg={smallCardCfg(cfg)} onOpen={onCardClick} onClose={() => setAllCol(null)} />}
     </DndContext>
   );
 }
@@ -220,12 +225,13 @@ function WipCard({ task, cfg, extra, animCls, onClick, dropHint, today, host }: 
   const drag = useDraggable({ id: task.id });
   const drop = useDroppable({ id: task.id });
   const setRef = (el: HTMLElement | null) => { drag.setNodeRef(el); drop.setNodeRef(el); };
+  const fix = task.status === WIP_FIX, late = !host && !isTerminal(task.status) && isLate(task, today), ready = readyToList(task);
   return (
     <div ref={setRef} {...drag.listeners} {...drag.attributes} onClick={onClick}
       className={`relative h-full rounded-lg cursor-grab active:cursor-grabbing touch-none ${host ? "tt-host" : ""} ${animCls ?? ""} ${drag.isDragging ? "opacity-40" : ""} ${dropHint && drop.isOver ? "ring-2 ring-violet-400 ring-offset-2" : ""}`}>
       {/* การ์ดแนวยาว (งานอื่นๆ) วันส่งเกินขึ้นตัวแดงในแถวอยู่แล้ว → ป้ายมุมเฉพาะ "ต้องแก้" ไม่ให้ทับวันส่ง */}
-      <CornerBadges fix={task.status === WIP_FIX} late={!host && !isTerminal(task.status) && isLate(task, today)} ready={readyToList(task)} />
-      <CardBody task={task} cfg={cfg} extra={extra} />
+      <CornerBadges fix={fix} late={late} ready={ready} />
+      <CardBody task={task} cfg={cfg} extra={fix || late || ready ? { ...extra, corner: true } : extra} />
     </div>
   );
 }
@@ -312,6 +318,7 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const today = todayBangkok();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [subFilter, setSubFilter] = useState<string>("");   // ชิปกรองในช่องใหญ่ ("" = ทั้งหมด · revision · __late__)
+  const [allKey, setAllKey] = useState<string | null>(null);   // ช่องที่เปิดป๊อปดูทั้งหมด ("review" · "stage:x" · "group:x" · "flat")
   const [closedQ, setClosedQ] = useState("");
   const [remote, setRemote] = useState<{ q: string; list: CreativeTask[] } | null>(null);
   const [searching, setSearching] = useState(false);
@@ -324,7 +331,7 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const manual = cfg.wipSort === "manual";
   const bigCfg: KanbanTheme = { ...cfg, sku: false };   // WIP ไม่โชว์บรรทัดสินค้า (เจ้าของเลือก)
   // ช่องเล็ก (รอตรวจ) = การ์ดย่อแบบเดิมเสมอ · รูปเล็กด้านซ้าย เห็นทั้งรูป (เจ้าของเลือกแบบ B 2026-11-20) · งานไม่มีรูป = การ์ดข้อความ
-  const smallCfg: KanbanTheme = { ...cfg, cardLook: "std", sku: false, cover: true, coverPos: "side", coverSize: "sm", coverFit: "contain", progress: false, brand: false, taskNo: false, taskType: false, compact: true };
+  const smallCfg = smallCardCfg(cfg);
   // งานอื่นๆ = การ์ดตามที่ตั้ง (แถว / การ์ดยาว / กล่อง · ข้อมูลที่ติ๊ก · ขนาด) + ไอคอนประเภทงานขยับได้ (เจ้าของเลือก 2026-12-04)
   const oc = otherCardOf(cfg.wipOtherCard);
   const ocOn = (k: (typeof oc.fields)[number]) => oc.fields.includes(k);
@@ -506,6 +513,19 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const showStages = group === "status" && !WIP_ACTIVE_STATUSES.includes(subFilter);
   const stageCols = Math.max(1, Math.round(cols / 3));
   const card = (tk: CreativeTask) => <WipCard key={tk.id} task={tk} cfg={bigCfg} extra={bigExtra} animCls={animCls} dropHint={!!activeId} today={today} onClick={() => onCardClick(tk.id)} />;
+  /** การ์ดที่ย่อไว้ n คอลัมน์ × 4 แถว + ปุ่ม +N เปิดป๊อป */
+  const cutGrid = (list: CreativeTask[], n: number, key: string) => {
+    const { shown, hidden } = previewCut(list, n * STAGE_PREVIEW_ROWS);
+    return <><div style={grid(n)}>{shown.map(card)}</div><MoreBtn hidden={hidden} onClick={() => setAllKey(key)} /></>;
+  };
+  const allLane = ((): { label: string; list: CreativeTask[] } | null => {
+    if (!allKey) return null;
+    if (allKey === "review") return { label: statusMeta(WIP_REVIEW).label, list: lanes.review };
+    if (allKey.startsWith("stage:")) { const k = allKey.slice(6); return { label: statusMeta(k).label, list: activeShown.filter((x) => stageOf(x.status) === k) }; }
+    if (allKey.startsWith("group:")) { const g = groups?.find((x) => x.key === allKey.slice(6)); return g ? { label: g.label, list: g.list } : null; }
+    return { label: t("กำลังดำเนินการ", "In progress"), list: activeShown };
+  })();
+  const reviewCut = previewCut(lanes.review, expand === WIP_REVIEW ? Infinity : LANE_PREVIEW);   // กดขยายช่อง = เห็นครบ
   const activeLane = (
     <WipLane key={WIP_LANE} id={WIP_LANE} wide={!expand} width={expand ? "w-72" : undefined} minWidth={expand ? undefined : (showStages ? Math.max(cols, 3) : cols) * (cols > 3 ? 180 : 220)}
       label={t("กำลังดำเนินการ", "In progress")} count={lanes.active.length} barColor={accent} blocked={blockedFor(WIP_LANE)}
@@ -553,7 +573,7 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
                 <span className="truncate">{g.label}</span>
                 <span className="text-[11px] font-medium text-slate-400 bg-white border border-slate-200 rounded-full px-1.5">{g.list.length}</span>
               </div>
-              <div style={grid(cols)}>{g.list.map(card)}</div>
+              {cutGrid(g.list, cols, `group:${g.key}`)}
             </div>
           ))}
         </div>
@@ -570,22 +590,23 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
                   <span className="truncate">{m.label}</span>
                   <span className="text-[11px] font-medium text-slate-400 bg-white border border-slate-200 rounded-full px-1.5">{list.length}</span>
                 </div>
-                {list.length === 0 ? empty(t("ยังไม่มีงาน", "No tasks yet")) : <div style={grid(expand ? 1 : stageCols)}>{list.map(card)}</div>}
+                {list.length === 0 ? empty(t("ยังไม่มีงาน", "No tasks yet")) : cutGrid(list, expand ? 1 : stageCols, `stage:${k}`)}
               </div>
             );
           })}
         </div>
       ) : (
-        <div style={grid(cols)}>{activeShown.map(card)}</div>
+        cutGrid(activeShown, cols, "flat")
       )}
     </WipLane>
   );
   const reviewLane = (
     <WipLane key={WIP_REVIEW} id={WIP_REVIEW} wide={expand === WIP_REVIEW} width={sideWidth(WIP_REVIEW)} label={statusMeta(WIP_REVIEW).label} count={lanes.review.length}
       dotClass={statusMeta(WIP_REVIEW).dot} barColor={barOf(WIP_REVIEW)} blocked={blockedFor(WIP_REVIEW)} actions={expandBtn("need_review")}>
-      {lanes.review.length === 0 ? empty(t("ลากจาก \"กำลังทำ\" มาส่งตรวจ", "Drag from in progress to submit")) : (
-        <div style={sideGrid(expand === WIP_REVIEW)}>{lanes.review.map((tk) => <WipCard key={tk.id} task={tk} cfg={smallCfg} extra={smallExtra} animCls={animCls} dropHint={!!activeId} today={today} onClick={() => onCardClick(tk.id)} />)}</div>
-      )}
+      {lanes.review.length === 0 ? empty(t("ลากจาก \"กำลังทำ\" มาส่งตรวจ", "Drag from in progress to submit")) : (<>
+        <div style={sideGrid(expand === WIP_REVIEW)}>{reviewCut.shown.map((tk) => <WipCard key={tk.id} task={tk} cfg={smallCfg} extra={smallExtra} animCls={animCls} dropHint={!!activeId} today={today} onClick={() => onCardClick(tk.id)} />)}</div>
+        <MoreBtn hidden={reviewCut.hidden} onClick={() => setAllKey("review")} />
+      </>)}
     </WipLane>
   );
   const otherLane = (
@@ -628,6 +649,7 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
     <DndContext sensors={sensors} collisionDetection={wipCollision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
       <div className="flex gap-3 overflow-x-auto p-3 items-stretch">{activeLane}{reviewLane}{otherLane}{closedLane}</div>
       <DragOverlay dropAnimation={null}>{activeTask ? <div className="w-60"><CardBody task={activeTask} cfg={smallCfg} extra={smallExtra} dragging /></div> : null}</DragOverlay>
+      {allLane && <LaneAllModal label={allLane.label} tasks={allLane.list} cfg={smallCfg} onOpen={onCardClick} onClose={() => setAllKey(null)} />}
     </DndContext>
   );
 }

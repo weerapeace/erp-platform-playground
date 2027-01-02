@@ -62,3 +62,10 @@ export const OTHER_MIN_W: Record<OtherLook, number> = { row: 420, wide: 340, til
 
 /** งานเกินกำหนด (วันส่งก่อนวันนี้ · today = YYYY-MM-DD เวลาไทย) */
 export const isLate = (t: TaskLike, today: string): boolean => !!t.due_date && String(t.due_date).slice(0, 10) < today;
+
+/** ย่อช่องที่ยาว: รอตรวจโชว์ 10 ใบ · คอลัมน์ในช่องกำลังดำเนินการโชว์ 4 แถว · ที่เหลือกด "+N" เปิดป๊อป (เจ้าของเลือก 2027-01-02) */
+export const LANE_PREVIEW = 10;
+export const STAGE_PREVIEW_ROWS = 4;
+export function previewCut<T>(list: T[], limit: number): { shown: T[]; hidden: number } {
+  return list.length > limit ? { shown: list.slice(0, limit), hidden: list.length - limit } : { shown: list, hidden: 0 };
+}

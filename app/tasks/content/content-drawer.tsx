@@ -31,6 +31,8 @@ import { LineBroadcastModal } from "./line-broadcast-modal";
 import type { FitSpec } from "@/lib/social-publish/fit";
 import { CopyButton } from "@/components/copy-button";
 import { apiFetch } from "@/lib/api";
+import { isStorefrontPlan } from "@/lib/storefront-plan";
+import { PlanUsedBadge } from "@/components/storefront-designer/plan-used-badge";
 import { useAuth } from "@/components/auth";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useDrawerResize } from "@/lib/use-drawer-resize";
@@ -1006,6 +1008,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 <a href={`/tasks/content-calendar?cal=plan&plan=${d.campaign_id}`} target="_blank" rel="noreferrer" title={t("เปิดแผนที่โพสต์นี้มาจาก (แท็บใหม่)", "Open the plan this post came from (new tab)")}
                   className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:underline max-w-[220px]"><Icon value="i:target" /><span className="truncate">{t("มาจากแผน", "From plan")} {d.campaign_label}</span> ↗</a>
               )}
+              {/* ถูกดึงไปเป็นบล็อกในตัวแต่งหน้าร้านแล้ว → กดเปิดหน้าร้านนั้น */}
+              {isStorefrontPlan(d) && <PlanUsedBadge contentId={contentId} />}
               {/* สร้างจากอัลบั้ม Contents (คลังไฟล์) → กดกลับไปดูไฟล์ทั้งชุดในอัลบั้ม */}
               {d.album_id && (
                 <a href={`/master/assets?source=contents&album=${d.album_id}`} target="_blank" rel="noreferrer" title={t("เปิดอัลบั้มที่โพสต์นี้มาจาก (แท็บใหม่)", "Open the album this post came from (new tab)")}

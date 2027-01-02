@@ -2127,7 +2127,7 @@ export const SHARED_PARTS: SharedPart[] = [
   },
   {
     key: "storefront-designer", label: "แต่งหน้าร้าน Shopee/Lazada/TikTok (ตัวแต่ง + รายการเวอร์ชัน + ตารางจับคู่บล็อก)", code: "StorefrontEditor · StorefrontVersionList · StorefrontCompare · BlockLibrary · BlockPreview · BlockDetail · BlockImages · StorefrontAiPanel · PlatformDoneLogo · downloadStorefrontZip · lib/storefront-blocks · lib/storefront-ai", category: "feature",
-    source: { path: "components/storefront-designer", names: ["StorefrontEditor", "StorefrontVersionList", "BlockLibrary", "BlockPreview", "BlockDetail", "PlatformDoneLogo"] },
+    source: { path: "components/storefront-designer", names: ["StorefrontEditor", "StorefrontVersionList", "BlockLibrary", "BlockPreview", "BlockDetail", "PlatformDoneLogo", "PlanLibrary", "PlanUsedBadge"] },
     what: "แต่งหน้าร้านออนไลน์ชุดเดียวด้วยบล็อกกลาง แล้วดูว่าในแต่ละร้านบล็อกชื่ออะไร ใส่ได้กี่อัน (ร้านไม่มี = ข้าม + แนะนำตัวแทน · เกินโควต้า = เตือน) · หน้าร้านจำลองสลับดู 3 ร้าน · เลเยอร์ลากสลับ · ย้อนกลับ/ประวัติ/ถังขยะ · เก็บเป็นเวอร์ชันตามวันที่ ใช้อยู่ได้ทีละอันต่อแบรนด์ · ระบบไม่โพสต์ขึ้นร้าน (พนักงานไปแต่งในหน้าผู้ขายเอง) · ชื่อ/โควต้าบล็อกแก้ที่ lib/storefront-blocks ที่เดียว",
     when: "งานแต่งหน้าร้านบนแพลตฟอร์ม (แท็บ แต่งหน้าร้าน ในกล่องแคมเปญหน้า /tasks · หน้าเต็ม /tasks/storefront/[id]) · แท็บหน้าร้านในปฏิทินคอนเทนต์ · ที่อื่นอยากโชว์รายการเวอร์ชันหน้าร้าน = StorefrontVersionList (onOpen = เปิดตัวแต่งในหน้าเดียวกัน) · โลโก้ร้านแบบ มี=สี/ไม่มี=จาง+ขีดฆ่า = PlatformDoneLogo",
     notWhen: "รูปปก/แบนเนอร์โปรของสินค้า → promo-covers · หน้าเว็บของเราเอง → ตัวจัดหน้าเว็บ (website sections) · ลงสินค้าขึ้นร้าน → AddToPlatformWizard",

@@ -363,7 +363,7 @@ export default function TasksPage() {
           <MobileTaskBoard tasks={tasks} myTasks={myTasks} statuses={statuses} reviewCount={counts.review}
             tab={view === "queue" ? "mine" : mobileTab} onTab={(tb) => { setMobileTab(tb); if (view === "queue") setView("overview"); }}
             onOpen={(id) => setDetailId(id)} onMove={mobileMove} onCreate={openCreate}
-            onCalendar={() => setView("calendar")} onReview={() => { window.location.href = "/tasks/review"; }} onOtherViews={() => setViewsSheet(true)} otherTypes={ovTheme.kanban.wipOtherTypes} />
+            onCalendar={() => setView("calendar")} onReview={() => { window.location.href = "/tasks/review"; }} onOtherViews={() => setViewsSheet(true)} otherTypes={ovTheme.kanban.wipOtherTypes} cardCfg={ovTheme.kanban} />
         ) : (
           <>
             {view === "overview" && (

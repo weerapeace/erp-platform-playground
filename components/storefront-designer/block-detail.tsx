@@ -11,6 +11,7 @@ import { useToast } from "@/components/toast";
 import { BlockImages } from "./block-images";
 import { PlatformIcon } from "@/components/platform-icon";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
+import { planHref } from "./plan-library";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import {
@@ -61,6 +62,11 @@ export function BlockDetail({ block, blocks, readOnly, brandId, campaignEnd, onC
           )}
         </div>
         <p className="mt-0.5 text-[11px] text-slate-500">{t(def.hint_th, def.hint_en)}</p>
+        {block.plan_content_id && (
+          <a href={planHref(block.plan_content_id)} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:underline">
+            <Icon value="i:calendar" />{t("มาจากแผนคอนเทนต์ · เปิดแผน", "From a content plan · Open it")} ↗
+          </a>
+        )}
       </div>
 
       {/* ชื่อบล็อกในแต่ละร้าน + โควต้า */}
@@ -122,7 +128,7 @@ export function BlockDetail({ block, blocks, readOnly, brandId, campaignEnd, onC
       )}
 
       {/* สินค้าที่ลิงก์ */}
-      {(def.needs.products || def.smart) && (
+      {(def.needs.products || def.smart || prods.length > 0) && (
         <div>
           <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-slate-500">
             {def.smart ? t("สินค้าตัวอย่าง (ร้านเลือกให้เอง)", "Sample products (picked by the shop)") : t("สินค้าที่ลิงก์", "Linked products")} · {prods.length}

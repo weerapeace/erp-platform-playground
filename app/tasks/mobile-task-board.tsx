@@ -7,7 +7,8 @@
  *  • ปุ่ม ＋ ลอย = สร้างงาน · แถบล่าง: งานทั้งหมด / ของฉัน / รอตรวจ / ปฏิทิน · ⋯ = มุมมองอื่น
  * ดีไซน์อ้างอิงแอปงานบนมือถือ (Trello / Asana / ClickUp): ไม่โชว์คอลัมน์ข้างกันบนจอแคบ
  */
-import { useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { BottomSheet } from "@/components/modal/bottom-sheet";
@@ -18,19 +19,24 @@ import { statusMeta, isTerminal, transitionsFrom, type Status } from "./use-stat
 import { taskProgress } from "./task-progress";
 import { DUE_GROUPS, groupByDue, matchesSearch, primaryNext } from "./mobile-board-logic";
 import type { CreativeTask } from "./data";
-import { isOtherTask, otherTypesOf } from "@/lib/wip-board";
+import { isOtherTask, otherTypesOf, previewCut, LANE_PREVIEW } from "@/lib/wip-board";
+import { MoreBtn, smallCardCfg } from "./lane-more";
+import type { KanbanTheme } from "./overview-customizer";
 import { TaskTypeIcon } from "./task-type-icon";
 import { WipDayStrip } from "./wip-calendar";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { PATTERN_TICKETS_HREF, PatternTicketDrawerHost, PatternTicketList, useMyPatternTickets } from "./my-pattern-tickets";
 
+const LaneAllModal = dynamic(() => import("./lane-all-modal").then((m) => m.LaneAllModal), { ssr: false });
 export type MobileTab = "all" | "mine";
 type Group = "due" | "status";
 
 const imageKeyOf = (t: CreativeTask): string | null =>
   (t.parent_sku_image_key as string) || (t.cover_image_r2_key as string) || (t.sku_image_key as string) || null;
 
-export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, onTab, onOpen, onMove, onCreate, onCalendar, onReview, onOtherViews, otherTypes }: {
+export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, onTab, onOpen, onMove, onCreate, onCalendar, onReview, onOtherViews, otherTypes, cardCfg }: {
+  /** หน้าตาการ์ดของคนนี้ (ใช้ในป๊อปดูทั้งหมด) */
+  cardCfg: KanbanTheme;
   /** ประเภทที่นับเป็นงานอื่นๆ (⚙️ ตั้งค่า WIP ของคนนี้) → ชิป "งานอื่นๆ" */
   otherTypes?: string[];
   tasks: CreativeTask[]; myTasks: CreativeTask[]; statuses: Status[]; reviewCount: number;
@@ -45,6 +51,13 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
   const [status, setStatus] = useState<string>("__open");
   const [group, setGroup] = useState<Group>("due");
   const [sheetFor, setSheetFor] = useState<CreativeTask | null>(null);
+  const [allKey, setAllKey] = useState<string | null>(null);   // กลุ่มที่เปิดป๊อปดูทั้งหมด
+  // ปุ่มไมค์ผู้ช่วยเสียง (ที่เดิม) ขยับขึ้นเหนือปุ่ม ＋ ของหน้านี้ ไม่ทับกัน
+  useEffect(() => {
+    const el = document.documentElement;
+    el.style.setProperty("--voice-fab-base", "8.75rem");
+    return () => { el.style.removeProperty("--voice-fab-base"); };
+  }, []);
   const [openId, setOpenId] = useState<string | null>(null);   // การ์ดที่ปัดเปิดปุ่มค้างอยู่ (เปิดได้ทีละใบ)
   // 🧵 ตั๋วช่าง Pattern ของฉัน → ชิป "Pattern · N" (กด = รายการตั๋ว · แตะตั๋ว = ลิ้นชักตั๋วทับหน้า · อ่านอย่างเดียว)
   const pt = useMyPatternTickets(true);
@@ -129,15 +142,19 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
           <section key={g.key} className="mb-3">
             <p className={`mb-1.5 px-1 text-[11.5px] font-semibold ${g.label.tone}`}>{t(g.label.th, g.label.en)} <span className="font-normal text-slate-400">{g.items.length}</span></p>
             <div className="space-y-2">
-              {g.items.map((task) => (
+              {previewCut(g.items, LANE_PREVIEW).shown.map((task) => (
                 <SwipeCard key={task.id} task={task} open={openId === task.id} onOpenChange={(o) => setOpenId(o ? task.id : null)}
                   onTap={() => onOpen(task.id)} onNext={(to) => void move(task, to)} onMore={() => { setOpenId(null); setSheetFor(task); }} />
               ))}
             </div>
+            <MoreBtn hidden={previewCut(g.items, LANE_PREVIEW).hidden} onClick={() => setAllKey(g.key)} />
           </section>
         ))}
         </>}
       </div>
+      {(() => { const g = allKey ? groups.find((x) => x.key === allKey) : null; return g ? (
+        <LaneAllModal label={t(g.label.th, g.label.en)} tasks={g.items} cfg={smallCardCfg(cardCfg)} onOpen={onOpen} onClose={() => setAllKey(null)} />
+      ) : null; })()}
       <PatternTicketDrawerHost id={patternOpen} data={pt} onClose={() => setPatternOpen(null)} />
 
       {/* ปุ่ม ＋ ลอย */}

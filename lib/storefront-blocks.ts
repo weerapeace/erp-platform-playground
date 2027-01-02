@@ -202,6 +202,8 @@ export type StorefrontBlock = {
   /** วันจบสำหรับนับถอยหลัง (ว่าง = ใช้วันจบแคมเปญที่ผูก) */
   ends_at?: string;
   note?: string;
+  /** ดึงมาจากแผนคอนเทนต์ใบไหน (erp_creative_content.id) — lib/storefront-plan */
+  plan_content_id?: string;
 };
 
 /** รูปของบล็อกสำหรับร้านนี้ (มีรูปเฉพาะร้าน = ใช้อันนั้น ไม่งั้นใช้รูปรวม) */
@@ -278,6 +280,7 @@ export function sanitizeBlocks(raw: unknown): StorefrontBlock[] {
       text: str(o.text, 2000), text_en: str(o.text_en, 2000),
       images, products,
       video_url: str(o.video_url, 1000), ends_at: str(o.ends_at, 40), note: str(o.note, 1000),
+      plan_content_id: str(o.plan_content_id, 60),
     });
   }
   return out;

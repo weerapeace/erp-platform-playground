@@ -647,9 +647,9 @@ export function OverviewDashboard({
           ) : mineGroups ? (
             <MyTasksView doing={mineGroups.doing} delegated={mineGroups.delegated} isSoloMine={mineGroups.isSoloMine} onOpenTask={onOpenTask} accent={theme.accent} columns={columns} />
           ) : (<>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {theme.kanban.view !== "table"
-              ? <p className="text-sm font-semibold text-slate-700 flex items-center gap-2">{theme.kanban.view === "wip" ? <><Icon value="i:hammer" /> WIP · {filterLabel}</> : filterLabel} ({theme.kanban.view === "wip" ? kanbanTasks.filter((tk) => isWipStatus(tk.status)).length : kanbanTasks.length})
+              ? <p className="flex flex-wrap items-center gap-2 whitespace-nowrap text-sm font-semibold text-slate-700">{theme.kanban.view === "wip" ? <><Icon value="i:hammer" /> WIP · {filterLabel}</> : filterLabel} ({theme.kanban.view === "wip" ? kanbanTasks.filter((tk) => isWipStatus(tk.status)).length : kanbanTasks.length})
                   {statusFilter && onClearStatusFilter && <button type="button" onClick={onClearStatusFilter} className="text-[11px] font-normal text-violet-600 border border-violet-200 rounded-full px-2 py-0.5 hover:bg-violet-50">✕ {t("ล้างตัวกรองสถานะ", "Clear status filter")}</button>}
                 </p>
               : statusFilter && onClearStatusFilter

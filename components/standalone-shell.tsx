@@ -61,10 +61,13 @@ export function StandaloneShell({
           </a>
           <span className={`h-1.5 w-1.5 rounded-full ${dot} hidden sm:block`} />
           <div className="leading-tight min-w-0">
-            <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
-              {icon && <span><Icon value={icon} /></span>}{title}
+            <div className="text-sm font-bold text-slate-900 flex min-w-0 items-center gap-1.5">
+              {/* จอมือถือที่แคบ: ไม่มีไอคอน + ตัดส่วนในวงเล็บท้ายชื่อ ให้เห็นชื่อเต็มคำ */}
+              {icon && <span className="hidden shrink-0 sm:inline"><Icon value={icon} /></span>}
+              <span className="truncate sm:hidden" title={title}>{title.replace(/\s*\([^()]*\)\s*$/, "") || title}</span>
+              <span className="hidden truncate sm:inline" title={title}>{title}</span>
             </div>
-            <div className="text-[10px] text-slate-400">{BRAND.name} · {t("โหมดแอปแยก", "Standalone app")}</div>
+            <div className="truncate text-[10px] text-slate-400">{BRAND.name} · {t("โหมดแอปแยก", "Standalone app")}</div>
           </div>
         </div>
 

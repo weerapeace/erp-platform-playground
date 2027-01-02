@@ -3,7 +3,7 @@
  * 🏪 ตัวแต่งหน้าร้าน (ของกลาง · หน้าเต็ม /tasks/storefront/[id]) — คู่มือ docs/storefront-designer.md
  *
  * PC 3 คอลัมน์ / มือถือเรียงลง:
- *   ซ้าย  = สลับ "คลังบล็อก | เลเยอร์" (เลเยอร์ลากสลับลำดับด้วย useDragReorder)
+ *   ซ้าย  = สลับ "คลังบล็อก | จากแผน | เลเยอร์" (จากแผน = ดึงแผนคอนเทนต์ที่ลงร้านมาเป็นบล็อก) (เลเยอร์ลากสลับลำดับด้วย useDragReorder)
  *   กลาง  = หน้าร้านจำลอง สลับดู Shopee / Lazada / TikTok (ร้านไม่มีบล็อก = จาง + "ข้าม") · ลากบล็อกในหน้าจำลองได้ (กดค้าง)
  *   ขวา   = สลับ "รายละเอียด | AI" · ติดจอเลื่อนตาม
  * แต่งชุดเดียวใช้ทุกร้าน · ระบบไม่โพสต์ขึ้นร้าน (พนักงานดูแล้วไปแต่งในหน้าผู้ขายเอง)
@@ -20,6 +20,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { ERPSelect } from "@/components/form";
+import { Choice } from "@/components/choice";
 import { BrandSelect } from "@/components/brand-select";
 import { PlatformIcon } from "@/components/platform-icon";
 import { LoadingState } from "@/components/state-views";
@@ -30,7 +31,9 @@ import {
   STOREFRONT_PLATFORMS, PLATFORM_LABEL, blockDef, newBlock, quotaOverflows, quotaUse, storefrontStatusLabel,
   type StorefrontBlock, type StorefrontBlockDef, type StorefrontPlatform,
 } from "@/lib/storefront-blocks";
-import { getStorefront, updateStorefront, type StorefrontDesign, type StorefrontHistoryItem } from "./api";
+import { blockFromPlan, type StorefrontPlanItem } from "@/lib/storefront-plan";
+import { PlanLibrary } from "./plan-library";
+import { getStorefront, listStorefrontPlans, updateStorefront, type StorefrontDesign, type StorefrontHistoryItem } from "./api";
 import { BlockLibrary } from "./block-library";
 import { BlockPreview } from "./block-preview";
 import { BlockDetail } from "./block-detail";
@@ -62,7 +65,9 @@ export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
   const [savedJson, setSavedJson] = useState("");
   const [saving, setSaving] = useState(false);
   const [platform, setPlatform] = useState<StorefrontPlatform>("shopee");
-  const [leftTab, setLeftTab] = useState<"library" | "layers">("library");
+  const [leftTab, setLeftTab] = useState<"library" | "plan" | "layers">("library");
+  const [plans, setPlans] = useState<StorefrontPlanItem[] | null>(null);
+  const [planErr, setPlanErr] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<"detail" | "ai">("detail");
   const [selId, setSelId] = useState<string | null>(null);
   const [histOpen, setHistOpen] = useState(() => !!startHistory || (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("history") === "1"));
@@ -92,6 +97,18 @@ export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
     listBrands().then(setBrands).catch(() => setBrands([]));
     listCampaigns().then((l) => setCampaigns(l.filter((c) => c.kind !== "plan"))).catch(() => setCampaigns([]));
   }, []);
+
+  // แผนคอนเทนต์ที่ลงร้าน (ตามแบรนด์ของเวอร์ชันนี้)
+  const planBrand = meta ? meta.brand_id : undefined;
+  const planReq = useRef(0);
+  const loadPlans = useCallback(async () => {
+    if (planBrand === undefined) return;
+    const no = ++planReq.current;
+    setPlans(null); setPlanErr(null);
+    try { const l = await listStorefrontPlans(planBrand); if (no === planReq.current) setPlans(l); }
+    catch (e) { if (no === planReq.current) setPlanErr((e as Error).message); }
+  }, [planBrand]);
+  useEffect(() => { void loadPlans(); }, [loadPlans]);
 
   const dirty = !!meta && JSON.stringify({ blocks, meta }) !== savedJson;
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
@@ -161,13 +178,20 @@ export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
   const selIdx = blocks.findIndex((b) => b.id === selId);
   const sel = selIdx >= 0 ? blocks[selIdx] : null;
 
-  const addBlock = (def: StorefrontBlockDef) => {
+  const addBlock = (def: StorefrontBlockDef) => insertBlock(def, newBlock(def.kind));
+  const addFromPlan = (item: StorefrontPlanItem) => {
+    const b = blockFromPlan(item);
+    const def = blockDef(b.kind);
+    if (!def || readOnly) return;
+    insertBlock(def, b);
+    toast.undo(t(`ใส่ "${item.title}" จากแผนแล้ว`, `Added "${item.title}" from the plan`), () => doUndo());
+  };
+  const insertBlock = (def: StorefrontBlockDef, b: StorefrontBlock) => {
     if (readOnly) return;
     const slot = def.platforms[platform];
     const used = quotaUse(blocks, platform).get(def.kind)?.used ?? 0;
     if (slot && used >= slot.max) toast.warning(t(`${PLATFORM_LABEL[platform]} ใส่ "${def.th}" ได้สูงสุด ${slot.max} อัน — เกินแล้ว ร้านนี้จะใส่ไม่ได้`, `${PLATFORM_LABEL[platform]} allows at most ${slot.max} "${def.en}" — this one is over the limit`));
     else if (!slot) toast.info(t(`${PLATFORM_LABEL[platform]} ไม่มีบล็อกนี้ — ร้านนี้จะข้าม`, `${PLATFORM_LABEL[platform]} doesn't have this block — it will be skipped there`));
-    const b = newBlock(def.kind);
     const at = selIdx >= 0 ? selIdx + 1 : blocks.length;
     setBlocks([...blocks.slice(0, at), b, ...blocks.slice(at)]);
     setSelId(b.id); setRightTab("detail");
@@ -256,12 +280,16 @@ export function StorefrontEditor({ id, onBack, onDirty, startHistory }: {
       <div className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)_340px]">
         {/* ── ซ้าย: คลังบล็อก | เลเยอร์ ── */}
         <aside className="rounded-xl border border-slate-200 bg-white p-2 shadow-sm lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:self-start lg:overflow-y-auto">
-          <div className="mb-2 grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-xs">
-            {([["library", t("คลังบล็อก", "Blocks")], ["layers", t(`เลเยอร์ · ${blocks.length}`, `Layers · ${blocks.length}`)]] as const).map(([k, label]) => (
-              <button key={k} type="button" onClick={() => setLeftTab(k)} className={`h-7 rounded-md font-medium ${leftTab === k ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"}`}>{label}</button>
-            ))}
-          </div>
-          {leftTab === "library" ? <BlockLibrary blocks={blocks} platform={platform} onAdd={addBlock} disabled={readOnly} /> : (
+          <Choice use="one" fill collapseAt={false} collapseAtMobile={false} className="mb-2" value={leftTab} onChange={setLeftTab}
+            options={[
+              { key: "library", label: "คลังบล็อก", label_en: "Blocks" },
+              { key: "plan", label: "จากแผน", label_en: "Plans", count: plans?.length || null, title: t("แผนคอนเทนต์ที่ลงร้าน — กด + ใส่เป็นบล็อก", "Content plans for shops — press + to add as a block") },
+              { key: "layers", label: "เลเยอร์", label_en: "Layers", count: blocks.length || null },
+            ]} />
+          {leftTab === "plan" ? (
+            <PlanLibrary items={plans} error={planErr} onRetry={() => void loadPlans()} blocks={blocks} designId={id} disabled={readOnly} onAdd={addFromPlan}
+              onShow={(bid) => { setSelId(bid); setRightTab("detail"); }} />
+          ) : leftTab === "library" ? <BlockLibrary blocks={blocks} platform={platform} onAdd={addBlock} disabled={readOnly} /> : (
             !blocks.length ? <p className="py-6 text-center text-xs text-slate-400">{t("ยังไม่มีบล็อก — เพิ่มจากคลังบล็อก", "No blocks yet — add some from Blocks")}</p> : (
               <div className="space-y-1">
                 {blocks.map((b, i) => {

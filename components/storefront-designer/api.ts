@@ -5,6 +5,7 @@
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import type { StorefrontBlock } from "@/lib/storefront-blocks";
+import type { PlanUse, StorefrontPlanItem } from "@/lib/storefront-plan";
 
 export type StorefrontListItem = {
   id: string; name: string; name_en: string | null; design_date: string; status: string;
@@ -42,6 +43,13 @@ export const createStorefront = async (body: { copy_from?: string; blank?: boole
 export const updateStorefront = (id: string, patch: Partial<Omit<StorefrontDesign, "id">> & { restore?: boolean; restore_history_id?: string }) =>
   call<{ ok: boolean; updated_at?: string }>(`/api/storefront-designs/${id}`, json("PATCH", patch));
 export const deleteStorefront = (id: string) => call<{ ok: boolean }>(`/api/storefront-designs/${id}`, { method: "DELETE" });
+
+/** แผนคอนเทนต์ที่ดึงมาเป็นบล็อกได้ (แท็บ "จากแผน") */
+export const listStorefrontPlans = async (brandId?: string | null) =>
+  (await call<{ data: StorefrontPlanItem[] }>(`/api/storefront-designs/plan-items${brandId ? `?brand_id=${brandId}` : ""}`)).data ?? [];
+/** แผนนี้ถูกใช้ในหน้าร้านเวอร์ชันไหนแล้ว */
+export const storefrontsOfPlan = async (contentId: string) =>
+  (await call<{ used_in?: PlanUse[] }>(`/api/storefront-designs/plan-items?content_id=${contentId}`)).used_in ?? [];
 
 /** ชื่อเวอร์ชันตามภาษา (อังกฤษว่าง = ใช้ไทย) */
 export const storefrontName = (t: (th: string, en: string) => string, x: { name: string; name_en: string | null }) =>

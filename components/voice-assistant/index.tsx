@@ -424,7 +424,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
         <button type="button" onClick={() => { if (!fabDrag.consumeClick()) setOpen(true); }} onPointerDown={fabDrag.onPointerDown}
           title="ผู้ช่วยเสียง (ลากเพื่อย้ายที่)" aria-label="เปิดผู้ช่วยเสียง"
           style={{ touchAction: "none", ...(fabDrag.liveStyle ?? (fabAnchor ? cornerStyle(fabAnchor, { w: 48, h: 48 }) : { right: "1rem", bottom: "calc(env(safe-area-inset-bottom) + var(--voice-fab-gap, 1rem))" })) }}
-          className={`fixed z-[55] [--voice-fab-gap:4.25rem] xl:[--voice-fab-gap:1rem] h-12 w-12 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 flex items-center justify-center select-none print:hidden ${fabDrag.dragging ? "cursor-grabbing" : "cursor-grab"}`}>
+          className={`fixed z-[55] [--voice-fab-gap:var(--voice-fab-base,4.25rem)] xl:[--voice-fab-gap:1rem] h-12 w-12 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 flex items-center justify-center select-none print:hidden ${fabDrag.dragging ? "cursor-grabbing" : "cursor-grab"}`}>
           <Icon name="microphone" size={22} />
         </button>
       )}

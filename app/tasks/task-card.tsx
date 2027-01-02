@@ -46,6 +46,8 @@ export function dueDiffDays(due: string): number {
 export type CardExtra = { statusPill?: boolean; relDue?: boolean; coverCls?: string; imgW?: number; placeholder?: boolean; fill?: boolean; accentLeft?: string; badge?: ReactNode;
   /** lead = ของที่วางซ้ายการ์ดแทนรูป เมื่องานไม่มีรูป (เช่น ไอคอนประเภทงานในช่องงานอื่นๆ)
    *  rowFields = เลือกสิ่งที่โชว์ในแถวรายการ (ไม่ส่ง = โชว์ครบแบบเดิม) */
+  /** corner = มีป้ายลอยมุมขวาบน (เกินกำหนด/พร้อมลง) → การ์ดไม่มีรูปบน เว้นที่ไม่ให้ทับป้าย/เลขงาน */
+  corner?: boolean;
   lead?: ReactNode; rowFields?: { brand?: boolean; status?: boolean; assignee?: boolean; due?: boolean } };
 
 // ขนาดการ์ด (ย่อ/ขยายทั้งใบ — ตัวอักษร รูป ระยะใน) ต่อคน
@@ -189,8 +191,9 @@ export function TaskCard({ task, cfg: rawCfg, dragging, extra: rawExtra }: { tas
         )}
         <div className={`${side ? "flex-1 min-w-0" : ""} ${fill ? "flex flex-col flex-1 self-stretch" : ""}`}>
         {/* flex-wrap: การ์ดแคบ (3 คอลัมน์/รูปข้างซ้าย) เลขที่งานตกบรรทัดใหม่ ไม่ทับป้าย */}
-        <div className={`flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 ${compact ? "mb-1" : "mb-1.5"}`}>
-          <div className="flex items-center gap-1 min-w-0">
+        <div className={`flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 ${extra?.corner && !showPh && !artShown.length && (side || !coverUrl) ? "pr-16" : ""} ${compact ? "mb-1" : "mb-1.5"}`}>
+          {/* ป้ายเยอะเกินความกว้าง = ขึ้นบรรทัดใหม่ (ป้าย "ขาด N" เคยโดนขอบการ์ดตัด) */}
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
             {extra?.badge}
             {cfg.priority && pr && <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${pr.cls}`}>{priorityLabel(task.priority as CreativePriority)}</span>}
             {cfg.taskType !== false && task.task_type && <TaskTypeChip code={task.task_type} />}
