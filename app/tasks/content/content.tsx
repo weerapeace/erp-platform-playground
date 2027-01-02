@@ -6,13 +6,14 @@
 // ข้อมูลจาก /api/creative-content + /api/creative-hashtags (ดู app/tasks/data.ts)
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { useIdlePreload } from "@/lib/idle-preload";
 import { useSWRLite } from "@/lib/swr-lite";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { CONTENT_STATUS_META, postTypeLabel, listContent, listContentTemplates, createContent, updateContent, deleteContent, bulkDeleteContent, listCampaigns, listBrands, type ContentItem } from "../data";
 import { useCreativeOptions, platformLabel } from "../use-options";
-import { ContentCreateModal } from "./content-create-modal";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
 import { useT } from "@/components/i18n";
@@ -21,11 +22,16 @@ import { usePushToast } from "@/components/toast";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { BrandFilterChip, useBrandParam } from "@/components/brand-hub/brand-filter";
 import { StatusBadge } from "./content-ui";
-import { AiCaptionModal } from "./caption-card";
-import { ContentDrawer } from "./content-drawer";
 import { Icon } from "@/components/icon";
-export { ContentDrawer } from "./content-drawer";   // ย้ายไป content-drawer.tsx — re-export กันโค้ดเดิมที่อ้างจากไฟล์นี้
-export { postFormatLabel } from "./caption-card";   // ย้ายไป caption-card.tsx — re-export กันโค้ดเดิมที่อ้างจากไฟล์นี้
+
+// ป๊อปหนัก (ตัวเขียนข้อความ · ตัวเลือกสินค้า) แยกออกจากหน้า — โหลดเบื้องหลังตอนหน้าว่าง กดครั้งแรกไม่ต้องรอ
+const loadCreate = () => import("./content-create-modal");
+const loadDrawer = () => import("./content-drawer");
+const loadCaption = () => import("./caption-card");
+const PRELOAD = [loadDrawer, loadCreate, loadCaption];
+const ContentCreateModal = dynamic(() => loadCreate().then((m) => m.ContentCreateModal), { ssr: false });
+const ContentDrawer = dynamic(() => loadDrawer().then((m) => m.ContentDrawer), { ssr: false });
+const AiCaptionModal = dynamic(() => loadCaption().then((m) => m.AiCaptionModal), { ssr: false });
 
 const TEMPLATE_ICONS = ["🧩", "📢", "🖼️", "✨", "🎬", "🛍️", "🔥", "💡", "🏷️", "🎁", "📸", "🎥", "⭐", "💥", "📝", "🛒", "💬", "🎨", "👗", "👜", "💄", "🌸", "🎀", "📦", "🚀", "❤️", "🏆", "🎯", "📱", "🎉"];
 
@@ -51,6 +57,9 @@ export function ContentPageView() {
 
   // create modal (ฟอร์ม/logic ย้ายไปของกลาง ContentCreateModal แล้ว)
   const [open, setOpen] = useState(false);
+  const createSeen = useRef(false);   // เปิดแล้วค้างไว้ — ปิด/เปิดใหม่ไม่ต้องสร้างซ้ำ
+  if (open) createSeen.current = true;
+  useIdlePreload(PRELOAD);
   const [iconEditId, setIconEditId] = useState<string | null>(null);   // แม่แบบที่กำลังเปลี่ยนไอคอน
 
   const pushToast = usePushToast();   // แจ้งเตือนผ่าน toast กลาง (components/toast)
@@ -258,8 +267,8 @@ export function ContentPageView() {
           )}
       </div>
 
-      <ContentCreateModal open={open} onClose={() => setOpen(false)} onCreated={() => { setOpen(false); load(); }}
-        brands={brands} campaigns={campaigns} pushToast={pushToast} />
+      {createSeen.current && <ContentCreateModal open={open} onClose={() => setOpen(false)} onCreated={() => { setOpen(false); load(); }}
+        brands={brands} campaigns={campaigns} pushToast={pushToast} />}
 
       <ERPModal open={!!iconEditId} onClose={() => setIconEditId(null)} title={t("เลือกไอคอนแม่แบบ", "Pick template icon")} size="sm"
         footer={<button onClick={() => setIconEditId(null)} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button>}>
