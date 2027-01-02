@@ -12,6 +12,7 @@ import { ToggleSwitch } from "@/components/toggle-switch";
 import { useToast } from "@/components/toast";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { NO_ADJUST, isReady, type Edge } from "@/lib/studio-lettering";
+import { elementUrl } from "@/lib/studio-tpl-elements";
 import { LetteringCard } from "../lettering/lettering-card";
 import { useLetterings } from "../lettering/use-letterings";
 import type { Legibility } from "@/lib/studio-legibility";
@@ -19,7 +20,7 @@ import { Choice } from "@/components/choice";
 import { BTN, adjustFor, draftLettering, type DraftLettering } from "./detail-parts";
 import { LegibleHint } from "./legible-hint";
 
-export function LetteringSection({ value, size, usable, look = null, album = false, onChange }: { /** ขนาดที่กำลังปรับ (ตำแหน่งแยกแต่ละขนาด) */ size: string; look?: Legibility | null; /** อัลบั้ม: ใส่แผ่นปก อยู่ชั้นตัวหนังสือเสมอ */ album?: boolean; value: DraftLettering | null; /** ขนาดนี้มีหัวเรื่องให้แทนไหม */ usable: boolean; onChange: (v: DraftLettering | null) => void }) {
+export function LetteringSection({ value, size, usable, look = null, album = false, onChange, onWords }: { /** ไปแก้คำและสไตล์ที่แท็บ Typography (มีแล้วไม่ต้องเปิดป๊อปเลือก) */ onWords?: () => void; /** ขนาดที่กำลังปรับ (ตำแหน่งแยกแต่ละขนาด) */ size: string; look?: Legibility | null; /** อัลบั้ม: ใส่แผ่นปก อยู่ชั้นตัวหนังสือเสมอ */ album?: boolean; value: DraftLettering | null; /** ขนาดนี้มีหัวเรื่องให้แทนไหม */ usable: boolean; onChange: (v: DraftLettering | null) => void }) {
   const t = useT(), toast = useToast();
   const [open, setOpen] = useState(false);
   const adj = value ? adjustFor(value, size) : NO_ADJUST, moved = JSON.stringify(adj) !== JSON.stringify(NO_ADJUST);
@@ -30,11 +31,11 @@ export function LetteringSection({ value, size, usable, look = null, album = fal
         <span className="text-[13px] font-medium text-slate-700">{album ? t("ตัวหนังสือแต่งแทนหัวเรื่องหน้าปก", "Lettering instead of the cover headline") : t("ตัวหนังสือแต่งแทนหัวเรื่อง", "Lettering instead of the headline")}</span>
         {value && <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={r2ImageUrl(value.key, 200) ?? ""} alt="" className="h-9 max-w-28 rounded bg-slate-700 object-contain p-1" />
+          <img src={(value.key.startsWith("type:") ? elementUrl(value.key, 200) : r2ImageUrl(value.key, 200)) || undefined} alt="" className="h-9 max-w-28 rounded bg-slate-700 object-contain p-1" />
           <span className="min-w-0 truncate text-[13px] text-slate-700">{value.label}</span>
         </>}
         <span className="ml-auto flex gap-2">
-          <button type="button" className={BTN} disabled={!usable} onClick={() => setOpen(true)}><Icon name="typography" /> {value ? t("เปลี่ยน", "Change") : t("เลือกตัวหนังสือ", "Pick lettering")}</button>
+          <button type="button" className={BTN} disabled={!usable} onClick={() => (onWords ? onWords() : setOpen(true))}><Icon name="typography" /> {value ? onWords ? t("แก้คำและสไตล์", "Edit words and style") : t("เปลี่ยน", "Change") : t("เลือกตัวหนังสือ", "Pick lettering")}</button>
           {value && <button type="button" className={BTN} onClick={() => { onChange(null); toast.undo(t("กลับไปใช้หัวเรื่องของแบบแล้ว", "Back to the design's own headline"), () => onChange(value)); }}>{t("เอาออก", "Remove")}</button>}
         </span>
       </div>
@@ -50,7 +51,7 @@ export function LetteringSection({ value, size, usable, look = null, album = fal
           <span className="inline-flex items-center gap-2">{t("ขอบ", "Outline")}<Choice use="one" value={adj.edge ?? "none"} onChange={(k) => put({ edge: k === "none" ? null : (k as Edge) })} options={[{ key: "none", label: "ไม่มี", label_en: "None" }, { key: "light", label: "อ่อน", label_en: "Light" }, { key: "dark", label: "เข้ม", label_en: "Dark" }]} /></span>
           {!album && <ToggleSwitch on={adj.front} onChange={(front) => put({ front })} label={t("อยู่หน้ารูป", "In front of the photo")} />}
           {moved && <button type="button" className="text-[12px] text-slate-500 hover:text-violet-700" onClick={() => put(NO_ADJUST)}>{t("กลับตำแหน่งเดิม", "Reset position")}</button>}
-          <span className="text-[12px] text-slate-500">{t("แก้คำที่หน้าตัวหนังสือแต่ง ใน Photoshop ขยับและย่อได้", "Change the words on the Lettering page. In Photoshop you can move and resize it")}</span>
+          <span className="text-[12px] text-slate-500">{onWords ? t("ใน Photoshop ขยับและย่อได้", "In Photoshop you can move and resize it") : t("แก้คำที่หน้าตัวหนังสือแต่ง ใน Photoshop ขยับและย่อได้", "Change the words on the Lettering page. In Photoshop you can move and resize it")}</span>
         </div>
       </>}
       {open && <LetteringPicker active={value?.id ?? null} onClose={() => setOpen(false)} onPick={(x) => { onChange({ ...x, by: value?.by ?? {} }); setOpen(false); }} />}

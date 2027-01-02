@@ -4,6 +4,7 @@ import { attachTags } from "@/app/api/assets/shared";
 import { r2PutObject } from "@/lib/r2";
 import { STUDIO_TYPE_TAG } from "@/lib/creative-studio-type";
 import { LETTERINGS_TABLE, LETTERING_R2_PREFIX, cleanJobLettering, isReady, letteringWords, pngSize, type JobLettering, type Lettering } from "@/lib/studio-lettering";
+import { typeKey } from "@/lib/studio-type-art";
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
@@ -53,7 +54,7 @@ export async function resolveJobLettering(admin: SupabaseClient, raw: unknown, h
   if (c === null) return { ok: true, lettering: null };
   if (!c) return { ok: false, error: "ตำแหน่งตัวหนังสือไม่ถูกต้อง เลือกตัวหนังสือใหม่แล้วลองอีกครั้ง" };
   const x = (await loadLetterings(admin, { ids: [c.id] }))[0];
-  if (x && isReady(x)) return { ok: true, lettering: { ...c, key: x.r2_key, label: letteringWords(x), width: x.width, height: x.height } };
+  if (x && isReady(x)) return { ok: true, lettering: { ...c, key: x.r2_key, label: letteringWords(x), width: x.width, height: x.height, ...(x.kind === "typed" ? { type: typeKey(x) } : {}) } };
   if (had?.id === c.id) return { ok: true, lettering: { ...had, adjust: c.adjust, rect: c.rect } };
   return { ok: false, error: x && !x.deleted_at ? "ตัวหนังสือนี้ยังไม่มีคนตรวจคำสะกด ตรวจก่อนแล้วค่อยใช้" : "ไม่พบตัวหนังสือที่เลือก เลือกใหม่จากคลัง" };
 }

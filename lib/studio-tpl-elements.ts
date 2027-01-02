@@ -5,12 +5,13 @@
 // ============================================================
 import { DECORS, isDecor } from "@/lib/studio-lettering-styles";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { isTypeKey, typeOf, typeTag, typeUrl } from "@/lib/studio-type-art";
 import { cleanFxPart, shrinkBox, type BakedFrom, type PhotoLook } from "@/lib/studio-tpl-fx";
 
 export const ELEMENT_MAX = 20;
 /** จุดกลาง x/y และความกว้าง w เป็นสัดส่วนของแผ่น · rot = องศา ตามเข็ม · back = อยู่หลังรูปในช่อง */
 export type ElementPos = { x: number; y: number; w: number; rot: number };
-type ElementBase = { id: string; /** "decor:<ชุด>" หรือที่อยู่รูปในคลัง */ key: string; label: string; /** กว้าง ÷ สูง */ ratio: number; opacity: number; flip: boolean; back: boolean; /** ค่าแต่งรูป (ร่าง: แต่งสดบน key · งานที่ส่ง: อบลง key แล้ว) */ look?: PhotoLook };
+type ElementBase = { id: string; /** "decor:<ชุด>" หรือที่อยู่รูปในคลัง */ key: string; label: string; /** กว้าง ÷ สูง */ ratio: number; opacity: number; flip: boolean; back: boolean; /** ตัวหนังสือที่พิมพ์เอง: คำและสไตล์ไว้แก้ซ้ำ (key เป็นไฟล์จริงแล้ว) */ type?: string; /** ค่าแต่งรูป (ร่าง: แต่งสดบน key · งานที่ส่ง: อบลง key แล้ว) */ look?: PhotoLook };
 export type JobElement = ElementBase & ElementPos & { /** รูปเดิมก่อนอบค่าแต่ง */ fx?: BakedFrom };
 export type DraftElement = ElementBase & { at: Record<string, ElementPos> };
 
@@ -18,7 +19,9 @@ const DECOR = "decor:";
 export const decorKey = (k: string) => DECOR + k;
 export const decorOf = (key: string): string | null => (key.startsWith(DECOR) && isDecor(key.slice(DECOR.length)) ? key.slice(DECOR.length) : null);
 export const elementName = (e: Pick<ElementBase, "key" | "label">, en = false): string => { const d = DECORS.find((x) => x.key === decorOf(e.key)); return d ? (en ? d.en : d.th) : e.label || (en ? "Picture" : "รูป"); };
-export const elementUrl = (key: string, w: number): string => { const d = decorOf(key); return d ? `/studio/decors/${d}.png` : r2ImageUrl(key, w) ?? ""; };
+/** คำและสไตล์ของชิ้นที่เป็นตัวหนังสือ · ชิ้นอื่น = null */
+export const elementType = (e: Pick<ElementBase, "key" | "type">) => typeOf(e.key) ?? typeOf(e.type);
+export const elementUrl = (key: string, w: number): string => { if (isTypeKey(key)) return typeUrl(key); const d = decorOf(key); return d ? `/studio/decors/${d}.png` : r2ImageUrl(key, w) ?? ""; };
 
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
@@ -37,7 +40,7 @@ export function cleanElements(raw: unknown, safeKey: (k: string) => boolean): { 
     const o = (it ?? {}) as Record<string, unknown>, id = String(o.id ?? ""), key = typeof o.key === "string" ? o.key : "";
     if (!/^[a-z0-9]{1,16}$/.test(id) || out.some((x) => x.id === id)) return { ok: false, error: "รหัสชิ้นส่วนไม่ถูกต้อง โหลดหน้าใหม่แล้วลองอีกครั้ง" };
     if (!decorOf(key) && (key.startsWith("drive:") || key.startsWith(DECOR) || !safeKey(key))) return { ok: false, error: "ชิ้นส่วนบางชิ้นใช้ไม่ได้ ลบแล้วเลือกใหม่จากคลัง" };
-    out.push({ id, key, label: String(o.label ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80), ratio: r5(num(o.ratio, 0.05, 20, 1)), opacity: Math.round(num(o.opacity, 5, 100, 100)), flip: o.flip === true, back: o.back === true, ...cleanFxPart(o, (k) => !!decorOf(k) || (!k.startsWith(DECOR) && safeKey(k))), ...cleanPos(o) });
+    out.push({ id, key, label: String(o.label ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 80), ratio: r5(num(o.ratio, 0.05, 20, 1)), opacity: Math.round(num(o.opacity, 5, 100, 100)), flip: o.flip === true, back: o.back === true, ...typeTag(o.type), ...cleanFxPart(o, (k) => !!decorOf(k) || (!k.startsWith(DECOR) && safeKey(k))), ...cleanPos(o) });
   }
   return { ok: true, elements: out };
 }
@@ -62,7 +65,7 @@ export function addElement(list: readonly DraftElement[], size: string, src: { k
   return { id, list: [...list, { id, key: src.key, label: src.label.slice(0, 80), ratio: src.ratio > 0 ? src.ratio : 1, opacity: 100, flip: false, back: false, at: { [size]: cleanPos({ x: 0.5 + off, y: 0.5 + off, w: 0.25 / Math.sqrt(aspect(size)) }) } }] };
 }
 export const moveElement = (list: readonly DraftElement[], id: string, size: string, p: Partial<ElementPos>): DraftElement[] => list.map((e) => (e.id === id ? { ...e, at: { ...e.at, [size]: cleanPos({ ...posIn(e, size), ...p }) } } : e));
-export const patchElement = (list: readonly DraftElement[], id: string, p: Partial<Pick<ElementBase, "opacity" | "flip" | "back" | "look" | "key" | "ratio">>): DraftElement[] => list.map((e) => (e.id === id ? { ...e, ...p } : e));
+export const patchElement = (list: readonly DraftElement[], id: string, p: Partial<Pick<ElementBase, "opacity" | "flip" | "back" | "look" | "key" | "ratio" | "type" | "label">>): DraftElement[] => list.map((e) => (e.id === id ? { ...e, ...p } : e));
 export function copyElement(list: readonly DraftElement[], id: string): { list: DraftElement[]; id: string } | null {
   const i = list.findIndex((e) => e.id === id), e = list[i];
   if (!e || list.length >= ELEMENT_MAX) return null;

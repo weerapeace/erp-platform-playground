@@ -35,7 +35,7 @@ export function ElementPanel({ list, active, onPick, onAdd, onList, onDelete, sw
             <li key={e.id} className={`flex items-center gap-1 rounded-lg border p-1 ${active === e.id ? "border-violet-500 ring-1 ring-violet-500" : "border-slate-200"}`}>
               <button type="button" aria-pressed={active === e.id} onClick={() => onPick(e.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left text-[13px] text-slate-700">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={elementUrl(e.key, 160)} alt="" className="h-9 w-9 shrink-0 rounded bg-slate-100 object-contain" />
+                <img src={elementUrl(e.key, 160) || undefined} alt="" className="h-9 w-9 shrink-0 rounded bg-slate-100 object-contain" />
                 <span className="truncate">{elementName(e, t("th", "en") === "en")}{e.back && <span className="text-slate-400"> · {t("หลังรูป", "behind")}</span>}</span>
               </button>
               <button type="button" className={MINI} disabled={i === list.length - 1} title={t("ขึ้นข้างหน้า", "Bring forward")} aria-label={t("ขึ้นข้างหน้า", "Bring forward")} onClick={() => onList(orderElement(list, e.id, 1))}><Icon value="i:chevron-up" /></button>
@@ -56,7 +56,7 @@ export function ElementPanel({ list, active, onPick, onAdd, onList, onDelete, sw
   );
 }
 
-export function ElementSettings({ fx, swatches, e, size, list, onList, onMove, onCopy, onDelete }: { /** ย้อนกลับ + ดูต้นฉบับ ของหน้าแก้ */ fx: { hist: FxHist; onCompare: (on: boolean) => void }; swatches: ThemeSwatch[]; e: DraftElement; size: string; list: DraftElement[]; onList: (f: (cur: DraftElement[]) => DraftElement[]) => void; onMove: (p: Partial<ElementPos>) => void; onCopy: () => void; onDelete: () => void }) {
+export function ElementSettings({ fx, swatches, e, size, list, onList, onMove, onCopy, onDelete, onWords }: { /** ตัวหนังสือ: ไปแก้คำและสไตล์ */ onWords?: () => void; /** ย้อนกลับ + ดูต้นฉบับ ของหน้าแก้ */ fx: { hist: FxHist; onCompare: (on: boolean) => void }; swatches: ThemeSwatch[]; e: DraftElement; size: string; list: DraftElement[]; onList: (f: (cur: DraftElement[]) => DraftElement[]) => void; onMove: (p: Partial<ElementPos>) => void; onCopy: () => void; onDelete: () => void }) {
   const t = useT(), toast = useToast(), p = posIn(e, size), [busy, setBusy] = useState(false);
   const cut = async () => {
     setBusy(true);
@@ -66,6 +66,7 @@ export function ElementSettings({ fx, swatches, e, size, list, onList, onMove, o
   const patch = (x: Parameters<typeof patchElement>[2]) => onList((cur) => patchElement(cur, e.id, x));
   return (
     <div className="space-y-4">
+      {onWords && <button type="button" className={`${BTN} w-full justify-center`} onClick={onWords}><Icon name="typography" /> {t("แก้คำและสไตล์", "Edit words and style")}</button>}
       <div className="space-y-3">
         <RangeInput label={t("ขนาด", "Size")} ariaLabel={t("ขนาด", "Size")} unit="%" min={3} max={100} hardMin={2} hardMax={300} value={Math.round(p.w * 100)} defaultValue={25} onChange={(v) => onMove({ w: v / 100 })} />
         <RangeInput label={t("หมุน", "Rotate")} ariaLabel={t("หมุน", "Rotate")} unit="°" min={-180} max={180} hardMin={-180} hardMax={180} value={Math.round(p.rot)} defaultValue={0} onChange={(v) => onMove({ rot: v })} />
@@ -78,12 +79,12 @@ export function ElementSettings({ fx, swatches, e, size, list, onList, onMove, o
       <StickerTint itemKey={e.key} swatches={swatches} onKey={(key) => onList((cur) => cur.map((x) => (x.id === e.id ? { ...x, key } : x)))} />
       <div className="flex flex-wrap gap-2">
         <button type="button" className={BTN} disabled={list.length >= ELEMENT_MAX} onClick={onCopy} title="Ctrl+D"><Icon value="i:copy" /> {t("ทำซ้ำ", "Duplicate")}</button>
-        {!decorOf(e.key) && <button type="button" className={BTN} disabled={busy} onClick={() => void cut()}><Icon name="scissors" /> {busy ? t("กำลังตัด…", "Cutting…") : t("ตัดพื้นหลัง", "Cut out")}</button>}
+        {!decorOf(e.key) && !onWords && <button type="button" className={BTN} disabled={busy} onClick={() => void cut()}><Icon name="scissors" /> {busy ? t("กำลังตัด…", "Cutting…") : t("ตัดพื้นหลัง", "Cut out")}</button>}
         <button type="button" className={`${BTN} text-rose-600`} onClick={onDelete} title="Delete"><Icon name="trash" /> {t("ลบ", "Delete")}</button>
       </div>
       <FxSection id={e.id} src={e.key} label={elementName(e, true)} ratio={e.ratio} look={e.look} onLook={(look) => patch({ look })} flip={e.flip} onFlip={(v) => patch({ flip: v })} {...fx}
         onAll={list.length > 1 ? (look) => { const was = new Map(list.map((x) => [x.id, x.look])); onList((cur) => cur.map((x) => ({ ...x, look }))); toast.undo(t(`แต่งเหมือนกันแล้ว ${list.length} ชิ้น`, `Same look on ${list.length} elements`), () => onList((cur) => cur.map((x) => ({ ...x, look: was.get(x.id) })))); } : undefined}
-        allLabel={t("ใช้การแต่งนี้กับชิ้นส่วนทุกชิ้น", "Use this look on every element")} onEdited={(key, ratio) => patch({ key, ratio })} />
+        allLabel={t("ใช้การแต่งนี้กับชิ้นส่วนทุกชิ้น", "Use this look on every element")} onEdited={onWords ? undefined : (key, ratio) => patch({ key, ratio })} />
       <p className="text-[12px] text-slate-500">{t("ขนาดและตำแหน่งจำแยกแต่ละขนาดภาพ ลูกศรบนแป้นพิมพ์ขยับทีละนิดได้", "Size and position are kept separately for each picture size. Arrow keys nudge it")}</p>
     </div>
   );

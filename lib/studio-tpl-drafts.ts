@@ -7,6 +7,7 @@ import { firstPages } from "@/lib/studio-album";
 import { cleanAdjust, type JobLettering, type LetteringAdjust } from "@/lib/studio-lettering";
 import type { JobPage, JobPhoto, PsdTemplate } from "@/lib/studio-psd-templates";
 import { ELEMENT_MAX, cleanElements, cleanPos, type DraftElement } from "@/lib/studio-tpl-elements";
+import { isTypeKey, typeKey, typeOf, typeTag } from "@/lib/studio-type-art";
 import { cleanFxPart } from "@/lib/studio-tpl-fx";
 import { cleanGrade, cleanJobLook, cleanTextLook, type DraftLook, type TextLook } from "@/lib/studio-tpl-look";
 
@@ -14,7 +15,7 @@ export const TPL_DRAFTS_TABLE = "studio_tpl_drafts";
 export const DRAFT_NAME_MAX = 60, DRAFT_BYTES_MAX = 300_000, THUMB_MAX = 40_000, AUTOSAVE_MS = 2500;
 
 /** ตัวหนังสือแต่งที่เลือกในร่าง (ตำแหน่งจริงคิดตอนวาด/ส่ง ตามขนาดที่เลือก) · by = ปรับแยกแต่ละขนาด · typed = วาดใหม่เปลี่ยนสีได้ */
-export type DraftLettering = Pick<JobLettering, "id" | "key" | "label" | "width" | "height"> & { by: Record<string, LetteringAdjust>; typed: boolean };
+export type DraftLettering = Pick<JobLettering, "id" | "key" | "label" | "width" | "height"> & { by: Record<string, LetteringAdjust>; typed: boolean; /** คำและสไตล์ไว้แก้ซ้ำ */ type?: string };
 /** ทุกอย่างที่แต่งไว้ในหน้าตัวแก้ */
 export type DraftData = {
   size_key: string; photos: Record<string, JobPhoto>; words: Record<string, string>; color: string | null; project_id: string; title: string; brand_theme_id: string; festival_id: string; pages: JobPage[]; lettering: DraftLettering | null;
@@ -47,7 +48,7 @@ export function cleanDraftData(raw: unknown, safe: (k: string) => boolean): Draf
     const { x: _x, y: _y, w: _w, rot: _r, ...rest } = c.elements[0];
     return [{ ...rest, at: mapOf(obj(x).at, 20, (k) => SIZE.test(k), (p) => cleanPos(obj(p))) }];
   }).filter((e, i, a) => a.findIndex((y) => y.id === e.id) === i);
-  const l = obj(r.lettering), lid = uuid(l.id), lkey = str(l.key, 400);
+  const l = obj(r.lettering), lid = uuid(l.id), live = typeOf(l.key), lkey = live ? typeKey(live) : str(l.key, 400);
   return {
     size_key: str(r.size_key, 20), title: str(r.title, 80), color: typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color) ? r.color : null,
     project_id: uuid(r.project_id), brand_theme_id: uuid(r.brand_theme_id), festival_id: uuid(r.festival_id),
@@ -57,7 +58,7 @@ export function cleanDraftData(raw: unknown, safe: (k: string) => boolean): Draf
     }),
     words: mapOf<string>(r.words, 400, textKey, (x) => str(x, 300) || undefined),
     pages: (Array.isArray(r.pages) ? r.pages : []).slice(0, 30).flatMap((x) => { const p = obj(x), uid = str(p.uid, 40), page = str(p.page, 60); return uid && page ? [{ uid, page }] : []; }),
-    lettering: lid && fileOk(lkey) ? { id: lid, key: lkey, label: str(l.label, 120), width: num(l.width) ?? 1, height: num(l.height) ?? 1, typed: l.typed === true, by: mapOf(l.by, 20, (k) => SIZE.test(k), cleanAdjust) } : null,
+    lettering: live || (lid && !isTypeKey(lkey) && fileOk(lkey)) ? { id: lid, key: lkey, label: str(l.label, 120), width: num(l.width) ?? 1, height: num(l.height) ?? 1, typed: l.typed === true, ...typeTag(l.type), by: mapOf(l.by, 20, (k) => SIZE.test(k), cleanAdjust) } : null,
     elements, look: { all: texts(look.all), by: mapOf(look.by, 20, (k) => SIZE.test(k), texts), colors: base?.colors ?? {}, ...cleanGrade(look) },
     send: Array.isArray(r.send) ? r.send.filter((x): x is string => typeof x === "string" && SIZE.test(x)).slice(0, 8) : null,
   };

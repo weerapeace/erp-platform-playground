@@ -5,6 +5,7 @@
  *   ซ้าย = รูป · คำ · ชิ้นส่วน · ธีม/สี · กลาง = ภาพ (กดชิ้นไหนเลือกชิ้นนั้น) · ขวา = ค่าของชิ้นที่เลือก หรือข้อมูลงาน · ล่าง = ทุกขนาด
  */
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Choice } from "@/components/choice";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -18,8 +19,9 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioListRow } from "@/lib/creative-studio";
 import { psdDownloadHref, type JobPhoto, type PsdJob, type PsdTemplate, startSizes } from "@/lib/studio-psd-templates";
 import { fontRole, type StudioTheme } from "@/lib/studio-themes";
-import { isHeadText } from "@/lib/studio-lettering";
-import { ELEMENT_MAX, addElement, copyElement, inSize, moveElement, posIn, type DraftElement } from "@/lib/studio-tpl-elements";
+import { hasHead, isHeadText } from "@/lib/studio-lettering";
+import { typeKey, typeOf } from "@/lib/studio-type-art";
+import { ELEMENT_MAX, addElement, copyElement, elementType, elementUrl, inSize, moveElement, posIn, type DraftElement } from "@/lib/studio-tpl-elements";
 import type { Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
 import { useFileDrop } from "@/components/file-drop";
@@ -41,6 +43,8 @@ import { StageOverlay, type Sel } from "./stage-overlay";
 import { TextSettings, type TextClip } from "./text-settings";
 import { useEditorDraft, useEditorKeys } from "./use-editor-draft";
 import { TemplatePreview } from "./template-preview";
+import { settleTypes, useTypeArt } from "./type-art";
+import { TypePanel, type TypeArt } from "./type-panel";
 import { WordBank } from "./word-bank";
 import type { TplCan } from "./use-ps-templates";
 
@@ -63,6 +67,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   const { cur, set, hist } = useEditorDraft(draft, onDraft, (d) => { const z = tpl.sizes.find((s) => s.key === d.size_key); return z ? { ...d, words: wordsFor(z, d.words) } : d; });
   // ช่องไดคัต (ต้องใช้รูปพื้นใส) + สีฉากแนะนำ มากับไฟล์ตัวอย่างของแบบ
   const { doc, canLetter, dl, lettering } = useLook(tpl.id, size, draft);
+  const typeArt = useTypeArt(draft);
   const [look, setLook] = useState<Legibility | null>(null);
   const picked = draft.jobId ? [size.key] : (draft.send ?? startSizes(tpl.sizes)).filter((k) => tpl.sizes.some((s) => s.key === k)), sending = tpl.sizes.filter((s) => picked.includes(s.key));
   const cutSlots = useMemo(() => new Set((doc?.layers ?? []).flatMap((l) => (l.t === "photo" && l.cut != null ? [l.slot] : []))), [doc]);
@@ -114,7 +119,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
 
   // รูปที่แต่งไว้ (แผงแต่งรูปกลาง) อบสดเป็นรูปเล็กให้ตัวอย่างใช้ · กด "ต้นฉบับ" ค้าง = ชิ้นนั้นโชว์รูปเดิม
   const [plain, setPlain] = useState<string | null>(null);
-  const baked = useFxArt([...draft.elements.map((e) => ({ id: `e:${e.id}`, key: e.key, look: e.look, pad: true })), ...Object.entries(draft.photos).map(([n, p]) => ({ id: `p:${n}`, key: p.key, look: p.look, pad: cutSlots.has(n) }))]);
+  const baked = useFxArt([...draft.elements.map((e) => ({ id: `e:${e.id}`, key: e.key, look: typeArt.version >= 0 && elementUrl(e.key, 100) ? e.look : undefined, pad: true })), ...Object.entries(draft.photos).map(([n, p]) => ({ id: `p:${n}`, key: p.key, look: p.look, pad: cutSlots.has(n) }))]);
   const art = useMemo(() => (plain ? Object.fromEntries(Object.entries(baked).filter(([k]) => k !== plain)) : baked), [baked, plain]);
   const urls = useMemo(() => Object.fromEntries(Object.entries(draft.photos).map(([n, p]) => [n, art[`p:${n}`]?.url ?? r2ImageUrl(p.key, 1200) ?? ""])), [draft.photos, art]);
   const missing = size?.slots.filter((s) => !draft.photos[s.n]) ?? [];
@@ -125,7 +130,10 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     if (lack && !missing.length) { toast.warning(t(`ขนาด ${lack.label} ยังขาดรูป`, `${lack.label} still needs a photo`)); openSize(lack.key); return; }
     if (missing.length) { toast.warning(t(`ใส่รูปช่อง ${missing.map((s) => s.n).join(", ")} ก่อน`, `Add photo ${missing.map((s) => s.n).join(", ")} first`)); setSlot(missing[0].n); return; }
     setBusy("send");
-    const each = await Promise.all(sending.map(async (z) => ({ size_key: z.key, words: wordsFor(z, draft.words), lettering: await letteringFor(tpl.id, z, draft), elements: inSize(draft.elements, z.key), look: await lookFor(tpl.id, z, draft, theme) })));
+    // ตัวหนังสือที่พิมพ์ในหน้านี้ เก็บเป็นไฟล์จริงก่อนส่ง
+    let ready: Draft;
+    try { ready = await settleTypes(draft); } catch (e) { setBusy(null); toast.error((e as Error).message); return; }
+    const each = await Promise.all(sending.map(async (z) => ({ size_key: z.key, words: wordsFor(z, draft.words), lettering: await letteringFor(tpl.id, z, ready), elements: inSize(ready.elements, z.key), look: await lookFor(tpl.id, z, draft, theme) })));
     if (each.some((x) => x.look === false)) { setBusy(null); toast.error(t("โหลดข้อมูลสีและตัวหนังสือของแบบไม่ได้ ลองส่งใหม่", "Couldn't load the design's colours and text. Please send again")); return; }
     if (each.some((x) => x.lettering === false)) { setBusy(null); toast.error(t("หาตำแหน่งหัวเรื่องของแบบไม่ได้ ลองใหม่ หรือเอาตัวหนังสือแต่งออก", "Couldn't find the headline position. Try again, or remove the lettering")); return; }
     // อบค่าแต่งลงรูปเต็มขนาดก่อน Photoshop จึงได้รูปที่แต่งแล้วเลย
@@ -148,7 +156,26 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
 
   // ─── ชิ้นส่วน ───
   const els = (f: (c: DraftElement[]) => DraftElement[]) => set({ elements: f(cur.current.elements) });
-  const pickSel = (v: Sel) => { setSel(v); if (!v) return; if (v.t === "photo") setSlot(v.id); setCat(v.t === "photo" ? "photo" : v.t === "el" ? "element" : "word"); };
+  const [wordTab, setWordTab] = useState("words"), [typeId, setTypeId] = useState<string | null>(null), wide = useMediaQuery("(min-width: 1024px)");
+  const pickSel = (v: Sel) => {
+    setSel(v); if (!v) return; if (v.t === "photo") setSlot(v.id);
+    const e = v.t === "el" ? cur.current.elements.find((x) => x.id === v.id) : null, type = v.t === "letter" || !!(e && elementType(e));
+    if (e && type) setTypeId(e.id); if (type || v.t === "text") setWordTab(type ? "type" : "words");
+    setCat(v.t === "photo" ? "photo" : v.t === "el" && !type ? "element" : "word");
+  };
+  // ─── Typography: ทุกขนาดมีหัวเรื่อง = แทนหัวเรื่อง · ไม่มี = วางเป็นชิ้นใหม่ ลากย้ายได้ ───
+  const asHead = tpl.sizes.length > 0 && tpl.sizes.every((z) => hasHead(z.texts)), typeEls = draft.elements.filter((e) => elementType(e) || e.id === typeId);
+  const typeEl = (sel?.t === "el" ? typeEls.find((e) => e.id === sel.id) : undefined) ?? (asHead && draft.lettering ? null : typeEls.find((e) => e.id === typeId) ?? typeEls[typeEls.length - 1] ?? null), letter = typeEl ? null : asHead ? draft.lettering : null;
+  // มือถือ: เลือกชิ้น = แผงตั้งค่าบังตัวเลือกสไตล์ → ไม่เลือกให้
+  const putType = (x: TypeArt) => {
+    const now = cur.current, type = x.from?.kind === "typed" ? typeKey(x.from) : undefined, ratio = x.width / Math.max(1, x.height), old = typeEl && now.elements.find((e) => e.id === typeEl.id);
+    if (old) { set({ elements: now.elements.map((e) => { if (e.id !== old.id) return e; const { type: _was, ...rest } = e; return { ...rest, key: x.key, label: x.label.slice(0, 80), ratio, ...(type ? { type } : {}) }; }) }); return; }
+    if (asHead) { set({ lettering: { id: x.from?.id ?? "", key: x.key, label: x.label, width: x.width, height: x.height, by: now.lettering?.by ?? {}, typed: x.from ? x.from.kind === "typed" : true, ...(type ? { type } : {}) } }); if (wide && !letter) setSel({ t: "letter", id: "letter" }); return; }
+    if (now.elements.length >= ELEMENT_MAX) { toast.warning(t(`วางได้สูงสุด ${ELEMENT_MAX} ชิ้น`, `Up to ${ELEMENT_MAX} elements`)); return; }
+    const r = addElement(now.elements, size.key, { key: x.key, label: x.label, ratio }), w = Math.min(0.62, 0.3 * ratio * (size.h / size.w));
+    set({ elements: moveElement(r.list, r.id, size.key, { x: 0.5, y: 0.22, w }).map((e) => (e.id === r.id && type ? { ...e, type } : e)) }); setTypeId(r.id); if (wide) setSel({ t: "el", id: r.id });
+  };
+  const openType = () => { if (!wide) setSel(null); setCat("word"); setWordTab("type"); };
   const addEl = (x: { key: string; label: string; ratio: number }, at?: { x: number; y: number }) => { const r = addElement(cur.current.elements, size.key, x); set({ elements: at ? moveElement(r.list, r.id, size.key, at) : r.list }); pickSel({ t: "el", id: r.id }); };
   // โยนรูปลงบนภาพ = วางเป็นชิ้นส่วนตรงจุดที่ปล่อย
   const sheet = useRef<HTMLDivElement>(null), [cutDrop] = usePieceCut(), [placing, setPlacing] = useState(false);
@@ -202,7 +229,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   const shownLook = useMemo(() => renderLook(draft.look, size?.key ?? ""), [draft.look, size?.key]), pvTexts = useMemo(() => (doc ? docTexts(doc) : []), [doc]);
   const themed = !!theme || Object.keys(draft.look.colors).length > 0;
   const swatches = ([["main", t("หลัก", "Main")], ["second", t("รอง", "Supporting")], ["mid", t("เน้น", "Accent")]] as const).flatMap(([key, label]) => { const color = draft.look.colors[key] ?? theme?.colors[key]; return color ? [{ key, label, color }] : []; });
-  const behind = useMemo(() => elementArt(draft.elements.filter((e) => e.back), size?.key ?? "", art), [draft.elements, size?.key, art]);
+  const behind = useMemo(() => elementArt(draft.elements.filter((e) => e.back), size?.key ?? "", art), [draft.elements, size?.key, art, typeArt.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!size) return <div className="p-4"><button type="button" className={BTN} onClick={onBack}><Icon name="arrow-left" /> {t("เทมเพลต", "Templates")}</button><p className="pt-3 text-sm text-slate-500">{t("เทมเพลตนี้ยังไม่มีไฟล์", "This template has no files yet")}</p></div>;
   const texts = size.texts.filter((x) => !(dl && isHeadText(x.id))), one = sel?.t === "text" && !gone.has(sel.id) ? size.texts.find((x) => x.id === sel.id) ?? null : null, pSlot = sel?.t === "photo" ? size.slots.find((s) => s.n === sel.id) ?? null : null, photo = pSlot && draft.photos[pSlot.n];
@@ -250,7 +277,14 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
             </div>
           )}
         </section>;
-  const wordCat = <section className="space-y-3">
+  const headWords = size.texts.filter((x) => /หัวเรื่อง/.test(x.id)).map((x) => (draft.words[x.id] ?? x.text).replace(/\s+/g, " ").trim()).filter(Boolean);
+  const typeName = typeEl?.label || letter?.label || t("ตัวหนังสือ", "Lettering");
+  const wordTabs = <Choice use="one" fill value={wordTab} onChange={setWordTab} options={[{ key: "words", label: "คำบนภาพ", label_en: "Words" }, { key: "type", label: "Typography" }]} />;
+  const typeCat = <>{wordTabs}
+    {typeArt.failed && <p className="rounded-lg bg-amber-50 p-2 text-[12px] text-amber-900">{t("วาดตัวหนังสือบางชุดไม่ได้ เช็กอินเทอร์เน็ต", "Some lettering couldn't be drawn. Check the connection")} <button type="button" className="underline" onClick={typeArt.retry}>{t("ลองใหม่", "Retry")}</button></p>}
+    <TypePanel start={[headWords[0] ?? "New", headWords[1] ?? (headWords.length ? "" : "Season")]} current={typeEl ? elementType(typeEl) : letter ? typeOf(letter.key) ?? typeOf(letter.type) : null} placed={!!(typeEl || letter)} name={typeName} asHead={asHead}
+      onPut={putType} onRemove={() => (typeEl ? dropEl(typeEl.id) : dropLetter())} onAdjust={() => pickSel(typeEl ? { t: "el", id: typeEl.id } : { t: "letter", id: "letter" })} /></>;
+  const wordCat = wordTab === "type" ? typeCat : <section className="space-y-3">{wordTabs}
           <div className="flex items-center gap-2"><h3 className="text-sm font-semibold text-slate-700">{t("คำบนภาพ", "Words")}</h3>
             {Object.keys(draft.words).length > 0 && <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-700" onClick={() => { const before = cur.current.words; set({ words: {} }); toast.undo(t("กลับไปใช้คำของแบบแล้ว", "Back to the original words"), () => set({ words: before })); }}>{t("ใช้คำของแบบ", "Use the original words")}</button>}</div>
           {/* กดช่องคำ = เลือกคำนั้น: กรอบขึ้นบนภาพ + หน้าตั้งค่าขึ้นทางขวา (มือถือ = สลับไปแผงปรับ) */}
@@ -259,16 +293,15 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
               <button type="button" className="shrink-0 text-violet-700 hover:underline" onClick={() => { putLook((c) => hideText(c, x.id, allSizes ? null : size.key, false, size.key)); pickSel({ t: "text", id: x.id }); }}>{t("เอากลับมา", "Put back")}</button></div>
           ) : field(x))}</div>
           <WordBank texts={allTexts} canEdit={can.edit} themeWords={themeWords} themeName={theme ? t(theme.name, theme.name_en) : ""} ai onApply={(w, title) => { const words = { ...cur.current.words, ...w }; for (const x of allTexts) if (words[x.id] === x.text) delete words[x.id]; set({ words, title: cur.current.title || title }); }} />
-          {(canLetter || draft.lettering) && <button type="button" aria-pressed={sel?.t === "letter"} onClick={() => pickSel({ t: "letter", id: "letter" })} className={`${BTN} w-full justify-center`}><Icon name="typography" /> {draft.lettering ? t(`ตัวหนังสือแต่ง: ${draft.lettering.label}`, `Lettering: ${draft.lettering.label}`) : t("ใส่ตัวหนังสือแต่งแทนหัวเรื่อง", "Use lettering as the headline")}</button>}
         </section>;
   const fxOf = (id: string) => ({ hist: { undo: hist.undo, canUndo: hist.canUndo }, onCompare: (on: boolean) => setPlain(on ? id : null) });
   const patchPhoto = (n: string, p: Partial<JobPhoto>) => { const was = cur.current.photos[n]; if (was) set({ photos: { ...cur.current.photos, [n]: { ...was, ...p } } }); };
-  const right = el ? { key: `el:${el.id}`, title: t("ปรับชิ้นส่วน", "Element"), body: <ElementSettings key={el.id} fx={fxOf(`e:${el.id}`)} swatches={swatches} e={el} size={size.key} list={draft.elements} onList={els} onMove={(p) => els((c) => moveElement(c, el.id, size.key, p))} onCopy={() => copyEl(el.id)} onDelete={() => dropEl(el.id)} /> }
-    : sel?.t === "letter" && (canLetter || draft.lettering) ? { key: "letter", title: t("ตัวหนังสือแต่ง", "Lettering"), body: <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onChange={(lettering) => set({ lettering })} /> }
+  const right = el ? { key: `el:${el.id}`, title: t("ปรับชิ้นส่วน", "Element"), body: <ElementSettings key={el.id} fx={fxOf(`e:${el.id}`)} swatches={swatches} e={el} size={size.key} list={draft.elements} onList={els} onMove={(p) => els((c) => moveElement(c, el.id, size.key, p))} onCopy={() => copyEl(el.id)} onDelete={() => dropEl(el.id)} onWords={elementType(el) ? openType : undefined} /> }
+    : sel?.t === "letter" && (canLetter || draft.lettering) ? { key: "letter", title: t("ตัวหนังสือแต่ง", "Lettering"), body: <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onWords={asHead ? openType : undefined} onChange={(lettering) => set({ lettering })} /> }
     : one ? { key: `text:${one.id}`, title: t(one.label, one.label_en || one.label), body: <TextSettings key={one.id} id={one.id} name={t(one.label, one.label_en || one.label)} base={pvTexts.find((x) => x.id === one.id) ?? null} sheetW={doc?.w ?? size.w} size={size.key} sizeLabel={size.label} many={tpl.sizes.length > 1} all={allSizes} onAll={setAllSizes}
         look={draft.look} onLook={putLook} themed={themed} themeTrack={theme && fontRole(one.id, pvTexts.find((x) => x.id === one.id)?.font ?? "") === "head" ? theme.spacing : 0} fonts={teamFonts} clip={clip} onClip={setClip} word={draft.words[one.id] ?? one.text} onWord={(v) => setWord(one, v)} onDelete={() => dropText(one.id)}
         inkOfPart={(r?: TextRole | null) => { const b = pvTexts.find((x) => x.id === one.id); if (!b) return "#111827"; const l = lookIn(draft.look, size.key, one.id); return inkOf(b, r === undefined ? l : r ? { role: r } : {}, { theme, color: draft.color, defaultColor: size.color, colors: draft.look.colors }) ?? b.color; }}
-        multi={one.text.includes("\n")} own={draft.words[one.id] != null} onLetter={isHeadText(one.id) && canLetter ? () => pickSel({ t: "letter", id: "letter" }) : undefined} /> }
+        multi={one.text.includes("\n")} own={draft.words[one.id] != null} onLetter={isHeadText(one.id) && canLetter ? asHead ? openType : () => pickSel({ t: "letter", id: "letter" }) : undefined} /> }
     : pSlot ? { key: `photo:${pSlot.n}`, title: t(pSlot.th, pSlot.en), body: <div className="space-y-3">
         {photo // eslint-disable-next-line @next/next/no-img-element
           ? <img src={r2ImageUrl(photo.key, 600) ?? ""} alt={photo.label} className="max-h-60 w-full rounded-lg bg-slate-100 object-contain" /> : <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-[13px] text-slate-500">{t("ยังไม่มีรูป ภาพที่เห็นคือตัวอย่างของแบบ", "No photo yet. You're seeing the sample")}</p>}

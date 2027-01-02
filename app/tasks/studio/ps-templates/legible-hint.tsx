@@ -10,6 +10,8 @@ import { letteringWords, type Lettering } from "@/lib/studio-lettering";
 import { colorFor, edgeFor, type Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
 import { sendLettering, useSafeUndo } from "../lettering/use-letterings";
+import { typeKey, typeOf } from "@/lib/studio-type-art";
+import { drawType } from "./type-art";
 import { BTN, adjustFor, draftLettering, type DraftLettering } from "./detail-parts";
 
 export function LegibleHint({ look, value, size, onChange }: { look: Legibility | null; value: DraftLettering; size: string; onChange: (v: DraftLettering) => void }) {
@@ -21,6 +23,9 @@ export function LegibleHint({ look, value, size, onChange }: { look: Legibility 
   const recolor = async () => {
     setBusy(true);
     try {
+      // ยังเป็นคำในร่าง = วาดสีใหม่ในเครื่องได้เลย ไม่ต้องเก็บชุดใหม่
+      const live = typeOf(value.key);
+      if (live) { const key = typeKey({ ...live, color: color.value }), z = await drawType(key); onChange({ ...value, key, ...z }); toast.undo(t(`เปลี่ยนเป็นสี${color.th}แล้ว`, `Now ${color.en.toLowerCase()}`), () => onChange(value)); return; }
       const j = await (await apiFetch("/api/studio/letterings")).json() as { data?: Lettering[]; error?: string | null }, x = j.data?.find((y) => y.id === value.id);
       if (!x) throw new Error(t("ไม่พบตัวหนังสือชุดนี้แล้ว ลองใส่ขอบแทน", "This lettering is no longer there. Try the outline instead"));
       const had = j.data?.find((y) => y.kind === "typed" && y.line1 === x.line1 && y.line2 === x.line2 && y.style_key === x.style_key && y.decor === x.decor && y.color === color.value);

@@ -98,7 +98,7 @@ export function StageOverlay({ doc, size, W, H, elements, lettering, sel, onSel,
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {elements.map((e) => { const l = live?.id === e.id ? live.p : null; if (e.back && !l) return null; const a = art[`e:${e.id}`], p = growBox({ ...(l ?? e), ratio: e.ratio }, a?.pad ?? 0); return (
           // eslint-disable-next-line @next/next/no-img-element
-          <img key={e.id} src={a?.url ?? elementUrl(e.key, 1200)} alt="" draggable={false} className="absolute max-w-none" style={{ ...box(p, (p.w * W) / p.ratio / H), opacity: (e.opacity / 100) * (e.back ? 0.6 : 1), transform: `translate(-50%,-50%) rotate(${p.rot}deg)${e.flip ? " scaleX(-1)" : ""}` }} />
+          <img key={e.id} src={a?.url ?? (elementUrl(e.key, 1200) || undefined)} alt="" draggable={false} className="absolute max-w-none" style={{ ...box(p, (p.w * W) / p.ratio / H), opacity: (e.opacity / 100) * (e.back ? 0.6 : 1), transform: `translate(-50%,-50%) rotate(${p.rot}deg)${e.flip ? " scaleX(-1)" : ""}` }} />
         ); })}
       </div>
       {guide.x && <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-violet-500" />}

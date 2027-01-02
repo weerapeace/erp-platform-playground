@@ -10,6 +10,7 @@ import { isUuid } from "@/lib/creative-studio";
 import type { PsJobStatus } from "@/lib/creative-studio-ps";
 import { hasHead, type JobLettering } from "@/lib/studio-lettering";
 import type { AppliedTheme } from "@/lib/studio-themes";
+import { isTypeKey } from "@/lib/studio-type-art";
 import { cleanElements, type JobElement } from "@/lib/studio-tpl-elements";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
@@ -169,7 +170,7 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
   }
   const rawW = (body.words ?? {}) as Record<string, unknown>, words: Record<string, string> = {};
   for (const tx of size.texts) { const v = rawW[tx.id]; if (typeof v === "string" && s(v, 300) && s(v, 300) !== tx.text) words[tx.id] = s(v, 300); }
-  const el = cleanElements(body.elements, safeKey);
+  const el = cleanElements(body.elements, (k) => safeKey(k) && !isTypeKey(k));
   if (!el.ok) return el;
   return { ok: true, input: { ...head, photos, words, color, pages: null, elements: el.elements, look: cleanJobLook(body.look, size.texts.map((x) => x.id)) } };
 }

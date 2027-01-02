@@ -11,6 +11,7 @@ import type { StudioListRow } from "@/lib/creative-studio";
 import { firstPages } from "@/lib/studio-album";
 import { toDraft } from "@/lib/studio-tpl-elements";
 import type { DraftData, DraftLettering } from "@/lib/studio-tpl-drafts";
+import { typeKey } from "@/lib/studio-type-art";
 import { unbakePhoto } from "@/lib/studio-tpl-fx";
 import { NO_LOOK, draftLookOf } from "@/lib/studio-tpl-look";
 import { NO_ADJUST, type Lettering, type LetteringAdjust } from "@/lib/studio-lettering";
@@ -24,9 +25,9 @@ export const IN = "w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1
 export type { DraftLettering };
 export type Draft = DraftData & { /** กำลังแก้งานที่ส่งไปแล้ว */ jobId: string | null };
 export const adjustFor = (l: DraftLettering, size: string): LetteringAdjust => l.by[size] ?? NO_ADJUST;
-export const draftLettering = (x: Lettering): DraftLettering => ({ id: x.id, key: x.r2_key, label: [x.line1, x.line2].filter(Boolean).join(" "), width: x.width, height: x.height, by: {}, typed: x.kind === "typed" });
+export const draftLettering = (x: Lettering): DraftLettering => ({ id: x.id, key: x.r2_key, label: [x.line1, x.line2].filter(Boolean).join(" "), width: x.width, height: x.height, by: {}, typed: x.kind === "typed", ...(x.kind === "typed" ? { type: typeKey(x) } : {}) });
 export const newDraft = (tpl: PsdTemplate): Draft => ({ jobId: null, size_key: tpl.sizes[0]?.key ?? "", photos: {}, words: {}, color: null, project_id: "", title: "", brand_theme_id: "", festival_id: "", pages: firstPages(tpl.sizes[0]?.pages ?? []), lettering: null, elements: [], look: NO_LOOK, send: null });
-export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: Object.fromEntries(Object.entries(j.photos).map(([k, p]) => [k, unbakePhoto(p)])), words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "", pages: j.pages ?? [], lettering: j.lettering && { id: j.lettering.id, key: j.lettering.key, label: j.lettering.label, width: j.lettering.width, height: j.lettering.height, by: { [j.size_key]: j.lettering.adjust }, typed: false }, elements: toDraft(j.elements, j.size_key), look: draftLookOf(j.look, j.size_key), send: [j.size_key] });
+export const draftOfJob = (j: PsdJob, edit: boolean): Draft => ({ jobId: edit ? j.id : null, size_key: j.size_key, photos: Object.fromEntries(Object.entries(j.photos).map(([k, p]) => [k, unbakePhoto(p)])), words: j.words, color: j.color, project_id: j.project_id ?? "", title: j.title, brand_theme_id: j.theme?.brand_theme_id ?? "", festival_id: j.theme?.festival_id ?? "", pages: j.pages ?? [], lettering: j.lettering && { id: j.lettering.id, key: j.lettering.key, label: j.lettering.label, width: j.lettering.width, height: j.lettering.height, by: { [j.size_key]: j.lettering.adjust }, typed: !!j.lettering.type, ...(j.lettering.type ? { type: j.lettering.type } : {}) }, elements: toDraft(j.elements, j.size_key), look: draftLookOf(j.look, j.size_key), send: [j.size_key] });
 
 /** ธีมที่เลือกในร่าง → ธีมรวม + คำประจำธีม */
 export function useDraftTheme(themes: StudioTheme[], draft: Draft) {

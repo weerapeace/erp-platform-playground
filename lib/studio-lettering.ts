@@ -161,7 +161,7 @@ export function letteringRect(box: Box, art: { width: number; height: number }, 
   return { x: r(x / W), y: r(y / H), w: r(w / W), h: r(h / H) };
 }
 /** ที่เก็บในงาน Photoshop (สำเนา — ลบ/แก้ชุดในคลังทีหลัง งานที่ส่งไปแล้วไม่พัง) */
-export type JobLettering = { id: string; key: string; label: string; width: number; height: number; adjust: LetteringAdjust; rect: Rect01 };
+export type JobLettering = { id: string; key: string; label: string; width: number; height: number; adjust: LetteringAdjust; rect: Rect01; /** คำและสไตล์ของชุดที่พิมพ์เอง (lib/studio-type-art) */ type?: string };
 const n = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 export function cleanAdjust(v: unknown): LetteringAdjust {
   const a = (v ?? {}) as Record<string, unknown>;
@@ -177,7 +177,7 @@ export function cleanJobLettering(v: unknown): { id: string; adjust: LetteringAd
 }
 export function jobLetteringFrom(v: unknown): JobLettering | null {
   const c = cleanJobLettering(v), o = v as Record<string, unknown> | null;
-  return c && typeof o?.key === "string" && o.key.startsWith(LETTERING_R2_PREFIX) ? { ...c, key: o.key, label: String(o.label ?? ""), width: Number(o.width) || 1, height: Number(o.height) || 1 } : null;
+  return c && typeof o?.key === "string" && o.key.startsWith(LETTERING_R2_PREFIX) ? { ...c, key: o.key, label: String(o.label ?? ""), width: Number(o.width) || 1, height: Number(o.height) || 1, ...(typeof o.type === "string" ? { type: o.type.slice(0, 900) } : {}) } : null;
 }
 
 /** ต่อท้ายพร้อมป์: ขอ PNG พื้นใสจริงเป็นหลัก · พื้นเขียวเป็นทางสำรองที่หน้าเว็บตัดออกให้ */
