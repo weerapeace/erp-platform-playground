@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "ISG Pinterest Downloader",
+  "version": "1.0.0",
+  "description": "โหลดวิดีโอและรูปขนาดเต็มจากพินใน Pinterest พร้อมประวัติและลิงก์ต้นทาง · Save Pinterest videos and full-size images, with history and source links",
+  "minimum_chrome_version": "116",
+  "icons": { "128": "icon.png" },
+  "action": { "default_popup": "popup.html", "default_title": "ISG Pinterest Downloader", "default_icon": "icon.png" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["downloads", "storage"],
+  "host_permissions": ["https://*.pinterest.com/*", "https://*.pinimg.com/*"],
+  "content_scripts": [
+    { "matches": ["https://*.pinterest.com/*"], "js": ["core.js", "content.js"], "run_at": "document_idle" }
+  ]
+}
