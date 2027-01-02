@@ -303,7 +303,7 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
   // ── การเงิน / ระบบ ──
   { id: "china_pay", area: "system", label: "บิลจีน / โอนเงิน / เรตหยวน", node: "china",
     when: "กดส่งจากแอปโอนเงินจีน",
-    send: [G("กลุ่มบิลจีน", ["bills", "main"], "china_bill", true), G("กลุ่มโอนเงิน", ["transfers", "main"], "transfer", true), G("กลุ่มโอนเงิน (เรต)", ["transfers", "main"], "rate", true)],
+    send: [G("กลุ่มบิลจีน", ["bills"], "china_bill", true), G("กลุ่มโอนเงิน", ["transfers"], "transfer", true), G("กลุ่มโอนเงิน (เรต)", ["transfers"], "rate", true)],
     files: ["app/api/china-pay/line-push/route.ts"] },
   { id: "subscription_renewal", area: "system", label: "บริการใกล้ต่ออายุ (ทุกเช้า 08:00)", events: ["subscription.renewal_soon"],
     when: "ตั้งเวลาทุกวัน — subscription ที่ใกล้ครบรอบ",
@@ -311,7 +311,7 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
     files: ["app/api/cron/subscriptions-renewals/route.ts", "lib/notify-recipients.ts"] },
   { id: "platform_connection_expiring", area: "system", label: "สิทธิ์เชื่อมร้านใกล้หมด / ต่ออายุไม่สำเร็จ (ทุกเช้า 07:30)", events: ["platform.connection_expiring"],
     when: "ตั้งเวลาทุกวันหลังต่ออายุกุญแจ Lazada/Shopee — เหลือ 7 · 3 · 1 · 0 วัน (ต้องล็อกอินร้านใหม่) หรือต่ออายุไม่สำเร็จ (ทุกวัน)",
-    send: [B("แอดมิน", "platform.connection_expiring"), G("กลุ่มหลัก", ["main"], "platform_connection_expiring")],
+    send: [B("แอดมิน", "platform.connection_expiring"), G("กลุ่มเตือนสิทธิ์เชื่อมร้าน", ["shop_connection"], "platform_connection_expiring")],
     files: ["app/api/cron/lazada-token/route.ts", "lib/platform-connection-alerts.ts"] },
   { id: "cat_reminder", area: "system", label: "เตือนเรื่องแมว (ทุกเช้า 08:00)",
     when: "ตั้งเวลาทุกวัน — วัคซีน/ยาใกล้ถึงกำหนด · อาหาร/ทรายใกล้หมด (แอปทะเบียนแมว · เปิดในแอปก่อน · ส่งเฉพาะวันที่ถึงจุดเตือน)",

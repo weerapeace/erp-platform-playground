@@ -15,7 +15,7 @@
 export type LineSlotKey =
   | "production" | "qc"
   | "purchase_request" | "purchase_order" | "goods_receipt" | "purchase_capture"
-  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake" | "online_receive" | "lay_customer" | "security";
+  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake" | "online_receive" | "lay_customer" | "security" | "shop_connection";
 
 export type LineSlotDef = { key: LineSlotKey; label: string; icon: string };
 
@@ -47,6 +47,7 @@ export const LINE_SLOTS: Record<LineSlotKey, LineSlotDef> = {
   online_receive:   { key: "online_receive",   label: "กลุ่มรับของเข้าออนไลน์ (บอทถาม-ยืนยัน 2 ครั้ง · หน้ารับสินค้าเข้า ออนไลน์)", icon: "📦" },
   lay_customer:     { key: "lay_customer",     label: "กลุ่มลูกค้าวางแบบบนผ้า (ไม่ตั้ง = ส่ง LINE ส่วนตัวคนที่ได้กระดิ่ง)", icon: "✂️" },
   security:         { key: "security",         label: "กลุ่มเตือนความปลอดภัย (เข้าระบบจากเครื่องใหม่ · ไม่ตั้ง = ไม่ส่ง LINE)", icon: "🔐" },
+  shop_connection:  { key: "shop_connection",  label: "กลุ่มเตือนสิทธิ์เชื่อมร้าน (Lazada/Shopee ใกล้หมด · ไม่ตั้ง = ไม่ส่ง LINE)", icon: "🔑" },
   problem_intake:   { key: "problem_intake",   label: "กลุ่มแจ้งปัญหาออเดอร์ (เข้ากล่อง \"จากไลน์\" แท็บปัญหา หน้ารับคืน)", icon: "⚠️" },
 };
 
@@ -124,11 +125,11 @@ export const LINE_SYSTEMS: LineSystemDef[] = [
     ],
   },
   {
-    key: "system", label: "ระบบ / แอดมิน", icon: "⚙️", slots: ["security"],
+    key: "system", label: "ระบบ / แอดมิน", icon: "⚙️", slots: ["security", "shop_connection"],
     events: [
       { key: "subscription_renewal", label: "บริการใกล้ต่ออายุ (ทุกเช้า 08:00)", slot: "main", icon: "⏰" },
       { key: "debt_due", label: "หนี้ครบกำหนด 7/1/0 วัน + ซ้ำทุกสัปดาห์ถ้าเลย (ทุกเช้า 08:10 · ตั้งต้นปิด เพราะมีตัวเลขหนี้)", slot: "main", icon: "🏦" },
-      { key: "platform_connection_expiring", label: "สิทธิ์เชื่อมร้าน Lazada/Shopee ใกล้หมด · ต่ออายุไม่สำเร็จ (ทุกเช้า 07:30)", slot: "main", icon: "🔑" },
+      { key: "platform_connection_expiring", label: "สิทธิ์เชื่อมร้าน Lazada/Shopee ใกล้หมด · ต่ออายุไม่สำเร็จ (ทุกเช้า 07:30)", slot: "shop_connection", icon: "🔑" },
     ],
   },
 ];

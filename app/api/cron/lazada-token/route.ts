@@ -36,7 +36,7 @@ import { lineEventEnabled } from "@/lib/line-registry";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { appBaseUrl } from "@/lib/app-url";
 import {
-  CONNECTION_ALERT_EVENT, CONNECTION_ALERT_LINE_EVENT, CONNECTION_ALERT_LINK, connectionAlertBell, connectionAlertLineText, connectionAlerts, type ConnAlertInput,
+  CONNECTION_ALERT_EVENT, CONNECTION_ALERT_LINE_EVENT, CONNECTION_ALERT_LINE_SLOT, CONNECTION_ALERT_LINK, connectionAlertLineTarget, connectionAlertBell, connectionAlertLineText, connectionAlerts, type ConnAlertInput,
 } from "@/lib/platform-connection-alerts";
 
 export const dynamic = "force-dynamic";
@@ -155,8 +155,9 @@ async function sendConnectionAlerts(admin: ReturnType<typeof supabaseAdmin>, pla
   let line = false;
   try {
     const cfg = await loadLineConfig(admin);
-    if (cfg.token && cfg.group_id && lineEventEnabled(cfg.disabled_events, CONNECTION_ALERT_LINE_EVENT)) {
-      line = (await linePush(cfg, { to: cfg.group_id, messages: [lineText(connectionAlertLineText(alerts, `${appBaseUrl()}${CONNECTION_ALERT_LINK}`))] })).ok;
+    const target = connectionAlertLineTarget(cfg.groups);
+    if (cfg.token && target && lineEventEnabled(cfg.disabled_events, CONNECTION_ALERT_LINE_EVENT)) {
+      line = (await linePush(cfg, { to: target, slot: CONNECTION_ALERT_LINE_SLOT, messages: [lineText(connectionAlertLineText(alerts, `${appBaseUrl()}${CONNECTION_ALERT_LINK}`))] })).ok;
     }
   } catch { /* LINE ล้ม = เงียบ (กระดิ่งยังอยู่) */ }
   return { alerts: alerts.length, bell, line };

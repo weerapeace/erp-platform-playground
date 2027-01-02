@@ -12,6 +12,9 @@
 export const CONNECTION_ALERT_DAYS = [7, 3, 1, 0] as const;
 export const CONNECTION_ALERT_EVENT = "platform.connection_expiring";
 export const CONNECTION_ALERT_LINE_EVENT = "platform_connection_expiring";
+/** กลุ่มปลายทางที่ตั้งในศูนย์ LINE — ไม่ตั้ง = "" = ไม่ส่ง (ห้ามถอยไป group_id เพราะนั่นคือกลุ่มล่าสุดที่บอทเห็น เปลี่ยนไปเรื่อย ๆ) */
+export const CONNECTION_ALERT_LINE_SLOT = "shop_connection";
+export const connectionAlertLineTarget = (groups: Record<string, string> | null | undefined): string => groups?.[CONNECTION_ALERT_LINE_SLOT]?.trim() || "";
 export const CONNECTION_ALERT_LINK = "/admin/platform-accounts";
 
 export type ConnAlertInput = {

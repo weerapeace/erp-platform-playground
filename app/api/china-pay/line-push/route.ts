@@ -41,8 +41,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!explicitTo && purpose && purpose !== "test" && cfg.disabled_events?.[purpose] === true) {
     return NextResponse.json({ ok: true, skipped: true });
   }
-  // เลือกกลุ่มปลายทาง: ระบุตรง (ปุ่มทดสอบ) → กลุ่มตาม slot → กลุ่มหลัก (group_id) เป็น fallback
-  const target = explicitTo || (slot && cfg.groups?.[slot]) || cfg.group_id || "";
+  // กลุ่มปลายทาง: ระบุตรง (ปุ่มทดสอบ) → กลุ่มตาม slot เท่านั้น · ไม่ตั้ง = ไม่ส่ง (needConfig)
+  // ห้ามถอยไป group_id: คือกลุ่มล่าสุดที่บอทเห็น เปลี่ยนไปเรื่อย ๆ → ยอดเงินเคยเสี่ยงไปโผล่ผิดกลุ่ม
+  const target = explicitTo || (slot && cfg.groups?.[slot]?.trim()) || "";
   if (!cfg.token || !target) {
     return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า LINE Bot / กลุ่มปลายทาง", needConfig: true }, { status: 503 });
   }
