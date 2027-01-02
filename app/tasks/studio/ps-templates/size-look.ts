@@ -9,6 +9,7 @@ import { growBox } from "@/lib/studio-tpl-fx";
 import type { FxArt } from "./fx-art";
 import { reshapeWords } from "@/lib/studio-tpl-words";
 import { jobLook, textsIn, type DraftLook, type JobLook } from "@/lib/studio-tpl-look";
+import { piecesOf } from "@/lib/studio-tpl-pieces";
 import type { AppliedTheme } from "@/lib/studio-themes";
 import { adjustFor, type Draft, type DraftLettering } from "./detail-parts";
 import { headBoxOf, type RenderInput, type RenderLook } from "./preview-render";
@@ -22,12 +23,12 @@ export const lookOf = (l: DraftLettering, rect: Rect01, size: string): NonNullab
 export const elementArt = (list: readonly DraftElement[], size: string, art: FxArt = {}): NonNullable<RenderInput["elements"]> => inSize(list, size).map((x) => { const a = art[`e:${x.id}`]; return { e: a ? growBox(x, a.pad) : x, url: a?.url }; }).map(({ e, url }) => ({ src: url ?? elementUrl(e.key, 1200), x: e.x, y: e.y, w: e.w, rot: e.rot, ratio: e.ratio, opacity: e.opacity, flip: e.flip, back: e.back })).filter((e) => e.src);
 
 /** หน้าตาคำของขนาดนี้ ให้ตัววาดตัวอย่าง */
-export const renderLook = (l: DraftLook, size: string): RenderLook => ({ texts: textsIn(l, size), colors: l.colors, tone: l.tone, lut: l.lut, photoOnly: l.photoOnly });
+export const renderLook = (l: DraftLook, size: string): RenderLook => ({ texts: textsIn(l, size), colors: l.colors, tone: l.tone, lut: l.lut, photoOnly: l.photoOnly, pieces: piecesOf(l.pieces, size) });
 /** คำทั้งหมดของแบบ พร้อมสีเดิม (ชื่อซ้ำ = ชั้นบนสุด) */
 export const docTexts = (doc: PreviewDoc) => [...new Map(doc.layers.flatMap((l) => { const x = l.t === "art" ? l.text : l.mask?.text; return x ? [[x.id, { ...x, con: l.t === "art" && !!l.con }] as const] : []; })).values()];
 /** ค่าหน้าตาที่ส่งไปกับงาน · โหลดข้อมูลแบบไม่ได้ = false */
 export async function lookFor(tplId: string, size: TplSize, draft: Draft, theme: AppliedTheme | null): Promise<JobLook | null | false> {
-  const doc = size.preview_key ? await loadDoc(tplId, size).catch(() => null) : null, l = draft.look, set = !!theme || !!l.tone || !!l.lut || [l.all, l.colors, l.by[size.key] ?? {}].some((x) => Object.keys(x).length > 0);
+  const doc = size.preview_key ? await loadDoc(tplId, size).catch(() => null) : null, l = draft.look, set = !!theme || !!l.tone || !!l.lut || Object.keys(piecesOf(l.pieces, size.key)).length > 0 || [l.all, l.colors, l.by[size.key] ?? {}].some((x) => Object.keys(x).length > 0);
   return !set ? null : doc ? jobLook(l, size.key, docTexts(doc), { theme, color: draft.color, defaultColor: size.color }) : false;
 }
 

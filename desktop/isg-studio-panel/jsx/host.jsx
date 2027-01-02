@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "14"; }
+function isgVersion() { return "15"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -643,6 +643,64 @@ function isgTone(doc, tone) {
     l.name = parts[i].name.replace("ธีม: ", "ทั้งภาพ: "); start = l;
   }
 }
+/** 🧩 ชิ้นตกแต่งของแบบ (เขา แท่น ดอกไม้ …) ที่ย้าย/ย่อขยาย/ซ่อน/สลับหน้าหลัง/ทำสำเนา บนเว็บ
+    p = { defs: [{ id, th, slots, layers: [ชื่อเลเยอร์], anchor: [x, y] }], looks: { "<id>" | "<id>~2": { x, y, size, hide, z, copy } } } · กติกาเดียวกับ arrange ใน lib/studio-tpl-pieces.ts */
+function isgPieces(doc, p) {
+  var W = px(doc.width), H = px(doc.height), warn = [], all = [], sets = {}, i, j, k, id, defs = p.defs || [], looks = p.looks || {};
+  function walk(set) { for (var q = 0; q < set.layers.length; q++) { var l = set.layers[q]; if (l.typename === "LayerSet") walk(l); else all.push({ l: l, name: l.name, clip: l.grouped, vis: l.visible, set: set }); } }
+  walk(doc); /* บน → ล่าง */
+  function has(list, v) { for (var q = 0; list && q < list.length; q++) if (list[q] === v) return true; return false; }
+  function mid(l) { var b; try { b = l.boundsNoEffects; } catch (e) { b = l.bounds; } return [(px(b[0]) + px(b[2])) / 2, (px(b[1]) + px(b[3])) / 2]; }
+  function shift(l, d, k0, size) {
+    var s = size && k0.size ? k0.size / 100 : 1, x = (k0.x || 0) * W, y = (k0.y || 0) * H;
+    if (s !== 1) {
+      var a = mid(l), ax = d.anchor[0] * W, ay = d.anchor[1] * H, b;
+      l.resize(s * 100, s * 100, AnchorPosition.MIDDLECENTER); b = mid(l);
+      x += ax + (a[0] - ax) * s - b[0]; y += ay + (a[1] - ay) * s - b[1];
+    }
+    if (x || y) l.translate(x, y);
+  }
+  function fix(rows) { for (var q = 0; q < rows.length; q++) { try { if (rows[q].l.grouped !== rows[q].clip) rows[q].l.grouped = rows[q].clip; } catch (e) { } } }
+  for (i = 0; i < defs.length; i++) { sets[defs[i].id] = []; for (j = 0; j < all.length; j++) if (has(defs[i].layers, all[j].name)) { all[j].piece = defs[i].id; sets[defs[i].id].push(all[j]); } }
+  /* ที่ปัก: หลังสุด = ใต้ชิ้นล่างสุดของแบบ · หน้าสุด = เหนือรูปช่องบนสุด (รวมชั้นที่หนีบอยู่บนรูป) ใต้คำ — หาก่อนขยับอะไร */
+  var low = null, top = null, back = null, front = null, needB = false, needF = false;
+  for (id in looks) if (looks.hasOwnProperty(id) && !looks[id].hide) { if (looks[id].z === 1) needF = true; if (looks[id].z === -1) needB = true; }
+  for (i = 0; i < all.length; i++) { if (all[i].piece) low = all[i]; k = all[i].piece ? looks[all[i].piece] : null; if (!top && /^\[รูป \d\]/.test(all[i].name) && all[i].vis && !(k && (k.hide || k.z))) { top = i; while (top > 0 && all[top - 1].clip && all[top - 1].set === all[i].set) top--; top = all[top]; } }
+  function peg(name, ref, where) { var m = doc.artLayers.add(); m.name = name; m.move(ref, where); if (m.grouped) m.grouped = false; return m; }
+  try {
+    if (needB && low) back = peg("_ชิ้นหลัง", low.l, ElementPlacement.PLACEAFTER);
+    if (needF && (top || all.length)) front = top ? peg("_ชิ้นหน้า", top.l, ElementPlacement.PLACEBEFORE) : doc.artLayers.add();
+    fix(all);
+  } catch (e0) { warn.push("สลับหน้า-หลังชิ้นในแบบไม่ได้: " + e0.message); }
+  /* ย้ายทั้งชุดไปต่อจากที่ปัก เรียงเดิม: rows บน → ล่าง */
+  function stack(rows, m) { for (var q = rows.length - 1; q >= 0; q--) rows[q].l.move(m, ElementPlacement.PLACEAFTER); fix(rows); }
+  for (i = 0; i < defs.length; i++) {
+    var d = defs[i], rows = sets[d.id], k0 = looks[d.id] || {}, done = [];
+    if (!rows.length) { for (id in looks) if (id.split("~")[0] === d.id) { warn.push("ไฟล์นี้ไม่มีชิ้น " + d.th); break; } continue; }
+    try {
+      var ids = []; for (id in looks) if (looks.hasOwnProperty(id) && id.indexOf("~") > 0 && id.split("~")[0] === d.id && looks[id].copy && !looks[id].hide) ids.push(id);
+      ids.sort().reverse(); /* ตัวที่วางทีหลังต้องอยู่เหนือกว่า: ทำจากตัวท้ายมาตัวแรก เพราะทุกตัวแทรกเหนือต้นทางพอดี */
+      for (var c0 = 0; c0 < ids.length; c0++) {
+        id = ids[c0]; var dup = [], hold = peg("_สำเนา", rows[0].l, ElementPlacement.PLACEBEFORE), no = Number(id.split("~")[1]) - 1;
+        for (j = 0; j < rows.length; j++) { var c = rows[j].l.duplicate(); c.move(hold, ElementPlacement.PLACEBEFORE); c.name = rows[j].name.replace(/^\[(รูป|เงา) \d\]/, "$1") + " · สำเนา " + no; dup.push({ l: c, clip: rows[j].clip, vis: rows[j].vis }); }
+        hold.remove(); fix(rows); fix(dup); done.unshift({ rows: dup, k: looks[id] });
+      }
+      done.unshift({ rows: rows, k: k0 });
+      for (j = 0; j < done.length; j++) {
+        var q0 = done[j], n;
+        if (q0.k.x || q0.k.y || q0.k.size) for (n = 0; n < q0.rows.length; n++) shift(q0.rows[n].l, d, q0.k, true);
+        if (!q0.k.hide && q0.k.z === 1 && front) stack(q0.rows, front);
+        if (!q0.k.hide && q0.k.z === -1 && back) stack(q0.rows, back);
+        for (n = 0; n < q0.rows.length; n++) q0.rows[n].l.visible = q0.k.hide ? false : q0.rows[n].vis; /* ซ่อน = ปิดตา เปิดกลับใน Photoshop ได้ */
+      }
+      /* สินค้าที่วางบนชิ้นนี้ (และเงา) เลื่อนตาม ไม่เปลี่ยนขนาด */
+      if (k0.x || k0.y) for (j = 0; j < all.length; j++) { var m0 = /^\[(?:รูป|เงา) (\d)\]/.exec(all[j].name); if (m0 && !all[j].piece && has(d.slots, m0[1])) { shift(all[j].l, d, k0, false); all[j].l.visible = all[j].vis; } }
+    } catch (e) { warn.push("ปรับชิ้น " + d.th + " ไม่ครบ: " + e.message); }
+  }
+  try { if (back) back.remove(); } catch (e1) { }
+  try { if (front) front.remove(); } catch (e2) { }
+  return warn;
+}
 /** ชิ้นส่วนที่วางบนหน้าเว็บ (เรียงหลัง → หน้า) → เลเยอร์แยกชิ้นละ 1 ขยับ/ลบต่อได้
     e = { path, name, ratio, x, y, w (จุดกลางและความกว้าง เป็นสัดส่วนของแผ่น), rot, opacity, flip, back } · back = ใต้ช่องรูปล่างสุด · กติกาเดียวกับ preview-render.ts */
 function isgElements(doc, list) {
@@ -701,6 +759,7 @@ function isgTemplate(tplPath, job, files, outPath) {
     for (i = 0; i < r.texts.length; i++) was.push(isgBox(r.texts[i]));
     var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files, look: look ? look.texts : null, photoTone: look ? look.photoTone || null : null }), missing = TP.fonts(r);
     if (look) warn = warn.concat(isgLook(doc, r.texts, was, look.texts));
+    if (look && look.pieces) warn = warn.concat(isgPieces(doc, look.pieces)); /* ก่อนตัวหนังสือแต่ง โทน และชิ้นส่วนที่วางเพิ่ม */
     if (job.lettering) { var lw = isgLettering(doc, r.texts, job.lettering); if (lw) warn.push(lw); }
     if (look && look.tone) isgTone(doc, look.tone);
     if (job.elements && job.elements.length) warn = warn.concat(isgElements(doc, job.elements));

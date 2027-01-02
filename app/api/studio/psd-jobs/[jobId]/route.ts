@@ -18,6 +18,7 @@ import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, isUuid } from "@/lib/creative-
 import { canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, type PsAction, type PsJobStatus } from "@/lib/creative-studio-ps";
 import { ALBUM_MAX, PSD_JOBS_TABLE, albumPage, canEditJob, canPutLettering, headPage, cleanJobInput, isDriveId, psdDownloadHref } from "@/lib/studio-psd-templates";
 import { gradeOf, type JobLook } from "@/lib/studio-tpl-look";
+import type { TplPiece } from "@/lib/studio-tpl-pieces";
 import { elementName, elementUrl } from "@/lib/studio-tpl-elements";
 import { NO_TONE, toneCurves } from "@/lib/studio-themes";
 import { resolveJobTheme } from "@/lib/studio-themes-server";
@@ -42,8 +43,8 @@ const gradeSpec = (l: JobLook) => {
   return g.photoOnly ? { tone: null, photoTone: v } : { tone: v, photoTone: null };
 };
 /** หน้าตาคำ/โทนทั้งภาพ → ค่าที่แผงทาตามได้เลย (สีคิดเสร็จแล้วใน ink) */
-const lookSpec = (l: JobLook) => {
-  return { texts: Object.fromEntries([...new Set([...Object.keys(l.texts), ...Object.keys(l.ink)])].map((id) => { const { color: _c, role: _r, ...x } = l.texts[id] ?? {}; return [id, { ...x, ...(l.ink[id] ? { color: l.ink[id] } : {}) }]; })), ...gradeSpec(l) };
+const lookSpec = (l: JobLook, pieces: TplPiece[] | undefined) => {
+  return { texts: Object.fromEntries([...new Set([...Object.keys(l.texts), ...Object.keys(l.ink)])].map((id) => { const { color: _c, role: _r, ...x } = l.texts[id] ?? {}; return [id, { ...x, ...(l.ink[id] ? { color: l.ink[id] } : {}) }]; })), ...gradeSpec(l), ...(l.pieces && pieces?.length ? { pieces: { defs: pieces.map((p) => ({ id: p.id, th: p.th, slots: p.slots, layers: p.layers, anchor: p.anchor })), looks: l.pieces } } : {}) };
 };
 const one = async (id: string) => (await loadPsdJobs(supabaseAdmin(), { ids: [id] }))[0] ?? null;
 
@@ -72,7 +73,7 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
     lettering: job.pages ? null : letterFor(size.texts),
     // ชิ้นส่วนที่วางเพิ่ม เรียงหลัง → หน้า · x/y = จุดกลาง w = กว้าง เป็นสัดส่วนของแผ่น
     elements: job.pages ? [] : job.elements.map((e) => ({ url: elementUrl(e.key, 2400), name: elementName(e), ratio: e.ratio, x: e.x, y: e.y, w: e.w, rot: e.rot, opacity: e.opacity, flip: e.flip, back: e.back })),
-    look: job.pages || !job.look ? null : lookSpec(job.look),
+    look: job.pages || !job.look ? null : lookSpec(job.look, size.pieces),
     // ช่องในฉาก 3 มิติ: แผงปรับแสงรูปให้เข้าสีฉากนี้ก่อนวาง
     lit: size.slots.some((x) => x.lit) ? { color: job.color ?? job.theme?.colors.main ?? size.color, slots: Object.fromEntries(size.slots.flatMap((x) => (x.lit ? [[x.n, x.lit]] : []))) } : null,
     theme: job.theme && { name: job.theme.name, colors: job.theme.colors, head: job.theme.head, script: job.theme.script, spacing: job.theme.spacing, ...(gradeOf(job.look) ? { sat: 0, curves: toneCurves(NO_TONE) } : { sat: job.theme.tone.sat, curves: toneCurves(job.theme.tone) }) },

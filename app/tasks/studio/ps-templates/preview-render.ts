@@ -4,6 +4,7 @@
  *   ใกล้เคียง ไม่เหมือนเป๊ะ — ไฟล์จริงทำใน Photoshop
  */
 import { matchCut, type SceneLit } from "@/lib/photo-harmonize";
+import { arrange, shiftQuad, type Move, type PieceLooks, type TplPiece } from "@/lib/studio-tpl-pieces";
 import { uploadFontFamily } from "@/lib/gift-card-design";
 import { applyTone, colorRole, fontRole, googleCss, hasTone, sceneInk, type AppliedTheme, type ThemeFont } from "@/lib/studio-themes";
 import { EDGE_COLORS, EDGE_SIZE, headBox, isHeadText, type Edge, type Rect01 } from "@/lib/studio-lettering";
@@ -171,7 +172,7 @@ export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
 /** ชิ้นส่วนที่วางเพิ่ม เรียงหลัง → หน้า */
 export type ElementArt = Pick<JobElement, "x" | "y" | "w" | "rot" | "ratio" | "opacity" | "flip" | "back"> & { src: string };
 /** หน้าตาคำของขนาดนี้ + สีต่อส่วน + โทนทั้งภาพ (อัลบั้มไม่ส่ง = กติกาเดิม) */
-export type RenderLook = Pick<DraftLook, "colors" | "tone" | "lut" | "photoOnly"> & { texts: Record<string, TextLook> };
+export type RenderLook = Pick<DraftLook, "colors" | "tone" | "lut" | "photoOnly"> & { texts: Record<string, TextLook>; /** ชิ้นตกแต่งของแบบที่ย้าย/ซ่อน */ pieces?: PieceLooks };
 export const photoBoxKey = (slot: string) => `รูป:${slot}`;
 /** กรอบพอดีเนื้อรูปที่มองเห็น (ช่องของคนตัดพื้นใหญ่กว่าตัวคนมาก) · ย่อก่อนนับ = ละเอียดราว 1/300 ของแผ่น */
 function tightBox(c: HTMLCanvasElement, pad: number, w: number, h: number): TextBoxAt | null {
@@ -181,7 +182,7 @@ function tightBox(c: HTMLCanvasElement, pad: number, w: number, h: number): Text
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (a[(y * W + x) * 4 + 3] > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
   return x1 < 0 ? null : { x: (x0 + x1 + 1) / 2 / W, y: (y0 + y1 + 1) / 2 / H, w: (x1 + 1 - x0) / W, h: (y1 + 1 - y0) / H, rot: 0 };
 }
-export type RenderInput = { elements?: ElementArt[]; look?: RenderLook | null; /** กรอบจริงของคำที่วาดใหม่ และของรูปตัดพื้น/รูปในกรอบ (key = photoBoxKey) */ onTexts?: (b: Record<string, TextBoxAt>) => void; photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean; edge?: Edge | null } | null; /** ตัวหนังสือแต่งอ่านออกไหมบนพื้นจริงใต้มัน */ onLook?: (x: Legibility | null) => void };
+export type RenderInput = { /** ชิ้นตกแต่งของขนาดนี้ (มากับเทมเพลต) */ pieces?: readonly TplPiece[]; elements?: ElementArt[]; look?: RenderLook | null; /** กรอบจริงของคำที่วาดใหม่ และของรูปตัดพื้น/รูปในกรอบ (key = photoBoxKey) */ onTexts?: (b: Record<string, TextBoxAt>) => void; photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean; edge?: Edge | null } | null; /** ตัวหนังสือแต่งอ่านออกไหมบนพื้นจริงใต้มัน */ onLook?: (x: Legibility | null) => void };
 /** ตัวหนังสือแต่งพร้อมขอบ (ถ้าเลือก) บนผืนขนาดเท่าแผ่น · ขอบหนาเท่ากับที่แผงใส่ใน Photoshop */
 function letterSheet(art: HTMLImageElement, l: NonNullable<RenderInput["lettering"]>, W: number, H: number): HTMLCanvasElement {
   const [c, g] = canvas(W, H), at = [l.rect.x * W, l.rect.y * H, l.rect.w * W, l.rect.h * H] as const; g.imageSmoothingQuality = "high";
@@ -204,11 +205,11 @@ export const headBoxOf = (doc: PreviewDoc) => headBox(doc.layers.flatMap((l) => 
 
 /** วาดลงผืนผ้าใบ out · เรียกซ้ำได้ (ส่ง alive = false เมื่อมีรอบใหม่) · คืนเลขช่องรูปที่โหลดไม่ได้ */
 export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: RenderInput, alive: () => boolean, only?: RenderLayerOnly): Promise<string[]> {
-  const base = only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, lt = only && only.z !== "text" ? null : v.lettering ?? null;
+  const rows = arrange(only ? doc.layers.filter((l) => l.t !== "tint" && (l.z ?? "bg") === only.z) : doc.layers, v.pieces, v.look?.pieces), lt = only && only.z !== "text" ? null : v.lettering ?? null;
   const isHead = (l: PreviewDoc["layers"][number]) => isHeadText((l.t === "art" ? l.text?.id : l.mask?.text?.id) ?? "");
   // ตัวหนังสือแต่งอยู่ชั้นเดียวกับหัวเรื่องบนสุด (หรือหน้าสุดถ้าเลือก) — กติกาเดียวกับ isgLettering ใน host.jsx
-  const topHead = base.reduce((m, l, i) => (l.t === "art" && /หัวเรื่อง/.test(l.text?.id ?? "") ? i : m), -1), under = lt && !lt.front && topHead >= 0 ? base.slice(0, topHead).filter((l) => !isHead(l)).length : null;
-  const layers = lt ? base.filter((l) => !isHead(l)) : base, pad = only?.pad ?? 0, full = doc.w + pad * 2;
+  const base = rows.map((r) => r.l), topHead = base.reduce((m, l, i) => (l.t === "art" && /หัวเรื่อง/.test(l.text?.id ?? "") ? i : m), -1), under = lt && !lt.front && topHead >= 0 ? base.slice(0, topHead).filter((l) => !isHead(l)).length : null;
+  const shown = lt ? rows.filter((r) => !isHead(r.l)) : rows, layers = shown.map((r) => r.l), pad = only?.pad ?? 0, full = doc.w + pad * 2;
   const sheet = () => { const r = canvas(full, doc.h); r[1].translate(pad, 0); return r; };
   const texts = layers.flatMap((l) => (l.t === "art" ? [l.text] : [l.mask?.text])).filter((x): x is PvText => !!x);
   const th = v.theme ?? null;
@@ -252,7 +253,9 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   if (!only) { g.fillStyle = "#fff"; g.fillRect(0, 0, doc.w, doc.h); }
   const grade = gradeOf(L), graded = new Map<string, HTMLCanvasElement>(), placed = new Map<string, HTMLCanvasElement>();
   const shape = async (c: CanvasRenderingContext2D, p: PvPart) => { if (changed(p.text)) drawText(c, p.text as PvText, wordOf(p.text as PvText), "#000", true, fontFor(p.text as PvText), trackFor(p.text as PvText), lkOf(p.text), sheetSize); else c.drawImage(await loadImg(p.src), p.x, p.y, p.w, p.h); };
-  for (const [idx, l] of layers.entries()) {
+  // ชิ้นที่ย้าย/ย่อขยาย: เลื่อนทั้งชั้นรอบจุดยึด (รูปบนแท่นเลื่อนตามแต่ไม่เปลี่ยนขนาด)
+  const shift = (k: CanvasRenderingContext2D, m?: Move) => { if (m) { k.translate((m.ax * (1 - m.k) + m.dx) * doc.w, (m.ay * (1 - m.k) + m.dy) * doc.h); k.scale(m.k, m.k); } };
+  for (const [idx, { l, m: mv }] of shown.entries()) {
     if (under === idx) putArt();
     if (idx === firstPhoto) putEls(true);
     // คำที่ลบออก: ไม่วาดทั้งคำและรูปที่อยู่ในตัวอักษร (ใน Photoshop = ปิดตาเลเยอร์คำ)
@@ -262,14 +265,14 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
       const fix = l.text ? inkFor(l.text, l.con) : null, own = colorOf(l.text?.id, l.main), color = fix ?? (l.con ? ink : own && own !== v.defaultColor ? own : null), tx = l.text as PvText;
       if (changed(l.text)) at[tx.id] = drawText(k, tx, wordOf(tx), color || tx.color, false, fontFor(tx), trackFor(tx), lkOf(tx), sheetSize);
       else {
-        k.drawImage(await loadImg(l.src), l.x, l.y, l.w, l.h);
+        k.save(); k.imageSmoothingQuality = "high"; if (!l.over) shift(k, mv); k.drawImage(await loadImg(l.src), l.x, l.y, l.w, l.h); k.restore();
         // ตัวอักษรที่มีขอบสติกเกอร์ ข้างในถูกรูปทับอยู่แล้ว ไม่ต้องย้อม (ไม่งั้นขอบขาวเปลี่ยนสี)
         if ((l.main || l.con || fix) && color && !l.text?.stroke) { k.globalCompositeOperation = "source-in"; k.fillStyle = color; k.fillRect(-pad, 0, full, doc.h); }
       }
       if (l.over) { const m = placed.get(l.over); if (!m) continue; k.globalCompositeOperation = "destination-in"; k.drawImage(m, -pad, 0); }
       g.globalAlpha = l.opacity * ((lkOf(l.text).opacity ?? 100) / 100); g.globalCompositeOperation = l.blend; g.drawImage(c, 0, 0);
     } else if (l.t === "photo") {
-      const q = l.quad, cw = Math.hypot(q[2] - q[0], q[3] - q[1]), ch = Math.hypot(q[6] - q[0], q[7] - q[1]);
+      const q = shiftQuad(mv, l.quad, doc.w, doc.h), cw = Math.hypot(q[2] - q[0], q[3] - q[1]), ch = Math.hypot(q[6] - q[0], q[7] - q[1]);
       // เงา = รูปเดียวกับช่องจริง ถูกกด/เอียง → ใช้สัดส่วนของช่องจริงตอนจัดรูป แล้วค่อยบิดตามมุม
       const real = l.shadow != null ? layers.find((x) => x.t === "photo" && x.slot === l.slot && x.shadow == null) : null, rq = real && real.t === "photo" ? real.quad : null;
       const w = rq ? Math.hypot(rq[2] - rq[0], rq[3] - rq[1]) : cw, h = rq ? Math.hypot(rq[6] - rq[0], rq[7] - rq[1]) : ch;
@@ -295,13 +298,13 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
       const [c, k] = sheet();
       k.setTransform((q[2] - q[0]) / src.width, (q[3] - q[1]) / src.width, (q[6] - q[0]) / src.height, (q[7] - q[1]) / src.height, q[0] + pad, q[1]);
       k.drawImage(src, 0, 0); k.setTransform(1, 0, 0, 1, 0, 0);
-      if (l.mask) { const [mc, mk] = sheet(); await shape(mk, l.mask); k.globalCompositeOperation = "destination-in"; k.drawImage(mc, 0, 0); }
+      if (l.mask) { const [mc, mk] = sheet(); if (l.pc) shift(mk, mv); await shape(mk, l.mask); k.globalCompositeOperation = "destination-in"; k.drawImage(mc, 0, 0); }
       if (l.shadow != null) {
         k.globalCompositeOperation = "source-in"; k.fillStyle = l.tint ?? "#5a3a30"; k.fillRect(0, 0, c.width, c.height);
         g.globalAlpha = l.opacity; g.globalCompositeOperation = "multiply"; softDraw(g, c, l.shadow);
       } else {
         placed.set(l.slot, c);
-        if (v.onTexts && (l.cut != null || l.mask)) { const b = tightBox(c, pad, doc.w, doc.h); if (b) at[photoBoxKey(l.slot)] = b; }
+        if (v.onTexts && (l.cut != null || l.mask) && !(l.pc && at[photoBoxKey(l.slot)])) { const b = tightBox(c, pad, doc.w, doc.h); if (b) at[photoBoxKey(l.slot)] = b; }
         g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.drawImage(c, 0, 0);
       }
     } else {

@@ -32,7 +32,7 @@ export function TemplatePreview({ templateId, size, photos, words, color, theme 
   const run = useRef(0);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [bad, setBad] = useState<string[]>([]);
-  const sig = JSON.stringify([templateId, size.key, size.preview_key, photos, words, color, theme, lettering, elements, look]);
+  const sig = JSON.stringify([templateId, size.key, size.preview_key, photos, words, color, theme, lettering, elements, look, size.pieces]);
   useEffect(() => {
     const me = ++run.current;
     if (!size.preview_key) { setState("error"); return; }
@@ -42,7 +42,7 @@ export function TemplatePreview({ templateId, size, photos, words, color, theme 
         const doc = await loadDoc(templateId, size);
         if (me !== run.current || !ref.current) return;
         let seen: Legibility | null = null, boxes: Record<string, TextBoxAt> = {};
-        const b = await renderPreview(ref.current, doc, { photos, words, color, defaultColor: size.color, theme, lettering, elements, look, onTexts: onTexts && ((x) => { boxes = x; }), onLook: onLook && ((x) => { seen = x; }) }, () => me === run.current);
+        const b = await renderPreview(ref.current, doc, { photos, words, color, defaultColor: size.color, theme, lettering, elements, look, pieces: size.pieces, onTexts: onTexts && ((x) => { boxes = x; }), onLook: onLook && ((x) => { seen = x; }) }, () => me === run.current);
         if (me === run.current) { onLook?.(seen); onTexts?.(boxes); setBad(b); setState("ok"); }
       } catch { if (me === run.current) setState("error"); }
     }, delay);

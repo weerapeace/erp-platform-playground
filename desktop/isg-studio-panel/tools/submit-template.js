@@ -3,6 +3,7 @@
    node tools/submit-template.js <โฟลเดอร์ที่มี manifest.json>   [--check = ตรวจไฟล์อย่างเดียว ไม่ส่ง]
    ครั้งแรก: เบราว์เซอร์เปิดหน้า ERP ให้เจ้าของกด "อนุญาต" 1 ครั้ง (โปรแกรมชื่อ ISG Template Submit แยกจากแผง ถอนสิทธิ์แยกได้)
    --reuse 3x4,1x1 = ขนาดที่ไม่ได้แก้ ใช้ไฟล์ของรุ่นล่าสุดในคลัง ไม่อัปโหลดซ้ำ
+   --same-psd 3x4,1x1 = PSD ไม่ได้แก้ แต่ภาพตัวอย่าง/รายการชิ้นใหม่ (ใช้ไฟล์เดิมใน Drive)
    PSD ขึ้น Google Drive ตรง · ERP เก็บแค่ภาพปกกับชิ้นส่วนตัวอย่าง · รหัส (code) เดิม = รุ่นใหม่ ตัวที่ใช้อยู่ไม่เปลี่ยนจนกว่าจะอนุมัติ */
 "use strict";
 process.env.ISG_APP_NAME = "ISG Template Submit";
@@ -42,16 +43,18 @@ async function main() {
       require("child_process").spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" }).unref();
     }, no); });
   }
-  var ri = process.argv.indexOf("--reuse"), keep = ri > 0 ? String(process.argv[ri + 1] || "").split(",") : [], old = null, sizes = [];
-  if (keep.length) {
+  var ri = process.argv.indexOf("--reuse"), keep = ri > 0 ? String(process.argv[ri + 1] || "").split(",") : [], si = process.argv.indexOf("--same-psd"), same = si > 0 ? String(process.argv[si + 1] || "").split(",") : [], old = null, sizes = [];
+  if (keep.length || same.length) {
     old = (await Erp.api("GET", "/api/studio/psd-templates")).data.filter(function (x) { return x.code === r.m.code; }).sort(function (a, b) { return b.version_no - a.version_no; })[0];
-    keep.forEach(function (k) { if (!old || !old.sizes.some(function (z) { return z.key === k; }) || !r.m.sizes.some(function (z) { return z.key === k; })) throw new Error("ใช้ไฟล์เดิมไม่ได้: ไม่มีขนาด " + k + " ในคลังหรือใน manifest"); });
+    keep.concat(same).forEach(function (k) { if (!old || !old.sizes.some(function (z) { return z.key === k; }) || !r.m.sizes.some(function (z) { return z.key === k; })) throw new Error("ใช้ไฟล์เดิมไม่ได้: ไม่มีขนาด " + k + " ในคลังหรือใน manifest"); });
   }
   var send = async function (s, name) {
-    var d = await Erp.api("POST", "/api/studio/psd-templates/drive", { filename: r.m.code + " " + name });
-    var id = await Erp.uploadResumable(d.data.upload_url, s.psd, function (n, all) { process.stdout.write("\r" + name + " ขึ้น Drive " + Math.round((n / all) * 100) + "%  "); });
+    var d = same.indexOf(name) >= 0 ? null : await Erp.api("POST", "/api/studio/psd-templates/drive", { filename: r.m.code + " " + name });
+    var was = same.indexOf(name) >= 0 ? old.sizes.filter(function (z) { return z.key === name; })[0] : null; // ไฟล์ PSD ใน Drive ใช้ตัวเดิม ส่งใหม่เฉพาะภาพตัวอย่างและรายการชิ้น
+    var id = was ? was.psd_file_id : await Erp.uploadResumable(d.data.upload_url, s.psd, function (n, all) { process.stdout.write("\r" + name + " ขึ้น Drive " + Math.round((n / all) * 100) + "%  "); });
     var up = async function (kind, type) { return s[kind] ? (await Erp.api("POST", "/api/studio/psd-templates/files?kind=" + kind, fs.readFileSync(s[kind]), { "Content-Type": type })).data.key : null; };
     var o = { key: s.key, label: s.label, label_en: s.label_en, psd_file_id: id, cover_key: await up("cover", "image/jpeg"), preview_key: await up("preview", "application/json"), slots: s.slots, texts: s.texts, color: s.color };
+    if (s.pieces) o.pieces = s.pieces;
     console.log("เสร็จ");
     return o;
   };

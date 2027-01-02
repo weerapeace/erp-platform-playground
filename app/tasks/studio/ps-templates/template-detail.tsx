@@ -35,6 +35,9 @@ import { BTN, ColorPick, DetailHead, JobFields, WORD_LINES, WordLine, adjustFor,
 import { LetteringSection } from "./lettering-section";
 import { EditorShell } from "./editor-shell";
 import { ElementPanel, ElementSettings } from "./element-parts";
+import { PieceList, PieceSettings } from "./piece-panel";
+import { PIECE_SIZE, copyPiece, dropPiece, movedPiece, patchPiece, pieceIn, pieceRows, piecesOf, resetPiece, type PieceLook } from "@/lib/studio-tpl-pieces";
+import type { ContextMenuItem } from "@/components/context-menu";
 import { SizeStrip } from "./send-sizes";
 import { PartColorsPick, ThemeCards, TonePick } from "./look-panel";
 import type { TextBoxAt } from "./preview-render";
@@ -161,7 +164,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     setSel(v); if (!v) return; if (v.t === "photo") setSlot(v.id);
     const e = v.t === "el" ? cur.current.elements.find((x) => x.id === v.id) : null, type = v.t === "letter" || !!(e && elementType(e));
     if (e && type) setTypeId(e.id); if (type || v.t === "text") setWordTab(type ? "type" : "words");
-    setCat(v.t === "photo" ? "photo" : v.t === "el" && !type ? "element" : "word");
+    setCat(v.t === "photo" ? "photo" : v.t === "piece" || (v.t === "el" && !type) ? "element" : "word");
   };
   // ─── Typography: ทุกขนาดมีหัวเรื่อง = แทนหัวเรื่อง · ไม่มี = วางเป็นชิ้นใหม่ ลากย้ายได้ ───
   const asHead = tpl.sizes.length > 0 && tpl.sizes.every((z) => hasHead(z.texts)), typeEls = draft.elements.filter((e) => elementType(e) || e.id === typeId);
@@ -210,7 +213,27 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     setSel(null); undoLook(one ? t(`ลบ "${name}" เฉพาะ ${size.label} แล้ว`, `"${name}" deleted from ${size.label} only`) : t(`ลบ "${name}" แล้ว`, `"${name}" deleted`), (c) => hideText(c, id, one ? size.key : null, true, size.key));
   };
   const dropLetter = () => { const before = cur.current.lettering; if (!before) return; set({ lettering: null }); setSel(null); toast.undo(t("เอาตัวหนังสือแต่งออกแล้ว", "Lettering removed"), () => set({ lettering: before })); };
+  // ─── ชิ้นตกแต่งของแบบ: ย้าย/ขนาดเฉพาะขนาดที่ดูอยู่ · ซ่อน/ลำดับ/สำเนา ทุกขนาด ───
+  const pcs = useMemo(() => pieceRows(size?.pieces, piecesOf(draft.look.pieces, size?.key ?? "")), [size, draft.look.pieces]), piece = sel?.t === "piece" ? pcs.find((r) => r.id === sel.id) ?? null : null;
+  const pieceName = (id: string) => { const r = pcs.find((x) => x.id === id); return r ? t(r.th, r.en) : ""; };
+  const putPiece = (id: string, p: PieceLook) => putLook((c) => ({ ...c, pieces: patchPiece(c.pieces, size.key, id, p) }));
+  const movePiece = (id: string, d: { dx: number; dy: number; k: number }) => { const l = pieceIn(cur.current.look.pieces, size.key, id), [lo, hi] = PIECE_SIZE; putPiece(id, d.k !== 1 ? { size: Math.round(Math.max(lo, Math.min(hi, (l.size ?? 100) * d.k))) } : { x: (l.x ?? 0) + d.dx, y: (l.y ?? 0) + d.dy }); };
+  const hidePiece = (id: string, hide: boolean) => { if (!hide) { putPiece(id, { hide: undefined }); return; } undoLook(t(`ซ่อน "${pieceName(id)}" ทุกขนาดแล้ว`, `"${pieceName(id)}" hidden in every size`), (c) => ({ ...c, pieces: patchPiece(c.pieces, size.key, id, { hide: true }) })); };
+  const dupPiece = (id: string) => { const r = copyPiece(cur.current.look.pieces, tpl.sizes.map((z) => z.key), id); if (!r) { toast.warning(t("ชิ้นนี้ทำสำเนาครบจำนวนแล้ว", "This piece has reached its copy limit")); return; } putLook((c) => ({ ...c, pieces: r.pieces })); pickSel({ t: "piece", id: r.id }); };
+  const cutPiece = (id: string) => { setSel(null); undoLook(t(`ลบ "${pieceName(id)}" แล้ว`, `"${pieceName(id)}" deleted`), (c) => ({ ...c, pieces: dropPiece(c.pieces, id) })); };
+  const homePiece = (id: string) => undoLook(t(`คืน "${pieceName(id)}" ไว้ที่เดิมแล้ว`, `"${pieceName(id)}" is back in place`), (c) => ({ ...c, pieces: resetPiece(c.pieces, size.key, id) }));
+  const pieceMenu = (id: string): ContextMenuItem[] => { const l = pieceIn(cur.current.look.pieces, size.key, id), copy = id.includes("~"); return [
+    { key: "hide", label: l.hide ? t("โชว์", "Show") : t("ซ่อน", "Hide"), icon: l.hide ? "i:eye" : "i:eye-off", onSelect: () => hidePiece(id, !l.hide) },
+    { key: "front", label: t("ขึ้นหน้า", "To front"), icon: "i:chevron-up", onSelect: () => putPiece(id, { z: 1 }) }, { key: "back", label: t("ไปหลัง", "To back"), icon: "i:chevron-down", onSelect: () => putPiece(id, { z: -1 }) },
+    { key: "copy", label: t("ทำสำเนา", "Duplicate"), icon: "i:copy", onSelect: () => dupPiece(id) },
+    copy ? { key: "drop", label: t("ลบสำเนา", "Delete copy"), icon: "i:trash", danger: true, onSelect: () => cutPiece(id) } : { key: "reset", label: t("คืนที่เดิม", "Put back"), icon: "i:arrow-back-up", disabled: !movedPiece(cur.current.look.pieces, size.key, id), onSelect: () => homePiece(id) },
+  ]; };
   useEditorKeys(hist, (k, e) => {
+    if (can.edit && piece) {
+      if (k === "Delete" || k === "Backspace") { if (piece.look.copy) cutPiece(piece.id); else if (!piece.look.hide) hidePiece(piece.id, true); return true; }
+      if (k === "ctrl+d") { dupPiece(piece.id); return true; }
+      const d = e.shiftKey ? 0.02 : 0.004, m = ({ ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] } as Record<string, [number, number]>)[k]; if (m) { movePiece(piece.id, { dx: m[0], dy: m[1], k: 1 }); return true; }
+    }
     if (can.edit && (k === "Delete" || k === "Backspace")) { if (sel?.t === "text") { dropText(sel.id); return true; } if (sel?.t === "letter") { dropLetter(); return true; } }
     if (k === "Escape" && sel) { setSel(null); return true; }
     if (can.edit && sel?.t === "text") { const d = e.shiftKey ? 0.02 : 0.004, m = ({ ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] } as Record<string, [number, number]>)[k]; if (m) { moveText(sel.id, { dx: m[0], dy: m[1], k: 1, rot: 0 }); return true; } }
@@ -296,7 +319,9 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
         </section>;
   const fxOf = (id: string) => ({ hist: { undo: hist.undo, canUndo: hist.canUndo }, onCompare: (on: boolean) => setPlain(on ? id : null) });
   const patchPhoto = (n: string, p: Partial<JobPhoto>) => { const was = cur.current.photos[n]; if (was) set({ photos: { ...cur.current.photos, [n]: { ...was, ...p } } }); };
-  const right = el ? { key: `el:${el.id}`, title: t("ปรับชิ้นส่วน", "Element"), body: <ElementSettings key={el.id} fx={fxOf(`e:${el.id}`)} swatches={swatches} e={el} size={size.key} list={draft.elements} onList={els} onMove={(p) => els((c) => moveElement(c, el.id, size.key, p))} onCopy={() => copyEl(el.id)} onDelete={() => dropEl(el.id)} onWords={elementType(el) ? openType : undefined} /> }
+  const right = piece ? { key: `piece:${piece.id}`, title: t(piece.th, piece.en), body: <PieceSettings key={piece.id} row={piece} sizeLabel={size.label} many={tpl.sizes.length > 1} slots={piece.slots.map((n) => { const s = size.slots.find((x) => x.n === n); return s ? t(s.th, s.en) : n; })} moved={movedPiece(draft.look.pieces, size.key, piece.id)}
+        onPatch={(p) => (p.hide ? hidePiece(piece.id, true) : putPiece(piece.id, p))} onReset={() => homePiece(piece.id)} onCopy={() => dupPiece(piece.id)} onDrop={piece.look.copy ? () => cutPiece(piece.id) : undefined} /> }
+    : el ? { key: `el:${el.id}`, title: t("ปรับชิ้นส่วน", "Element"), body: <ElementSettings key={el.id} fx={fxOf(`e:${el.id}`)} swatches={swatches} e={el} size={size.key} list={draft.elements} onList={els} onMove={(p) => els((c) => moveElement(c, el.id, size.key, p))} onCopy={() => copyEl(el.id)} onDelete={() => dropEl(el.id)} onWords={elementType(el) ? openType : undefined} /> }
     : sel?.t === "letter" && (canLetter || draft.lettering) ? { key: "letter", title: t("ตัวหนังสือแต่ง", "Lettering"), body: <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onWords={asHead ? openType : undefined} onChange={(lettering) => set({ lettering })} /> }
     : one ? { key: `text:${one.id}`, title: t(one.label, one.label_en || one.label), body: <TextSettings key={one.id} id={one.id} name={t(one.label, one.label_en || one.label)} base={pvTexts.find((x) => x.id === one.id) ?? null} sheetW={doc?.w ?? size.w} size={size.key} sizeLabel={size.label} many={tpl.sizes.length > 1} all={allSizes} onAll={setAllSizes}
         look={draft.look} onLook={putLook} themed={themed} themeTrack={theme && fontRole(one.id, pvTexts.find((x) => x.id === one.id)?.font ?? "") === "head" ? theme.spacing : 0} fonts={teamFonts} clip={clip} onClip={setClip} word={draft.words[one.id] ?? one.text} onWord={(v) => setWord(one, v)} onDelete={() => dropText(one.id)}
@@ -325,7 +350,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     <WorkStage ws={ws} className="min-h-0 flex-1" viewportClassName="bg-slate-200/70" viewportProps={{ onPointerDown: (e) => { if (e.target === e.currentTarget || e.target === e.currentTarget.firstElementChild) setSel(null); } }}>
       <div ref={sheet} {...drop.zone("stage")} className="absolute inset-0">
       <div className="absolute inset-0 overflow-hidden shadow" style={{ background: "#fff" }}><TemplatePreview bare thumb templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={lettering} elements={behind} look={shownLook} onTexts={setBoxes} onLook={setLook} onState={onState} /></div>
-      <StageOverlay art={art} doc={doc} size={size} W={size.w * ws.scale} H={size.h * ws.scale} elements={here} lettering={lettering?.rect ?? null} sel={sel} onSel={pickSel} canEdit={can.edit} boxes={boxes} gone={gone} onText={moveText}
+      <StageOverlay art={art} doc={doc} size={size} W={size.w * ws.scale} H={size.h * ws.scale} elements={here} lettering={lettering?.rect ?? null} sel={sel} onSel={pickSel} canEdit={can.edit} boxes={boxes} gone={gone} onText={moveText} looks={shownLook.pieces} onPiece={movePiece} pieceMenu={pieceMenu}
         onElement={(id, p) => els((c) => moveElement(c, id, size.key, p))}
         onLetter={dragLetter} />
       {(drop.over === "stage" || placing) && <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-violet-600/15 outline outline-2 outline-violet-600"><span className="rounded-lg bg-white px-3 py-1.5 text-[13px] font-medium text-violet-700 shadow">{placing ? (cutDrop ? t("กำลังตัดพื้นหลังและวาง…", "Cutting out and placing…") : t("กำลังวาง…", "Placing…")) : t("ปล่อยเพื่อวางเป็นชิ้นส่วน", "Drop to place as an element")}</span></div>}
@@ -343,7 +368,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
       <EditorShell badge={bar} title={t(tpl.name, tpl.name_en || tpl.name)} onBack={onBack} hist={can.edit ? hist : null} cat={cat} onCat={setCat}
         cats={can.edit ? [
           { key: "photo", icon: "i:photo", label: t("รูป", "Photos"), body: photoCat }, { key: "word", icon: "i:typography", label: t("คำ", "Words"), body: wordCat },
-          { key: "element", icon: "i:puzzle", label: t("ชิ้นส่วน", "Elements"), body: <ElementPanel swatches={swatches} list={draft.elements} active={el?.id ?? null} onPick={(id) => pickSel({ t: "el", id })} onAdd={addEl} onList={(elements) => set({ elements })} onDelete={dropEl} /> },
+          { key: "element", icon: "i:puzzle", label: t("ชิ้นส่วน", "Elements"), body: <><PieceList rows={pcs} doc={doc} size={size} active={piece?.id ?? null} onPick={(id) => pickSel({ t: "piece", id })} onHide={hidePiece} menuOf={pieceMenu} /><ElementPanel swatches={swatches} list={draft.elements} active={el?.id ?? null} onPick={(id) => pickSel({ t: "el", id })} onAdd={addEl} onList={(elements) => set({ elements })} onDelete={dropEl} /></> },
           { key: "look", icon: "i:palette", label: t("ธีม สี", "Theme"), body: <><ThemeCards th={th} draft={draft} set={set} /><PartColorsPick look={draft.look} onLook={(look) => set({ look })} theme={theme} size={size.key} texts={texts.map((x) => ({ id: x.id, name: t(x.label, x.label_en || x.label) }))} /><TonePick grade={draft.look} onGrade={(g) => putLook((c) => ({ ...c, lut: null, photoOnly: false, ...g }))} cover={size.cover_key} theme={theme} /><ColorPick draft={draft} set={set} theme={th.theme} base={size.color} scenes={doc?.scenes} /></> },
         ] : [{ key: "info", icon: "i:photo", label: t("แบบ", "Design"), body: <p className="text-sm text-slate-500">{t("คุณมีสิทธิ์ดูอย่างเดียว", "You have view-only access")}</p> }]}
         right={right && can.edit ? { ...right, onClear: () => setSel(null) } : { key: "job", title: t("งานนี้", "This job"), body: jobBody }}

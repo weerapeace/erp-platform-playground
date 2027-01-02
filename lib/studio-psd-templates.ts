@@ -11,6 +11,7 @@ import type { PsJobStatus } from "@/lib/creative-studio-ps";
 import { hasHead, type JobLettering } from "@/lib/studio-lettering";
 import type { AppliedTheme } from "@/lib/studio-themes";
 import { isTypeKey } from "@/lib/studio-type-art";
+import { cleanPieces, type TplPiece } from "@/lib/studio-tpl-pieces";
 import { cleanElements, type JobElement } from "@/lib/studio-tpl-elements";
 
 export const PSD_TEMPLATES_TABLE = "studio_psd_templates";
@@ -32,6 +33,7 @@ export type TplSize = {
   key: string; label: string; w: number; h: number;
   psd_file_id: string; psd_bytes: number | null; cover_key: string | null; preview_key: string | null;
   slots: TplSlot[]; texts: TplText[]; color: string | null; fonts: string[]; pages?: TplPage[];
+  /** ชิ้นตกแต่งที่ย้าย/ซ่อนได้ · ไม่มี = แบบที่ยังไม่ได้แยกชิ้น */ pieces?: TplPiece[];
 };
 export type TplLesson = { title: string; title_en: string; body: string; body_en: string };
 export type PsdTemplate = {
@@ -64,8 +66,8 @@ export type PvText = {
 export type PvPart = { src: string; x: number; y: number; w: number; h: number; text?: PvText };
 export type PvLayer =
   /** con = สีตัดกับสีฉาก {ตัดพื้น} · over = ตัดตามรูปในช่อง n (แสง/เงาที่ล็อกกับสินค้า) */
-  | ({ t: "art"; opacity: number; blend: Blend; main?: boolean; con?: boolean; over?: string; z?: "bg" | "people" | "text" } & PvPart)
-  | { t: "photo"; slot: string; quad: number[]; lut?: string; opacity: number; mask?: PvPart; cut?: number; shadow?: number; /** สีเงา */ tint?: string; lit?: "set" | "air"; z?: "bg" | "people" | "text" }
+  | ({ t: "art"; opacity: number; blend: Blend; main?: boolean; con?: boolean; over?: string; z?: "bg" | "people" | "text"; /** รหัสชิ้นตกแต่ง */ pc?: string } & PvPart)
+  | { t: "photo"; slot: string; quad: number[]; lut?: string; opacity: number; mask?: PvPart; cut?: number; shadow?: number; /** สีเงา */ tint?: string; lit?: "set" | "air"; z?: "bg" | "people" | "text"; /** รูปในกรอบของชิ้นตกแต่ง */ pc?: string }
   | { t: "tint"; opacity: number; blend: Blend; mask: PvPart };
 export type PreviewDoc = { v: 1; w: number; h: number; samples: Record<string, string>; fontsCss: string | null; layers: PvLayer[]; scenes?: PvScene[] };
 /** สีฉากแนะนำของแบบ (ฉาก 3 มิติที่เปลี่ยนสีได้) · ไม่มี = แบบปกติ */
@@ -120,12 +122,12 @@ export function cleanTplSizes(raw: unknown): { ok: true; sizes: TplSize[] } | { 
     if (!isDriveId(r.psd_file_id)) return { ok: false, error: `ขนาด ${key} ยังไม่มีไฟล์ PSD ใน Google Drive` };
     const pages = Array.isArray(r.pages) && r.pages.length ? cleanPages(r.pages, key) : null;
     if (typeof pages === "string") return { ok: false, error: pages };
-    const slots = pages ? [] : cleanSlots(r.slots), texts = pages ? [] : cleanTexts(r.texts);
+    const slots = pages ? [] : cleanSlots(r.slots), pieces = pages ? [] : cleanPieces(r.pieces, slots.map((x) => x.n)), texts = pages ? [] : cleanTexts(r.texts);
     if (!pages && !slots.length) return { ok: false, error: `ขนาด ${key} ไม่มีช่องรูป (เลเยอร์ชื่อ [รูป 1])` };
     out.push({
       key, label: s(r.label, 40) || key, w, h, psd_file_id: r.psd_file_id, psd_bytes: bytesOf(r.psd_bytes),
       cover_key: isTplKey(r.cover_key) ? r.cover_key : null, preview_key: isTplKey(r.preview_key) ? r.preview_key : null,
-      slots, texts, color: cleanHex(r.color), fonts: (Array.isArray(r.fonts) ? r.fonts : []).map((f) => s(f, 80)).filter(Boolean).slice(0, 20), ...(pages ? { pages } : {}),
+      slots, texts, color: cleanHex(r.color), fonts: (Array.isArray(r.fonts) ? r.fonts : []).map((f) => s(f, 80)).filter(Boolean).slice(0, 20), ...(pages ? { pages } : {}), ...(pieces.length ? { pieces } : {}),
     });
   }
   if (out.some((x) => !!x.pages !== !!out[0].pages)) return { ok: false, error: "ทุกขนาดต้องเป็นอัลบั้มเหมือนกัน หรือเป็นแผ่นเดียวเหมือนกัน" };
@@ -172,7 +174,7 @@ export function cleanJobInput(body: Record<string, unknown>, tpl: Pick<PsdTempla
   for (const tx of size.texts) { const v = rawW[tx.id]; if (typeof v === "string" && s(v, 300) && s(v, 300) !== tx.text) words[tx.id] = s(v, 300); }
   const el = cleanElements(body.elements, (k) => safeKey(k) && !isTypeKey(k));
   if (!el.ok) return el;
-  return { ok: true, input: { ...head, photos, words, color, pages: null, elements: el.elements, look: cleanJobLook(body.look, size.texts.map((x) => x.id)) } };
+  return { ok: true, input: { ...head, photos, words, color, pages: null, elements: el.elements, look: cleanJobLook(body.look, size.texts.map((x) => x.id), (size.pieces ?? []).map((x) => x.id)) } };
 }
 
 // ─── อัลบั้ม ───  photos["<uid>:<ช่อง>"] · words["<uid>|<ข้อความ>"] · คำที่ชื่อมี (ทุกแผ่น) ใช้ uid = "*"
