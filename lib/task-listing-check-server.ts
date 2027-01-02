@@ -11,7 +11,7 @@ import { rawFromSlim, VARIANT_SELECT } from "@/lib/online-stock-server";
 import { readinessOff, type ReadinessMode } from "@/lib/task-readiness";
 import { syncTaskProgressStage } from "@/lib/task-progress-stage-server";
 import { PRE_REVIEW_STATUSES } from "@/lib/task-review-flow";
-import { listingShopItems, sellableTargets, shopCodeParts, taskShops, LISTING_SHOPS, type ListingShop, type ListingShopItem, type ParentShopFacts } from "@/lib/task-listing-check";
+import { listingShopItems, sellableTargets, shopCodeParts, shopWaiveKey, taskShops, waivedNote, LISTING_SHOPS, type ShopMark, type ListingShop, type ListingShopItem, type ParentShopFacts } from "@/lib/task-listing-check";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type ListingCheck = { mode: ReadinessMode; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>>; parentIds: string[] };
@@ -44,7 +44,7 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
   const [drafts, catalog, skips] = await Promise.all([
     admin.from("platform_listing_drafts").select("parent_sku_id, platform_id, status, last_sync_status, platform_product_id").in("parent_sku_id", parentIds).in("platform_id", pfIds),
     admin.from("platform_catalog_listings").select("matched_parent_sku_id, platform_id, external_product_id, status").in("matched_parent_sku_id", parentIds).in("platform_id", pfIds).limit(500),
-    admin.from("platform_listing_skips").select("parent_sku_id, platform_id").in("parent_sku_id", parentIds).in("platform_id", pfIds).is("deleted_at", null),
+    admin.from("platform_listing_skips").select("parent_sku_id, platform_id, created_by, created_at").in("parent_sku_id", parentIds).in("platform_id", pfIds).is("deleted_at", null),
   ]);
   const listed = new Map<string, Set<ListingShop>>(), skipped = new Map<string, Set<ListingShop>>();
   const mark = (m: Map<string, Set<ListingShop>>, pid: string, pf: string) => { const s = shopOfPf.get(pf); if (!s) return; const set = m.get(pid) ?? new Set(); set.add(s); m.set(pid, set); };
@@ -58,7 +58,20 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
   for (const d of (drafts.data ?? []) as { parent_sku_id: string; platform_id: string; status: string | null; last_sync_status: string | null; platform_product_id: string | null }[])
     if (!(d.platform_product_id && gone.has(`${d.platform_id}:${d.platform_product_id}`)) && (d.status === "published" || d.last_sync_status === "success" || d.platform_product_id)) mark(listed, d.parent_sku_id, d.platform_id);
   for (const c of live) mark(listed, c.matched_parent_sku_id, c.platform_id);
-  for (const s of (skips.data ?? []) as { parent_sku_id: string; platform_id: string }[]) mark(skipped, s.parent_sku_id, s.platform_id);
+  const skipRows = (skips.data ?? []) as { parent_sku_id: string; platform_id: string; created_by: string | null; created_at: string }[];
+  for (const s of skipRows) mark(skipped, s.parent_sku_id, s.platform_id);
+  // ใครตั้ง "ไม่ลงร้านนี้" เมื่อไร (โชว์ตอนชี้ป้าย) — อ่านชื่อไม่ได้ = ไม่โชว์ชื่อ
+  const notSold: Partial<Record<ListingShop, ShopMark>> = {};
+  if (skipRows.length) {
+    const uids = [...new Set(skipRows.map((s) => s.created_by).filter(Boolean) as string[])];
+    const { data: us } = uids.length ? await admin.from("user_profiles").select("id, display_name").in("id", uids) : { data: [] };
+    const nameOf = new Map(((us ?? []) as { id: string; display_name: string | null }[]).map((u) => [u.id, u.display_name]));
+    for (const s of skipRows) { const sh = shopOfPf.get(s.platform_id); if (sh && !((notSold[sh]?.at ?? "") > s.created_at)) notSold[sh] = { by: (s.created_by && nameOf.get(s.created_by)) || null, at: s.created_at }; }
+  }
+  // "ไม่ต้องอัปเดต" เฉพาะงานนี้ (ตารางข้ามข้อของงาน · ตัวโหลดความพร้อมอ่านมาให้แล้ว)
+  const taskSkips = (r.parents.find((p) => p.skips)?.skips ?? {}) as Record<string, ShopMark | undefined>;
+  const waived: Partial<Record<ListingShop, ShopMark>> = {};
+  for (const s of shops) { const w = taskSkips[shopWaiveKey(s)]; if (w) waived[s] = w; }
 
   // เพิ่มสี: SKU สีใหม่ขึ้นร้านไหนแล้ว
   const skuShops: Record<string, ListingShop[]> = {};
@@ -131,7 +144,7 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
     editedAt: editedAt.get(p.id) ?? null,
     drift: drift.get(p.id) ?? {},
   }));
-  return { ok: true, data: { mode, parentIds, shops: listingShopItems(mode, shops, facts), platformIds: Object.fromEntries(shops.map((s) => [s, pfId.get(s)])) as Partial<Record<ListingShop, string>> } };
+  return { ok: true, data: { mode, parentIds, shops: listingShopItems(mode, shops, facts, { waived, notSold }), platformIds: Object.fromEntries(shops.map((s) => [s, pfId.get(s)])) as Partial<Record<ListingShop, string>> } };
 }
 
 // ── 🏬 จดผลชุด ② ลงในงาน (ป้าย "รอลงสินค้า x/y" บนการ์ดบอร์ด · lib/task-review-flow waitingListing) — เจ้าของเลือก 2026-12-14 ──
@@ -161,6 +174,10 @@ export async function fillMissingListing(admin: Admin, limit = 6): Promise<numbe
     try { const r = await loadTaskListingCheck(admin, row.id); if (r.ok) await saveTaskListing(admin, row.id, listingSummary(r.data), row); } catch { /* รอบหน้าลองใหม่ */ }
   }
   return rows.length;
+}
+/** บรรทัดบอกคนอนุมัติว่าร้านไหนกด "ไม่ต้องอัปเดต" (การ์ด Discord) · ไม่มี/โหลดไม่ได้ = null */
+export async function taskWaivedNote(admin: Admin, taskId: string): Promise<string | null> {
+  try { const r = await loadTaskListingCheck(admin, taskId); return r.ok && r.data ? waivedNote(r.data.mode, r.data.shops)?.th ?? null : null; } catch { return null; }
 }
 /** ด่านก่อนเข้า "รอตรวจ": ร้านยังไม่ครบ → รายชื่อร้านที่ขาด · ครบ/ไม่เช็กร้าน/โหลดไม่ได้ = null (ไม่กัน) · จดผลลงงานด้วย */
 export async function listingGateMissing(admin: Admin, taskId: string): Promise<string[] | null> {

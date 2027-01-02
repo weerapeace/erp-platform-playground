@@ -21,7 +21,8 @@ import { platformLabel } from "./use-options";
 import type { PlatformListedStatus } from "./task-platform-listing";
 import type { FieldFocusTarget } from "@/lib/field-focus";
 import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS } from "@/lib/task-review-flow";
-import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
+import { listingDone, shopWaiveKey, waivedNote, waiveLabel, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
+import { ListingShopChips } from "./listing-shop-chips";
 
 const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
 const ListingRulesModal = dynamic(() => import("./listing-rules-modal").then((m) => m.ListingRulesModal), { ssr: false });
@@ -131,18 +132,40 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
     const sh = listing?.shops ?? [];
     onListing?.(sh.length ? { done: sh.filter((s) => s.state === "ok" || s.state === "skipped").length, total: sh.length } : null);
   }, [listing]); // eslint-disable-line react-hooks/exhaustive-deps
-  const skipShop = async (it: ListingShopItem, on: boolean): Promise<boolean> => {
-    const pid = listing?.platformIds[it.shop]; if (!pid) return false;
-    const ids = on ? it.parentIds : (parents ?? []).map((p) => p.id);
+  const [shopBusy, setShopBusy] = useState(false);
+  // "ไม่ลงร้านนี้" = ผูกกับสินค้า มีผลทุกงาน (platform_listing_skips)
+  const setNotSold = async (it: ListingShopItem, ids: string[], on: boolean): Promise<boolean> => {
+    const pid = listing?.platformIds[it.shop]; if (!pid || !ids.length) return false;
     const r = await apiFetch("/api/platform-catalog/listing-skips", { method: on ? "POST" : "DELETE", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ platform_id: pid, parent_sku_ids: ids, reason: on ? "ข้ามจากงาน (ความพร้อมชุดลงแพลตฟอร์ม)" : undefined }) }).catch(() => null);
-    void loadListing();
+    await loadListing();
     return !!r?.ok;
   };
-  const doSkip = async (it: ListingShopItem) => {
-    if (!(await skipShop(it, true))) { toast.error(t("ข้ามร้านไม่สำเร็จ — ต้องมีสิทธิ์แก้การลงร้าน", "Couldn't skip — you need permission to edit shop listings")); return; }
-    toast.undo(t(`ข้าม ${it.label} แล้ว (ไม่ลงร้านนี้)`, `Skipped ${it.label}`), async () => { await skipShop(it, false); });
+  // "ไม่ต้องอัปเดต" = เฉพาะงานนี้ (ตารางข้ามข้อของงาน)
+  const setWaived = async (items: ListingShopItem[], on: boolean): Promise<boolean> => {
+    const r = await apiFetch(`/api/creative-tasks/${taskId}/readiness-skips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: items.map((i) => shopWaiveKey(i.shop)), on }) }).catch(() => null);
+    await loadListing();
+    return !!r?.ok;
   };
+  const shopErr = (kind: "waived" | "not_sold") => toast.error(kind === "waived"
+    ? t("บันทึกไม่สำเร็จ — ต้องมีสิทธิ์แก้งาน", "Couldn't save — you need permission to edit tasks")
+    : t("บันทึกไม่สำเร็จ — ต้องมีสิทธิ์แก้การลงร้าน", "Couldn't save — you need permission to edit shop listings"));
+  const runShop = async (fn: () => Promise<void>) => { if (shopBusy) return; setShopBusy(true); try { await fn(); } finally { setShopBusy(false); } };
+  const doWaive = (items: ListingShopItem[]) => void runShop(async () => {
+    if (!(await setWaived(items, true))) { shopErr("waived"); return; }
+    const l = waiveLabel(listing?.mode ?? "new"), names = items.map((i) => i.label).join(", ");
+    toast.undo(t(`${names}: ${l.th}แล้ว`, `${names}: ${l.en}`), async () => { if (!(await setWaived(items, false))) shopErr("waived"); });
+  });
+  const doNotSold = (it: ListingShopItem) => runShop(async () => {
+    if (!(await setNotSold(it, it.parentIds, true))) { shopErr("not_sold"); return; }
+    toast.undo(t(`ตั้ง ${it.label} เป็นไม่ลงร้านนี้แล้ว`, `${it.label} marked as not listed`), async () => { if (!(await setNotSold(it, it.parentIds, false))) shopErr("not_sold"); });
+  });
+  const doUndoShop = (it: ListingShopItem) => void runShop(async () => {
+    const kind = it.mark?.kind ?? "not_sold";
+    const set = (on: boolean) => kind === "waived" ? setWaived([it], on) : setNotSold(it, it.parentIds, on);
+    if (!(await set(false))) { shopErr(kind); return; }
+    toast.undo(t(`ยกเลิกของ ${it.label} แล้ว กลับมาเช็กตามปกติ`, `${it.label} is checked again`), async () => { if (!(await set(true))) shopErr(kind); });
+  });
   // ⤼ ข้ามข้อ (เจ้าของเลือก 2026-12-14 ข้อ 3 + 6) — ข้าม = นับว่าผ่าน · ทุกวิธีเช็ก · ลงประวัติ · ยกเลิกได้
   const [skipBusy, setSkipBusy] = useState<string | null>(null);
   const setSkip = async (key: string, on: boolean): Promise<boolean> => {
@@ -297,6 +320,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
     const shops = listing?.shops ?? [];
     const lDone = shops.filter((s) => s.state === "ok" || s.state === "skipped").length;
     const lAll = listingDone(shops);
+    const waived = listing ? waivedNote(listing.mode, shops) : null;
     const addColor = listing?.mode === "add_color" || listing?.mode === "edit_color";
     const missShops = shops.filter((s) => s.state !== "ok" && s.state !== "skipped").map((s) => s.label);
     // 🏬 แบบ A (เจ้าของเลือก 2026-12-14): ลงร้านครบก่อนค่อยส่งตรวจ — ① ครบแต่ร้านยังไม่ครบ = รอลงสินค้า (ยังอยู่กำลังทำ)
@@ -314,9 +338,10 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">↩ {t("ขอแก้", "Changes requested")}: {revisionNote}</p>
         )}
         {taskStatus === REVIEW_STATUS && <p className="text-[11px] text-amber-700">⏳ {t("ส่งงานแล้ว — รอหัวหน้าอนุมัติ (Discord / ในระบบ)", "Submitted — waiting for approval (Discord / in app)")}</p>}
+        {taskStatus === REVIEW_STATUS && waived && <p data-waived-note className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">{t("ร้านที่กดผ่าน", "Shops passed by hand")} — {t(waived.th, waived.en)}</p>}
         {waitListing && (
           <p className="text-[11px] text-amber-700">
-            {t(`ยังขาด: ${missShops.join(", ")} · ลงครบแล้วกดส่งงานได้`, `Missing: ${missShops.join(", ")} · submit once all are listed`)}</p>
+            {t(`ยังขาด: ${missShops.join(", ")} · ลงให้ครบ หรือกดไม่ต้องอัปเดต แล้วส่งงานได้`, `Missing: ${missShops.join(", ")} · finish listing or mark as no update needed, then submit`)}</p>
         )}
         {onSubmit && steps && (
           <button type="button" disabled={!detailsOk || submitting} onClick={() => void submit()}
@@ -336,19 +361,11 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
             {/* ชุด ② ไม่ล็อกรออนุมัติแล้ว (แบบ A) — ทำได้ตลอด */}
             {(
               <div className="mt-1 flex flex-wrap items-center gap-1">
-                {shops.map((it) => {
-                  const label = `${it.label} · ${t(it.detail, it.detail_en)}`;
-                  if (it.state === "ok" || it.state === "skipped") return <span key={it.shop} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${it.state === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>{it.state === "ok" ? "✓" : "⤼"} {label}</span>;
-                  if (it.state === "pending") return <span key={it.shop} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500">… {label}</span>;
-                  return (
-                    <span key={it.shop} className="inline-flex items-center gap-0.5">
-                      <button type="button" onClick={() => { const pid = it.parentIds[0]; if (pid) onOpenParent(pid, { tab: "platforms" }); }} title={t("เปิดแท็บร้านของสินค้า", "Open the product's shops tab")}
-                        className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100">✕ {label}</button>
-                      {listing.platformIds[it.shop] && <button type="button" onClick={() => void doSkip(it)} title={t("ตั้งว่าไม่ลงร้านนี้ (ย้อนกลับได้)", "Mark as not listed on this shop (undoable)")}
-                        className="rounded-full border border-slate-200 px-1.5 py-0.5 text-[10.5px] text-slate-500 hover:bg-slate-50">{t("ข้ามร้านนี้", "Skip shop")}</button>}
-                    </span>
-                  );
-                })}
+                <ListingShopChips mode={listing.mode} shops={shops} busy={shopBusy}
+                  productCodes={(it) => (parents ?? []).filter((p) => it.parentIds.includes(p.id)).map((p) => p.code).filter(Boolean).join(", ") || t("สินค้านี้", "This product")}
+                  canNotSold={(it) => !!listing.platformIds[it.shop]}
+                  onWaive={doWaive} onNotSold={doNotSold} onUndo={doUndoShop}
+                  onOpen={(it) => { const pid = it.parentIds[0]; if (pid) onOpenParent(pid, { tab: "platforms" }); }} />
                 {!lAll && (
                   <button type="button" onClick={() => setWizardOpen(true)}
                     className="h-6 rounded-full border border-violet-300 bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-700">

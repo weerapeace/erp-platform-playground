@@ -12,6 +12,7 @@ import { discordReady, discordSend } from "@/lib/discord";
 import { discordEventDef, renderDiscordTemplate, templateOf } from "@/lib/discord-events";
 import { loadDiscordEventSettings } from "@/lib/discord-events-server";
 import { loadReportChannels } from "@/lib/email-report/channels";
+import { taskWaivedNote } from "@/lib/task-listing-check-server";
 
 /** สวิตช์ "Discord ทั้งระบบ" (erp_report_channels) — ปิด = การ์ดส่งตรวจ/เตือนซ้ำ หยุดด้วย (เจ้าของเลือก 2026-12-14 ข้อ 2) · อ่านไม่ได้ = ถือว่าเปิด */
 async function discordAllOn(admin: Admin): Promise<boolean> {
@@ -63,15 +64,15 @@ export async function sendTaskReviewCard(admin: Admin, taskId: string, actor: { 
     const t = data as TaskRow | null;
     if (!t || t.status !== REVIEW_STATUS) return { sent: false, why: "not_review" };
     if (reviewFlowFor(flow, t.task_type).channel !== "discord") return { sent: false, why: "channel_app" };
-    const [reviewers, byName] = await Promise.all([reviewerNames(admin, t), names(admin, [actor.id])]);
+    const [reviewers, byName, waived] = await Promise.all([reviewerNames(admin, t), names(admin, [actor.id]), taskWaivedNote(admin, t.id)]);
     const by = byName[0] || (actor.email ?? "").split("@")[0] || null;
     const link = absoluteUrl(`/tasks?task=${t.id}`) ?? "";
     const ready = t.readiness_total ? `${t.readiness_done ?? 0}/${t.readiness_total}` : "—";
     await discordSend(ch.id, {
       embeds: [{
         title: `📤 ส่งตรวจ: ${t.task_no ?? ""} ${t.title ?? ""}`.slice(0, 250), url: link || undefined, color: 0xf59e0b,
-        description: [`ส่งโดย ${by || "—"}`, `ความพร้อมรายละเอียด ${ready}`, `ผู้ตรวจ ${reviewers.join(", ") || "หัวหน้า / ผู้มีสิทธิ์อนุมัติงาน"}`].join("\n"),
-        footer: { text: "ตรวจทีเดียวทั้ง 2 ชุด (รายละเอียด + ลงร้านครบแล้ว) · ขอแก้ = ส่งกลับพร้อมเหตุผล" },
+        description: [`ส่งโดย ${by || "—"}`, `ความพร้อมรายละเอียด ${ready}`, `ผู้ตรวจ ${reviewers.join(", ") || "หัวหน้า / ผู้มีสิทธิ์อนุมัติงาน"}`, ...(waived ? [`⚠️ ร้านที่กดผ่าน — ${waived}`] : [])].join("\n"),
+        footer: { text: `ตรวจทีเดียวทั้ง 2 ชุด (รายละเอียด + ${waived ? "ลงร้าน" : "ลงร้านครบแล้ว"}) · ขอแก้ = ส่งกลับพร้อมเหตุผล` },
       }],
       components: [{ type: 1, components: [
         { type: 2, style: 3, label: "อนุมัติ", custom_id: reviewCustomId("a", t.id) },

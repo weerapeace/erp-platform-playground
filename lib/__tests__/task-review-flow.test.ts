@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canReviewTask, cleanReviewFlow, detailsApproved, parseReviewCustomId, reviewCustomId, reviewOverdue, submitPath, progressStageFor, PROGRESS_STAGES, isProgressStage } from "@/lib/task-review-flow";
-import { listingDone, sellableTargets, shopCodeParts, listingShopItems, taskShops } from "@/lib/task-listing-check";
+import { LISTING_SHOPS, SHOP_WAIVE_KEYS, waivedNote, listingDone, sellableTargets, shopCodeParts, listingShopItems, taskShops } from "@/lib/task-listing-check";
 import { readinessFocusTarget } from "@/lib/task-readiness";
 
 const U = "11111111-2222-3333-4444-555555555555";
@@ -146,5 +146,34 @@ describe("progressStageFor — กำลังทำ → รายละเอ�
     for (const s of PROGRESS_STAGES) expect(submitPath(s)).toEqual(["need_review"]);
     expect(isProgressStage("details_done")).toBe(true);
     expect(isProgressStage("need_review")).toBe(false);
+  });
+});
+
+describe("ไม่ต้องอัปเดต (เฉพาะงานนี้) · ไม่ลงร้านนี้ (ทุกงาน)", () => {
+  const at = "2027-01-02T03:04:00Z";
+  const drift = { shopee: { checkedAt: "2027-01-01T00:00:00Z", issues: ["images", "description"] }, lazada: { checkedAt: "2027-01-01T00:00:00Z", issues: [] } };
+  const f = { parentId: "p", parentCode: "MGN186", listed: { shopee: true, lazada: true, tiktok: true }, skipped: { line_shopping: true }, drift };
+  const marks = { waived: { shopee: { by: "Gogo", at }, lazada: { by: "Gogo", at }, tiktok: { by: "Gogo", at }, line_shopping: { by: "Gogo", at } }, notSold: { line_shopping: { by: "Toey", at } } };
+  it("กดผ่าน = นับว่าผ่าน ทั้งร้านที่ขาดและที่รอตรวจ · ยังจำผลจริงไว้", () => {
+    const before = listingShopItems("edit_color", [...LISTING_SHOPS], [f]);
+    expect(before.map((x) => x.state)).toEqual(["missing", "ok", "pending", "skipped"]);
+    expect(listingDone(before)).toBe(false);
+    const [sh, lz, tt, ln] = listingShopItems("edit_color", [...LISTING_SHOPS], [f], marks);
+    expect(sh).toMatchObject({ state: "skipped", detail: "ไม่ต้องอัปเดต", was: "ยังไม่อัปเดตรูป + รายละเอียด", mark: { kind: "waived", by: "Gogo", at } });
+    expect(tt.mark?.kind).toBe("waived");
+    expect(lz).toMatchObject({ state: "ok" }); expect(lz.mark).toBeUndefined();          // ผ่านเองแล้ว = ไม่ใช่กดผ่าน
+    expect(ln).toMatchObject({ detail: "ไม่ลงร้านนี้", mark: { kind: "not_sold", by: "Toey" } });   // ตั้งที่สินค้า ชนะของงาน
+    expect(listingDone([sh, lz, tt, ln])).toBe(true);
+  });
+  it("บอกคนอนุมัติเฉพาะร้านที่กดผ่าน · งานใหม่/เพิ่มสีใช้คำว่า ผ่านเฉพาะงานนี้", () => {
+    expect(waivedNote("edit_color", listingShopItems("edit_color", [...LISTING_SHOPS], [f], marks))?.th).toBe("ไม่ต้องอัปเดต: Shopee, TikTok (กดโดย Gogo)");
+    expect(waivedNote("edit_color", listingShopItems("edit_color", [...LISTING_SHOPS], [f]))).toBeNull();
+    const [x] = listingShopItems("new", ["lazada"], [{ parentId: "p", parentCode: "X", listed: {}, skipped: {} }], { waived: { lazada: { by: null, at } } });
+    expect(x.detail).toBe("ผ่านเฉพาะงานนี้");
+    expect(waivedNote("new", [x])?.en).toBe("Passed for this task: Lazada");
+  });
+  it("key ของร้านไม่ชนกับข้อชุด ①", async () => {
+    const { READINESS_DEFS } = await import("@/lib/task-readiness");
+    expect(READINESS_DEFS.some((d) => SHOP_WAIVE_KEYS.includes(d.key))).toBe(false);
   });
 });

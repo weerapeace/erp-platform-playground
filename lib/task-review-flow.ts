@@ -133,7 +133,7 @@ export function waitingListing(t: ListingFacts): { done: number; total: number }
 /** ข้อความตอนกันส่งตรวจ (ร้านที่ยังขาด) */
 export function listingGateText(missing: string[]): { th: string; en: string } {
   const list = missing.join(", ");
-  return { th: `ยังลงร้านไม่ครบ: ${list} — ลงให้ครบ (หรือกด "ข้ามร้านนี้") ก่อนส่งงาน`, en: `Not listed yet: ${list} — finish listing (or skip the shop) before submitting` };
+  return { th: `ยังลงร้านไม่ครบ: ${list} — ลงให้ครบ หรือกด "ไม่ต้องอัปเดต" ที่ป้ายร้านก่อนส่งงาน`, en: `Not listed yet: ${list} — finish listing, or mark the shop as not needing an update, before submitting` };
 }
 
 // ── 🪜 สถานะย่อยในช่วง "กำลังดำเนินการ" (เจ้าของเลือก 2026-12-16 แบบ A + ข้อ 1-4) ──

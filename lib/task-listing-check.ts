@@ -7,7 +7,8 @@
  *     แก้ไขสี   → ร้านอัปเดตรูป/รายละเอียดหลังวันที่แก้ในระบบแล้วหรือยัง (ผลเทียบร้านรายคืน platform_listing_drift)
  *                รูปเทียบได้แค่จำนวน ถ้าระบบยังไม่เคยส่งรูปขึ้นร้านนั้น
  *     รายการที่ร้านลบแล้ว/ฉบับร่าง/ถูกแบน = ไม่นับว่าลงแล้ว · ปิดขายชั่วคราวยังนับ (LISTING_RULES = ข้อความกฎที่โชว์ให้คนอ่าน แก้กฎแล้วแก้ข้อความด้วย)
- *     ร้านที่ตั้ง "ไม่ลงร้านนี้" ไว้ (platform_listing_skips) = ผ่าน (ข้ามร้านนี้)
+ *     ร้านที่ตั้ง "ไม่ลงร้านนี้" ไว้ (platform_listing_skips · ผูกกับสินค้า มีผลทุกงาน) = ผ่าน
+ *     ร้านที่กด "ไม่ต้องอัปเดต" (erp_task_readiness_skips key = shop:<ร้าน> · เฉพาะงานนี้) = ผ่าน (เจ้าของเลือก 2027-01-02 แบบ A1)
  */
 import type { ReadinessMode } from "@/lib/task-readiness";
 import { baseOfCode, sizeBaseCode } from "@/lib/product-listing-checks";
@@ -42,7 +43,26 @@ export type ListingShopItem = {
   listingIds?: string[];
   /** เช็กกับร้านนี้ครบรอบล่าสุดเมื่อไร (ISO) */
   freshAt?: string | null;
+  /** state "skipped" เพราะอะไร: waived = ไม่ต้องอัปเดต (งานนี้) · not_sold = ไม่ลงร้านนี้ (ทุกงานของสินค้า) + ใคร/เมื่อไร */
+  mark?: { kind: "waived" | "not_sold"; by: string | null; at: string | null };
+  /** ผลเช็กจริงก่อนกด "ไม่ต้องอัปเดต" เช่น "ยังไม่อัปเดตรูป" */
+  was?: string; was_en?: string;
 };
+export type ShopMark = { by: string | null; at: string | null };
+
+/** key ของ "ไม่ต้องอัปเดต" ในตารางข้ามข้อของงาน */
+export const shopWaiveKey = (shop: ListingShop) => `shop:${shop}`;
+export const SHOP_WAIVE_KEYS: string[] = LISTING_SHOPS.map(shopWaiveKey);
+/** ชื่อที่โชว์: งานแก้ของเดิม = ไม่ต้องอัปเดต · งานสินค้าใหม่/เพิ่มสี ของอาจยังไม่ขึ้นร้าน = ผ่านเฉพาะงานนี้ */
+export const waiveLabel = (mode: string) => mode === "edit_color" ? { th: "ไม่ต้องอัปเดต", en: "No update needed" } : { th: "ผ่านเฉพาะงานนี้", en: "Passed for this task" };
+/** ร้านที่กด "ไม่ต้องอัปเดต" → ข้อความบอกคนอนุมัติ · ไม่มี = null */
+export function waivedNote(mode: string, items: ListingShopItem[]): { th: string; en: string } | null {
+  const w = items.filter((i) => i.mark?.kind === "waived");
+  if (!w.length) return null;
+  const l = waiveLabel(mode), names = [...new Set(w.map((i) => i.mark?.by).filter(Boolean))].join(", ");
+  const shops = w.map((i) => i.label).join(", "), by = names ? { th: ` (กดโดย ${names})`, en: ` (by ${names})` } : { th: "", en: "" };
+  return { th: `${l.th}: ${shops}${by.th}`, en: `${l.en}: ${shops}${by.en}` };
+}
 
 /** ข้อมูลต่อ Parent ต่อร้าน (ตัวโหลดเตรียมให้) */
 export type ParentShopFacts = {
@@ -96,12 +116,13 @@ export const LISTING_RULES: Record<Exclude<ReadinessMode, "none">, { th: string;
   ],
 };
 export const LISTING_RULES_COMMON: { th: string; en: string }[] = [
-  { th: "ร้านที่ตั้ง \"ไม่ลงร้านนี้\" นับว่าผ่าน", en: "Shops marked \"not listed here\" count as done" },
+  { th: "ร้านที่กด \"ไม่ต้องอัปเดต\" หรือ \"ผ่านเฉพาะงานนี้\" นับว่าผ่าน มีผลแค่งานนั้น", en: "Shops marked \"no update needed\" or \"passed for this task\" count as done, for that task only" },
+  { th: "ร้านที่ตั้ง \"ไม่ลงร้านนี้\" นับว่าผ่าน มีผลกับทุกงานของสินค้านั้น", en: "Shops marked \"not listed here\" count as done, for every task of that product" },
   { th: "รายการที่ร้านลบแล้ว ฉบับร่าง หรือถูกแบน ไม่นับว่าลงแล้ว แต่ปิดขายชั่วคราวยังนับ", en: "Deleted, draft or banned listings don't count; temporarily hidden ones still do" },
 ];
 
 function onePerShop(mode: ReadinessMode, f: ParentShopFacts, shop: ListingShop): { state: ListingState; detail: string; detail_en: string; missingSkus?: string[] } {
-  if (f.skipped[shop]) return { state: "skipped", detail: "ตั้งไม่ลงร้านนี้", detail_en: "Skipped on purpose" };
+  if (f.skipped[shop]) return { state: "skipped", detail: "ไม่ลงร้านนี้", detail_en: "Not listed here" };
   const listed = !!f.listed[shop];
   if (mode === "add_color") {
     const targets = f.targets ?? [];
@@ -129,8 +150,9 @@ function onePerShop(mode: ReadinessMode, f: ParentShopFacts, shop: ListingShop):
 const RANK: Record<ListingState, number> = { missing: 3, pending: 2, ok: 1, skipped: 0 };
 
 /** รวมทุก Parent ของงาน → ข้อละ 1 ร้าน (ร้านไหนมี Parent ที่ขาด = ขาด) */
-export function listingShopItems(mode: ReadinessMode, shops: ListingShop[], facts: ParentShopFacts[]): ListingShopItem[] {
-  return shops.map((shop) => {
+export function listingShopItems(mode: ReadinessMode, shops: ListingShop[], facts: ParentShopFacts[], marks: { waived?: Partial<Record<ListingShop, ShopMark>>; notSold?: Partial<Record<ListingShop, ShopMark>> } = {}): ListingShopItem[] {
+  return shops.map((shop) => withMarks(mode, rawItem(shop), marks));
+  function rawItem(shop: ListingShop): ListingShopItem {
     const per = facts.map((f) => ({ f, r: onePerShop(mode, f, shop) }));
     const worst = per.reduce<ListingState>((w, x) => (RANK[x.r.state] > RANK[w] ? x.r.state : w), "skipped");
     const bad = per.filter((x) => x.r.state === worst);
@@ -144,7 +166,16 @@ export function listingShopItems(mode: ReadinessMode, shops: ListingShop[], fact
       ...(mode === "add_color" ? { foundSkus: facts.flatMap((f) => (f.targets ?? []).filter((c) => (f.skuShops?.[c] ?? []).includes(shop))) } : {}),
       listingIds: [...new Set(facts.flatMap((f) => f.listingIds?.[shop] ?? []))],
     };
-  });
+  }
+}
+/** ใส่ "ไม่ต้องอัปเดต" (เฉพาะร้านที่ยังไม่ผ่านเอง) + ใคร/เมื่อไร */
+function withMarks(mode: ReadinessMode, it: ListingShopItem, marks: { waived?: Partial<Record<ListingShop, ShopMark>>; notSold?: Partial<Record<ListingShop, ShopMark>> }): ListingShopItem {
+  if (it.state === "ok") return it;
+  if (it.state === "skipped") return { ...it, mark: { kind: "not_sold", by: null, at: null, ...marks.notSold?.[it.shop] } };
+  const w = marks.waived?.[it.shop];
+  if (!w) return it;
+  const l = waiveLabel(mode);
+  return { ...it, state: "skipped", detail: l.th, detail_en: l.en, was: it.detail, was_en: it.detail_en, mark: { kind: "waived", ...w } };
 }
 
 export const listingDone = (items: ListingShopItem[]) => items.length > 0 && items.every((i) => i.state === "ok" || i.state === "skipped");
