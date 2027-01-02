@@ -69,7 +69,7 @@ export function PresetCards({ presets, selected, onPick, platforms, loading, mob
               {plats.length > 5 && <span className="text-[9px] text-slate-400">+{plats.length - 5}</span>}
               {p.time && <span className="ml-auto text-[9px] tabular-nums text-slate-400">{p.time}</span>}
             </div>
-            {on && <span className="absolute right-1.5 top-1.5 rounded-full bg-violet-600 text-white"><Icon value="i:check" size={10} /></span>}
+            {on && <span className="absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full bg-violet-600 text-white"><Icon value="i:check" size={10} /></span>}
           </button>
         );
       })}

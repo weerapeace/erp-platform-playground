@@ -22,10 +22,13 @@ function keyOf(url: string): string | null {
   try { return decodeURIComponent(m[1]); } catch { return null; }
 }
 
-export async function loadBriefBoardItems(taskId: string): Promise<{ images: BriefImage[]; notes: BriefNote[] }> {
-  const r = await apiFetch(`/api/canvas-sketch?entity_type=${TASK_BRIEF_ENTITY}&entity_id=${encodeURIComponent(taskId)}`);
+export const loadBriefBoardItems = (taskId: string) => loadBoardItems(TASK_BRIEF_ENTITY, taskId);
+
+/** ใช้ได้ทุกกระดาน (เช่น กระดานแคมเปญ creative_campaign) */
+export async function loadBoardItems(entityType: string, entityId: string): Promise<{ images: BriefImage[]; notes: BriefNote[] }> {
+  const r = await apiFetch(`/api/canvas-sketch?entity_type=${encodeURIComponent(entityType)}&entity_id=${encodeURIComponent(entityId)}`);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) throw new Error(j.error || "โหลดกระดานบรีฟไม่สำเร็จ");
+  if (!r.ok || j.error) throw new Error(j.error || "โหลดกระดานไม่สำเร็จ");
   const scene = (j.data?.scene ?? {}) as { elements?: El[]; files?: Record<string, { dataURL?: string }> };
   // เรียงตามตำแหน่งบนกระดาน (บน→ล่าง ซ้าย→ขวา) ให้ลำดับรูป/โน้ตตรงกับที่วาง
   const els = (scene.elements ?? []).filter((e) => !e.isDeleted && !e.customData?.kind)

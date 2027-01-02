@@ -363,7 +363,7 @@ export function ExportModal({ open, onClose, scenes, aspect, name, loading, size
       </ERPModal>
       {postPreset && (
         <ContentCreateModal open onClose={() => setPostPreset(null)} preset={postPreset} brands={brands} campaigns={[]} defaultBrandId={brandId} defaultDate={postAt || null} pushToast={say}
-          onCreated={(r: ContentCreatedResult) => { setPostPreset(null); setAutoPost(queue ? { platforms: r.platforms, at: r.scheduled_at ?? (postAt || null) } : null); setDrawerId(r.id); toast.success(t("สร้างโพสต์แล้ว — ตั้งคิวโพสต์/เวลาในลิ้นชักนี้", "Post created — set the queue/time in this drawer")); }} />
+          onCreated={(r: ContentCreatedResult) => { setPostPreset(null); if (r.plan) return; setAutoPost(queue ? { platforms: r.platforms, at: r.scheduled_at ?? (postAt || null) } : null); setDrawerId(r.id); toast.success(t("สร้างโพสต์แล้ว — ตั้งคิวโพสต์/เวลาในลิ้นชักนี้", "Post created — set the queue/time in this drawer")); }} />
       )}
       {drawerId && <ContentDrawer contentId={drawerId} brands={brands} autoPost={autoPost} onClose={() => setDrawerId(null)} onChanged={() => {}} onDeleted={() => setDrawerId(null)} pushToast={say} />}
     </>

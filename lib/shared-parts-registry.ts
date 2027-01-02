@@ -2177,6 +2177,15 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "calendar-zoom.md",
   },
 
+  {
+    key: "content-create-modal", label: "ป๊อปสร้างคอนเทนต์ (แผน + ของจริง)", code: "ContentCreateModal", category: "popup",
+    source: { path: "app/tasks/content/content-create-modal" },
+    what: "ป๊อปเดียวสำหรับสร้างโพสต์และวางแผน: วันเวลา · แบรนด์ · สินค้า · ประเภท+ช่องทาง · รูปจริง · อ้างอิง · บรีฟ · ท้ายป๊อปเลือกเก็บเป็นแผน หรือ สร้างของจริง · ส่ง item = แก้แผนเดิม",
+    when: "ทุกหน้าที่ให้ผู้ใช้สร้างคอนเทนต์หรือเพิ่ม/แก้แผน — โหลดแบบ next/dynamic · เช็ก r.plan ใน onCreated",
+    notWhen: "ห้ามทำฟอร์มสร้างโพสต์ตัวที่ 2 · วางแผนหลายโพสต์ใช้ MassPlanModal · แก้โพสต์จริงใช้หน้าต่างโพสต์ ContentDrawer",
+    doc: "marketing-content-plan.md",
+  },
+
   // ช่องกรอก
   {
     key: "color-picker", label: "เลือกสี", code: "ColorPicker / ColorInput / ColorChip", category: "input",

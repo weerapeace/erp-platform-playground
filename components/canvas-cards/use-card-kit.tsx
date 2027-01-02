@@ -22,7 +22,7 @@ import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { FolderCardModal, openCanvasFolder } from "@/components/canvas-sketch/folder-card";
 import { ERPModal } from "@/components/modal";
-import { ContentCreateModal, type ContentCreatePreset, type ContentCreatedResult } from "@/app/tasks/content/content-create-modal";
+import type { ContentCreatePreset, ContentCreatedResult } from "@/app/tasks/content/content-create-modal";
 import { useContentRefs } from "./use-content-refs";
 import { CardStyleModal, type SavedCardPreset } from "./card-style-modal";
 import { CARD_STYLE_PREF, CARD_STYLE_PRESETS_PREF, cardStyleTeamKey, defaultCardStyle, normalizeCardStyleMap, styledTexts, type CardStyleMap, type CardValues, type StyledCardType, valuesFromSnapshot } from "./card-style";
@@ -50,6 +50,7 @@ import { ParentSkuMultiPick, MarketingSkuMultiPick, SkuMultiPick, DesignSheetMul
 import { AssetCardDrawer, SkuDrawer, CardsSummary, type ToolMenuItem } from "./drawers";
 
 // drawer/ป๊อปที่มีตัวพิมพ์ข้อความ (rich text) — โหลดเมื่อเปิดใช้จริง ไม่ถ่วงการเปิดหน้า
+const ContentCreateModal = dynamic(() => import("@/app/tasks/content/content-create-modal").then((m) => m.ContentCreateModal), { ssr: false });
 const CreateTaskModal = dynamic(() => import("@/app/tasks/create-task-modal").then((m) => m.CreateTaskModal), { ssr: false });
 const TaskDetailDrawer = dynamic(() => import("@/app/tasks/task-detail-drawer").then((m) => m.TaskDetailDrawer), { ssr: false });
 const ContentDrawer = dynamic(() => import("@/app/tasks/content/content-drawer").then((m) => m.ContentDrawer), { ssr: false });
@@ -397,10 +398,10 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
   const onTaskCreated = (tk: CreatedTask) => { void placeCard(taskCardSkeleton(tk), tk.id); pushToast("success", t(`สร้างงาน ${tk.task_no} + วางการ์ดแล้ว`, `Created task ${tk.task_no} and placed card`)); };
   // ป๊อปสร้างคอนเทนต์กลาง: ค่าตั้งต้นจากกระดาน (ล็อกแคมเปญ · ผูกงาน · รูป/แคปชั่นที่เลือก · แบบการ์ด)
   const contentPreset = useMemo<ContentCreatePreset | null>(() => (contentOpen ? {
-    ...(cForm.title ? { title: cForm.title } : {}), post_types: [cForm.post_type],
+    ...(cForm.title ? { title: cForm.title } : {}),
     board: { campaign: campaign ? { id: campaign.id, name: campaign.name } : null, task: task ? { id: task.id, brand_id: task.brandId } : null,
       images: cSeed?.images ?? [], caption: (cSeed?.caption ?? "").trim() || undefined, cardModes: true },
-  } : null), [contentOpen, cForm.title, cForm.post_type, campaign, task, cSeed]);
+  } : null), [contentOpen, cForm.title, campaign, task, cSeed]);
   const onContentCreated = async (r: ContentCreatedResult) => {
     try {
       // รูปที่เลือกบนกระดาน → แนบด้วยไฟล์เดิมบน R2 (ไม่อัปซ้ำ · ไม่เปลือง R2)
@@ -931,9 +932,9 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
         lockedCampaignId={campaign?.id} lockedCampaignLabel={campaign?.name} onCreated={onTaskCreated} />
 
       {/* สร้างคอนเทนต์ → วางการ์ดคอนเทนต์ · ป๊อปสร้างคอนเทนต์กลางตัวเต็ม (แบรนด์ · SKU/Parent · เลือกวันจากปฏิทิน) + ส่วนของกระดาน (เจ้าของสั่ง 2026-11-22) */}
-      <ContentCreateModal open={contentOpen} onClose={() => { setContentOpen(false); setCSeed(null); }} onCreated={onContentCreated}
+      {contentOpen && <ContentCreateModal open onClose={() => { setContentOpen(false); setCSeed(null); }} onCreated={onContentCreated}
         brands={brands} campaigns={campaign ? [{ id: campaign.id, name: campaign.name }] : []} defaultBrandId={task?.brandId ?? campaign?.brandId ?? null}
-        preset={contentPreset} pushToast={pushToast} />
+        preset={contentPreset} pushToast={pushToast} />}
 
       {contentView && <ContentDrawer contentId={String(contentView.id ?? "")} brands={brands} onClose={() => { setContentView(null); void syncContentCards(); }} onChanged={() => void syncContentCards()} onDeleted={(cid) => { sketchRef.current?.removeCards((c) => c.kind === "content" && String(c.data.id ?? "") === cid); pushToast("info", t("เอาการ์ดคอนเทนต์ออกจากกระดานแล้ว", "Removed content card from board")); }} pushToast={pushToast} />}
       {tableView && <TableDrawer tableId={String(tableView.id ?? "")} onClose={() => setTableView(null)}

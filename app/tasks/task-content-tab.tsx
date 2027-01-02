@@ -3,17 +3,16 @@
 // ============================================================
 // แท็บ "คอนเทนต์" ในงาน (Task) — คอนเทนต์โซเชียลที่พ่วงกับงานนี้ (task_id)
 // reuse ของกลางเดิม: ContentDrawer (แก้แคปชั่น/ตั้งเวลา/ฯลฯ) · 1 งาน → หลายคอนเทนต์
-// เพิ่มได้ 2 ทาง (เจ้าของเลือก 2026-12-14): ① โพสต์จริง = ป๊อปสร้างคอนเทนต์ตัวเดียวกับปฏิทิน (ลงปฏิทินทันที · เวลาว่างแนะนำ)
-//   ② มอบงาน/แผน = ป๊อปเพิ่มแผนตัวเดียวกับปฏิทิน + คนทำ · วันส่ง · แจ้งกระดิ่ง · รูปอ้างอิง/โน้ตจากกระดานบรีฟ
+// เพิ่ม = ป๊อปเดียวกับปฏิทิน (2027-01-02): เก็บเป็นแผน หรือสร้างของจริง · เติมชื่อ/แบรนด์/สินค้าจากงาน + บรีฟ/รูปอ้างอิงจากกระดานบรีฟ · คนทำ + วันส่ง
 // แนบคอนเทนต์ที่มีอยู่ · ถอดออกจากงาน · ป้าย ในปฏิทิน/แผน/เลยกำหนด/คนทำ กันเพิ่มซ้ำ
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import dynamic from "next/dynamic";
 import { ERPModal } from "@/components/modal";
 import { useT } from "@/components/i18n";
-import { useCreativeOptions, platformLabel } from "./use-options";
+import { platformLabel } from "./use-options";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { type PushToast, useToast } from "@/components/toast";
 import {
@@ -26,14 +25,12 @@ import { loadBriefBoardItems } from "./brief-board-items";
 import { noteToText } from "@/lib/rich-note";
 import { findJobType } from "@/lib/content-job-types";
 import { JobTypeTag, useJobTypes } from "./content-calendar/plan-cards/job-types";
-import type { PlanTaskSource } from "./content-calendar/plan-cards/plan-modal";
 import type { ContentCreatePreset } from "./content/content-create-modal";
 import { todayBangkok } from "@/lib/date";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { TASK_CONTENT_CHANGED } from "@/lib/task-content-events";
 
 const ContentCreateModal = dynamic(() => import("./content/content-create-modal").then((m) => m.ContentCreateModal), { ssr: false });
-const PlanModal = dynamic(() => import("./content-calendar/plan-cards/plan-modal").then((m) => m.PlanModal), { ssr: false });
 const ContentDrawer = dynamic(() => import("./content/content-drawer").then((m) => m.ContentDrawer), { ssr: false });
 type ToastFn = PushToast;   // ชนิดกลาง (components/toast)
 
@@ -56,7 +53,6 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
 }) {
   const t = useT();
   const toast = useToast();
-  const { platforms } = useCreativeOptions();
   const [items, setItems] = useState<ContentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -90,12 +86,6 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
     } catch (e) { pushToast("error", (e as Error).message); await load(); }
   };
 
-  // ① โพสต์จริง — ป๊อปสร้างคอนเทนต์ตัวเดียวกับปฏิทิน (ผูกงาน · แบรนด์/ชื่อ/สินค้าจากงาน · วันนี้ + เวลาว่างแนะนำ)
-  const [realOpen, setRealOpen] = useState(false);
-  const parentVal = useMemo(() => (taskParent ? { id: taskParent.id, code: taskParent.code ?? "", name: taskParent.name ?? "" } : null), [taskParent]);
-  const realPreset = useMemo<ContentCreatePreset>(() => ({
-    title: taskTitle ?? "", ...(parentVal ? { parent: parentVal } : {}), linkTask: { id: taskId, label: taskTitle ?? "" },
-  }), [taskId, taskTitle, parentVal]);
   // เตือนกันซ้ำ: งานนี้มีโพสต์จริง (ไม่ใช่แผน/ยกเลิก) ช่องทางเดียวกัน วันเดียวกันแล้ว — ยังสร้างต่อได้
   const dupWarn = useCallback((f: { platforms: string[]; scheduled_at: string }) => {
     const day = (f.scheduled_at || "").slice(0, 10);
@@ -106,21 +96,21 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
     return t(`งานนี้มีโพสต์ ${same} วันเดียวกันอยู่แล้ว ("${hit.title}") — ยังสร้างต่อได้`, `This task already has a ${same} post that day ("${hit.title}") — you can still create it`);
   }, [items, t]);
 
-  // ② มอบงาน/แผน — ป๊อปเพิ่มแผนตัวเดียวกับปฏิทิน + เติมบรีฟ/รูปอ้างอิงจากกระดานบรีฟ
-  const [planSrc, setPlanSrc] = useState<PlanTaskSource | null>(null);
+  // ป๊อปสร้างคอนเทนต์ตัวเดียวกับปฏิทิน (ผูกงาน · เติมจากงาน + กระดานบรีฟ · วันนี้ + เวลาว่างแนะนำ)
+  const [createPreset, setCreatePreset] = useState<ContentCreatePreset | null>(null);
   const [prepping, setPrepping] = useState(false);
-  const openPlan = async () => {
+  const openCreate = async () => {
     setPrepping(true);
-    let brief = ""; let refImages: { key: string; url: string }[] = [];
+    let brief = ""; let refKeys: string[] = [];
     try {
       const b = await loadBriefBoardItems(taskId);
       brief = b.notes.map((n) => n.text).join("\n").trim();
-      refImages = b.images.map((x) => ({ key: x.r2_key, url: r2ImageUrl(x.r2_key, 200) ?? "" }));
+      refKeys = b.images.map((x) => x.r2_key);
     } catch { /* กระดานบรีฟโหลดไม่ได้ = เปิดป๊อปโดยไม่เติมบรีฟ */ }
     setPrepping(false);
-    setPlanSrc({ id: taskId, title: taskTitle ?? "", brand_id: brandId, parent: parentVal, brief, refImages });
+    setCreatePreset({ linkTask: { id: taskId, label: taskTitle ?? "" }, brief, ref_keys: refKeys, showDue: true,
+      ...(taskParent ? { parent: { id: taskParent.id, code: taskParent.code ?? "", name: taskParent.name ?? "" } } : {}) });
   };
-  const emptyTargets = useCallback(() => [], []);
 
   const detach = async (c: ContentItem) => {
     if (!(await askConfirm({ title: t(`ถอด "${c.title}" ออกจากงานนี้? (คอนเทนต์ไม่ถูกลบ)`, `Remove "${c.title}" from this task? (content is kept)`), variant: "danger" }))) return;
@@ -138,13 +128,12 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
         <div className="flex items-center gap-1.5">
           <span className="text-xs text-slate-400">{t("คอนเทนต์", "Content")}{live.length > 0 && <> · <span className={doneCount === live.length ? "text-emerald-600 font-medium" : "text-slate-600 font-medium"}>{doneCount}/{live.length}</span> {t("พร้อม", "ready")}</>}</span>
           <span className="ml-auto inline-flex items-center gap-1">
-            <button onClick={() => setRealOpen(true)} title={t("เพิ่มโพสต์จริง — ลงปฏิทินคอนเทนต์ทันที (ผูกงานนี้)", "Add a real post — goes on the content calendar now (linked to this task)")} className="h-6 px-2 inline-flex items-center gap-1 text-[11px] text-white bg-violet-600 rounded-md hover:bg-violet-700"><Icon value="i:calendar-plus" />{t("โพสต์จริง", "Real post")}</button>
-            <button onClick={() => void openPlan()} disabled={prepping} title={t("มอบงาน/เพิ่มแผน — การ์ดเส้นประในปฏิทิน + คนทำ · วันส่ง · แจ้งเตือน (เติมบรีฟ/รูปจากกระดานบรีฟ)", "Assign / add a plan — dashed calendar card + assignee, due date, notification (brief board prefilled)")} className="h-6 px-2 inline-flex items-center gap-1 text-[11px] text-violet-800 border border-dashed border-violet-400 bg-white rounded-md hover:bg-violet-50 disabled:opacity-60"><Icon value="i:user-share" />{prepping ? "…" : t("มอบงาน/แผน", "Assign/plan")}</button>
+            <button onClick={() => void openCreate()} disabled={prepping} title={t("สร้างคอนเทนต์ของงานนี้ เก็บเป็นแผนหรือสร้างของจริงก็ได้ (เติมบรีฟ/รูปจากกระดานบรีฟให้)", "Create content for this task, as a plan or a real post (brief and images come from the brief board)")} className="h-6 px-2 inline-flex items-center gap-1 text-[11px] text-white bg-violet-600 rounded-md hover:bg-violet-700 disabled:opacity-60"><Icon value="i:plus" size={12} />{t("สร้างคอนเทนต์", "Create content")}</button>
             <button onClick={() => setAttachOpen(true)} title={t("แนบคอนเทนต์ที่มีอยู่", "Attach existing content")} aria-label={t("แนบคอนเทนต์ที่มีอยู่", "Attach existing content")} className="h-6 px-2 text-[11px] text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50"><Icon value="i:link" /></button>
           </span>
         </div>
         {loading ? <div className="h-16 rounded-lg bg-slate-100 animate-pulse" />
-          : live.length === 0 && !showCancelled ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400">{t("ยังไม่มีคอนเทนต์ — กด โพสต์จริง หรือ มอบงาน/แผน", "No content yet — add a real post or assign a plan")}</p>
+          : live.length === 0 && !showCancelled ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400">{t("ยังไม่มีคอนเทนต์ กด สร้างคอนเทนต์ เพื่อเริ่ม", "No content yet. Press Create content to start.")}</p>
           : (
             <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
               {(showCancelled ? items : live).map((c) => (
@@ -173,8 +162,7 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
         <p className="text-sm font-semibold text-slate-700">📱 {t("คอนเทนต์ของงานนี้", "Content for this task")} ({items.length})</p>
         <div className="flex items-center gap-2">
           <button onClick={() => setAttachOpen(true)} className="h-8 px-3 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">🔗 {t("แนบที่มีอยู่", "Attach existing")}</button>
-          <button onClick={() => void openPlan()} disabled={prepping} className="h-8 px-3 inline-flex items-center gap-1 text-xs font-medium text-violet-800 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50 disabled:opacity-60"><Icon value="i:user-share" />{t("มอบงาน/แผน", "Assign/plan")}</button>
-          <button onClick={() => setRealOpen(true)} className="h-8 px-3 inline-flex items-center gap-1 text-xs font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700"><Icon value="i:calendar-plus" />{t("โพสต์จริง", "Real post")}</button>
+          <button onClick={() => void openCreate()} disabled={prepping} className="h-8 px-3 inline-flex items-center gap-1 text-xs font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-60"><Icon value="i:plus" />{t("สร้างคอนเทนต์", "Create content")}</button>
         </div>
       </div>
 
@@ -183,7 +171,7 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
           <div className="border border-dashed border-slate-200 rounded-xl p-8 text-center">
             <div className="text-3xl mb-1">📱</div>
             <p className="text-sm text-slate-500">{t("ยังไม่มีคอนเทนต์พ่วงงานนี้", "No content linked to this task yet")}</p>
-            <button onClick={() => setRealOpen(true)} className="mt-3 h-9 px-4 bg-violet-50 text-violet-700 text-sm font-medium rounded-lg hover:bg-violet-100">＋ {t("โพสต์จริง", "Real post")}</button>
+            <button onClick={() => void openCreate()} disabled={prepping} className="mt-3 h-9 px-4 bg-violet-50 text-violet-700 text-sm font-medium rounded-lg hover:bg-violet-100 disabled:opacity-60">＋ {t("สร้างคอนเทนต์", "Create content")}</button>
           </div>
         ) : (
           <div className="space-y-2">
@@ -211,16 +199,9 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
         )}
       </>)}
 
-      {/* ① โพสต์จริง (ป๊อปกลางตัวเดียวกับปฏิทิน) */}
-      {realOpen && <ContentCreateModal open onClose={() => setRealOpen(false)} brands={brands} campaigns={[]} defaultBrandId={brandId} defaultDate={todayBangkok()}
-        preset={realPreset} pushToast={pushToast} warn={dupWarn}
-        onCreated={async (r) => { setRealOpen(false); await load(); setOpenId(r.id); }} />}
-      {/* ② มอบงาน/แผน (ป๊อปเพิ่มแผนตัวเดียวกับปฏิทิน) */}
-      {planSrc && <PlanModal open onClose={() => setPlanSrc(null)} task={planSrc} defaultBrandId={brandId} brands={brands} platforms={platforms} targets={emptyTargets}
-        onSaved={async (r) => {
-          setPlanSrc(null); await load();
-          pushToast("success", r.real ? t("บันทึกเป็นโพสต์จริงแล้ว — อยู่ในปฏิทินคอนเทนต์", "Saved as a real post — it is on the content calendar") : t("บันทึกแผนแล้ว — เป็นการ์ดเส้นประในปฏิทิน", "Plan saved — it shows as a dashed card on the calendar"));
-        }} />}
+      {createPreset && <ContentCreateModal open onClose={() => setCreatePreset(null)} brands={brands} campaigns={[]} defaultBrandId={brandId} defaultDate={todayBangkok()}
+        preset={createPreset} pushToast={pushToast} warn={dupWarn}
+        onCreated={async (r) => { setCreatePreset(null); await load(); if (!r.plan) setOpenId(r.id); }} />}
 
       {/* แนบคอนเทนต์ที่มีอยู่ (ยังไม่ผูกงาน) */}
       {attachOpen && <AttachContentModal onClose={() => setAttachOpen(false)} onAttached={async () => { setAttachOpen(false); await load(); }} taskId={taskId} pushToast={pushToast} />}

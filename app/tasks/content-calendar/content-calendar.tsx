@@ -468,7 +468,7 @@ export function ContentCalendarView() {
   const [viewPref, setView] = useUserPref<"text" | "picture" | "instagram">("content_calendar_view", "text", (v) => (v === "text" || v === "picture" || v === "instagram" ? v : null));
   const view = mode === "content" ? viewPref : "text";
   const enterTrialMode = useEnterTrial();
-  const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null; view?: boolean } | null>(null);
+  const [planModal, setPlanModal] = useState<{ item: ContentItem; view?: boolean } | null>(null);
   const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
   const [jobTypesOpen, setJobTypesOpen] = useState(false);   // 🎯 จัดการประเภทงาน
   const [ideasOpen, setIdeasOpen] = useState(false);   // ✨ ป๊อปให้ AI ช่วยคิด
@@ -850,10 +850,9 @@ export function ContentCalendarView() {
   const canEditPlan = can("tasks.edit" as never);
   const canDelPlan = can("tasks.delete" as never);
   const itemById = (id: string) => planSwr.data.find((c) => c.id === id) ?? null;
-  const openPlan = (date: string | null) => setPlanModal({ item: null, date });
-  const editPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it, date: null }); };
+  const editPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it }); };
   // กดการ์ดแผน = เปิด "ข้อมูลแผน" (อ่านอย่างเดียว) ก่อน · การ์ด AI (proposal) เปิดฟอร์มเหมือนเดิม
-  const viewPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it, date: null, view: it.plan_state === "plan" }); };
+  const viewPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it, view: it.plan_state === "plan" }); };
   const planIdsOnScreen = useMemo(() => filtered.filter((e) => e.planKind === "plan" || e.planKind === "overdue" || e.planKind === "proposal").map((e) => e.id), [filtered]);
   const planSm = useSelectMode({ order: planIdsOnScreen, selected: planSel, onChange: setPlanSel, enabled: mode === "content" });
   const selKinds = useMemo(() => { const k = { plan: [] as string[], proposal: [] as string[] }; for (const id of planSel) { const e = entries.find((x) => x.id === id); if (e?.planKind === "proposal") k.proposal.push(id); else if (e && isPlanish(e)) k.plan.push(id); } return k; }, [planSel, entries]);
@@ -861,8 +860,7 @@ export function ContentCalendarView() {
     if (mode !== "content") return [{ key: "add", label: L.createDay, icon: "i:plus", onSelect: () => openCreate(key) }];
     const albums = waitingAlbums.albums.slice(0, 12);
     return [
-      ...(canPlan ? [{ key: "plan", label: t("เพิ่มแผน", "Add plan"), icon: "i:compass", shortcut: "P", onSelect: () => openPlan(key) } as ContextMenuItem] : []),
-      ...(canPlan ? [{ key: "real", label: t("เพิ่มคอนเทนต์จริง", "Add real content"), icon: "i:plus", shortcut: "N", onSelect: () => openCreate(key) } as ContextMenuItem] : []),
+      ...(canPlan ? [{ key: "add", label: t("สร้างคอนเทนต์", "Create content"), icon: "i:plus", shortcut: "N", onSelect: () => openCreate(key) } as ContextMenuItem] : []),
       { type: "submenu", key: "album", label: t("สร้างจากอัลบั้ม", "Create from album"), icon: "i:library", disabled: !albums.length,
         items: albums.map((a) => ({ key: a.id, label: a.name, hint: `${a.file_count} ${t("ไฟล์", "files")}`, onSelect: () => void openAlbumPost(a, key) })) },
       { type: "divider", key: "d1" },
@@ -922,7 +920,7 @@ export function ContentCalendarView() {
   };
   const onPlanSaved = (r: { id: string; real: boolean; created: boolean }) => {
     setPlanModal(null);
-    if (r.created) toast.undo(r.real ? t("บันทึกเป็นของจริงแล้ว", "Saved as a real post") : t("เพิ่มแผนแล้ว", "Plan added"),
+    if (r.created) toast.undo(r.real ? t("สร้างของจริงแล้ว", "Real post created") : t("เก็บเป็นแผนแล้ว", "Saved as a plan"),
       async () => { try { if (r.real) await updateContent(r.id, { plan_state: "plan" }); else await planActions.remove([r.id]); } catch (e) { pushToast("error", (e as Error).message); } void planSwr.revalidate(); },
       { label: t("ย้อนกลับ", "Undo") });
     else if (r.real) toast.undo(t("บันทึกแล้วเปลี่ยนเป็นของจริงแล้ว", "Saved and made real"), async () => { await updateContent(r.id, { plan_state: "plan" }).catch(() => {}); void planSwr.revalidate(); }, { label: t("ย้อนกลับ", "Undo") });
@@ -1097,7 +1095,6 @@ export function ContentCalendarView() {
       { key: "photos", label: t("รูป → แผน", "Photos → plans"), icon: "i:photo", onSelect: () => setMassPhotos({ files: [], date: null }) },
     ] : []),
     ...(canPlan ? [
-      { key: "add", label: t("เพิ่มแผน", "Add plan"), icon: "i:compass", onSelect: () => openPlan(null) },
       { key: "ai", label: t("ให้ AI ช่วยคิด", "AI plan ideas"), icon: "i:sparkles", hint: proposals.length ? String(proposals.length) : undefined, onSelect: () => setIdeasOpen(true) },
     ] : []),
     { key: "recur", label: t("เทมเพลตประจำ", "Recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
@@ -1190,7 +1187,7 @@ export function ContentCalendarView() {
       plans={undatedPlans.map((e) => ({ id: e.id, title: e.title, meta: e.meta, brandColor: brandColor(e.brand_id), proposal: e.planKind === "proposal" }))}
       onDragStart={(id) => { albumDragRef.current = null; dragRef.current = { id, time: null }; }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
       onOpenPlan={viewPlan} onOpenItem={(id, isPlan) => (isPlan ? viewPlan(id) : setDetail({ kind: "content", id }))}
-      onAdd={canPlan ? () => openPlan(null) : undefined} onSetupTargets={() => window.open("/marketing/content-plan", "_blank", "noopener")} />
+      onAdd={canPlan ? () => openCreate(null) : undefined} onSetupTargets={() => window.open("/marketing/content-plan", "_blank", "noopener")} />
   );
   const filterPanel = (
     <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-4">
@@ -1696,10 +1693,6 @@ export function ContentCalendarView() {
             )}
             <button type="button" onClick={() => { const k = dayPick; setDayPick(null); openCreate(k); }}
               className="w-full h-11 rounded-lg bg-violet-600 text-white text-sm font-medium hover:bg-violet-700 flex items-center justify-center gap-2">＋ {L.createDay}</button>
-            {mode === "content" && canPlan && (
-              <button type="button" onClick={() => { const k = dayPick; setDayPick(null); openPlan(k); }}
-                className="w-full h-10 rounded-lg border border-dashed border-violet-400 text-violet-700 text-sm font-medium hover:bg-violet-50 flex items-center justify-center gap-2"><Icon value="i:compass" />{t("เพิ่มแผนวันนี้", "Add a plan on this day")}</button>
-            )}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-slate-600"><Icon value="i:inbox" className="mr-1" />{L.pick}</span>
@@ -1779,7 +1772,8 @@ export function ContentCalendarView() {
       <StoryQuickModal open={storyDay !== null} onClose={() => setStoryDay(null)} day={storyDay} brands={brands} defaultBrandId={brandFilter === "all" ? null : brandFilter}
         onCreated={() => { setStoryDay(null); reload(); }} pushToast={pushToast} />
       <ContentCreateModal open={createOpen} onClose={() => { setCreateOpen(false); setCreatePreset(null); setCreateBrandId(null); }}
-        onCreated={() => { const fromAlbum = !!createPreset?.album; setCreateOpen(false); setCreatePreset(null); setCreateBrandId(null); reload(); if (fromAlbum) waitingAlbums.reload(); }} preset={createPreset}
+        onCreated={(r) => { const fromAlbum = !!createPreset?.album; setCreateOpen(false); setCreatePreset(null); setCreateBrandId(null); onPlanSaved({ id: r.id, real: !r.plan, created: true }); reload(); if (fromAlbum) waitingAlbums.reload(); }} preset={createPreset}
+        quiet targets={targetsFor}
         brands={brands} campaigns={campaigns}
         defaultBrandId={createBrandId ?? (brandFilter === "all" ? null : brandFilter)} defaultDate={createDate} pushToast={pushToast} />
       {queueOpen && (
@@ -1797,9 +1791,9 @@ export function ContentCalendarView() {
           defaultBrandId={massInit?.brandId ?? (brandFilter === "all" ? null : brandFilter)} defaultMonth={ym} onCreated={reload} />
       )}
       {planModal && (
-        <PlanModal open onClose={() => setPlanModal(null)} item={planModal.item} defaultDate={planModal.date} view={!!planModal.view}
-          defaultBrandId={brandFilter === "all" ? null : brandFilter} brands={brands} platforms={platforms} targets={targetsFor}
-          onSaved={onPlanSaved} onDelete={canDelPlan ? (id) => { setPlanModal(null); void planActions.remove([id], planModal.item?.plan_state === "proposal" ? "proposal" : "plan"); } : undefined} />
+        <PlanModal onClose={() => setPlanModal(null)} item={planModal.item} view={!!planModal.view}
+          brands={brands} campaigns={campaigns} platforms={platforms} targets={targetsFor}
+          onSaved={onPlanSaved} onDelete={canDelPlan ? (id) => { setPlanModal(null); void planActions.remove([id], planModal.item.plan_state === "proposal" ? "proposal" : "plan"); } : undefined} />
       )}
       {jobTypesOpen && <ManageJobTypesModal open onClose={() => setJobTypesOpen(false)} />}
       {recurOpen && (

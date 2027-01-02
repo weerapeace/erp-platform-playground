@@ -45,7 +45,7 @@ export function skuValueToChild(s: SkuPickerValue): ParentSkuChild {
 /** ตัวแปรแคปชั่นเมื่อมีหลายสินค้า — ชื่อแพลตฟอร์มตามที่โหลดไว้ในหน้า (ตัวคิดจริงอยู่ที่แกนกลาง) */
 export const multiProductVars = (primary: PrimaryProductVars, extras: ExtraProduct[], colorSource: "th" | "en") => coreMultiProductVars(primary, extras, colorSource, platformLabel);
 
-export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMakePrimary, onOpenParent, excludeParentIds = [], onDuplicate, hint }: {
+export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMakePrimary, onOpenParent, excludeParentIds = [], onDuplicate, hint, title, placeholder, multi = false, firstIsMain = false }: {
   items: ExtraProduct[];
   onChange: (next: ExtraProduct[]) => void;
   colorSource?: "th" | "en";
@@ -54,6 +54,10 @@ export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMak
   excludeParentIds?: (string | null | undefined)[];   // Parent ที่ห้ามเพิ่มซ้ำ (เช่น ตัวหลัก)
   onDuplicate?: () => void;
   hint?: string;
+  title?: string;
+  placeholder?: string;
+  multi?: boolean;          // ติ๊กเพิ่มได้หลายรุ่นทีเดียว
+  firstIsMain?: boolean;    // รายการนี้คือสินค้าทั้งหมดของโพสต์ ตัวแรก = ตัวหลัก (ป๊อปสร้างคอนเทนต์)
 }) {
   const t = useT();
   const { rowProps, handleProps, rowCls } = useDragReorder((from, to) => onChange(moveItem(items, from, to)));
@@ -80,6 +84,10 @@ export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMak
     if (excludeParentIds.includes(v.id) || items.some((i) => i.parent?.id === v.id)) { onDuplicate?.(); return; }
     onChange([...items, { key: `n-${v.id}-${Date.now()}`, parent: v, sku: null, skuIds: [], children: [], childrenLoaded: false, links: [] }]);
   };
+  const addMany = (vs: ParentSkuPickerValue[]) => {
+    const fresh = vs.filter((v) => !excludeParentIds.includes(v.id) && !items.some((i) => i.parent?.id === v.id));
+    if (fresh.length) onChange([...items, ...fresh.map((v): ExtraProduct => ({ key: `n-${v.id}-${Date.now()}`, parent: v, sku: null, skuIds: [], children: [], childrenLoaded: false, links: [] }))]);
+  };
   // กดชิปสี: เลือกได้หลายสี (1 สี = SKU เดี่ยว · ไม่เลือก = ทุกสี)
   const toggleChild = (i: number, c: ParentSkuChild) => onChange(items.map((x, j) => j === i ? { ...x, ...toggleChildSelection(x, c, x.children) } : x));
   const allColors = (i: number) => onChange(items.map((x, j) => j === i ? { ...x, sku: null, skuIds: [] } : x));
@@ -87,7 +95,7 @@ export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMak
   return (
     <div>
       <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-[11px] font-medium text-slate-600"><Icon value="i:shopping-bag" className="mr-1" />{t("สินค้าเพิ่มเติมในโพสต์", "More products in this post")}{items.length > 0 && <span className="ml-1 text-slate-400 font-normal">({items.length})</span>}</span>
+        <span className="text-[11px] font-medium text-slate-600"><Icon value="i:shopping-bag" className="mr-1" />{title ?? t("สินค้าเพิ่มเติมในโพสต์", "More products in this post")}{items.length > 0 && <span className="ml-1 text-slate-400 font-normal">({items.length})</span>}</span>
         {items.length > 1 && <span className="text-[10px] text-slate-400">{t("ลากที่ ⋮⋮ เพื่อสลับลำดับ", "Drag ⋮⋮ to reorder")}</span>}
       </div>
       {items.length > 0 && (
@@ -104,7 +112,7 @@ export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMak
                   ? <img src={thumb} alt="" className="h-9 w-9 rounded-md object-cover border border-slate-200 shrink-0" />
                   : <div className="h-9 w-9 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-300 shrink-0"><Icon value="i:shopping-bag" /></div>}
                 <div className="min-w-0 flex-1">
-                  <div className="font-mono text-[10px] text-slate-500 truncate">{code}{it.sku && it.parent ? <span className="text-slate-300"> · Parent {it.parent.code}</span> : null}{!it.sku && it.skuIds.length > 0 ? <span className="text-violet-500"> · {t(`เลือก ${it.skuIds.length} สี`, `${it.skuIds.length} colors`)}</span> : null}</div>
+                  <div className="font-mono text-[10px] text-slate-500 truncate">{firstIsMain && i === 0 && items.length > 1 && <span className="mr-1 rounded bg-violet-100 px-1 font-sans text-violet-700">{t("ตัวหลัก", "Main")}</span>}{code}{it.sku && it.parent ? <span className="text-slate-300"> · Parent {it.parent.code}</span> : null}{!it.sku && it.skuIds.length > 0 ? <span className="text-violet-500"> · {t(`เลือก ${it.skuIds.length} สี`, `${it.skuIds.length} colors`)}</span> : null}</div>
                   <div className="text-xs text-slate-800 truncate" title={name}>{name}</div>
                   {/* ชิปสี: กดเลือกได้หลายสี (1 สี = SKU เดี่ยว · ไม่เลือก = ทุกสี) */}
                   {it.parent && it.children.length > 0 && (
@@ -117,7 +125,7 @@ export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMak
                     </div>
                   )}
                 </div>
-                {onMakePrimary && <button type="button" onClick={() => onMakePrimary(i)} title={t("ตั้งเป็นสินค้าหลัก (สลับกับตัวหลักปัจจุบัน)", "Make primary (swap)")} className="h-7 w-7 rounded-md text-slate-400 hover:text-amber-500 hover:bg-amber-50 shrink-0"><Icon value="i:star" /></button>}
+                {onMakePrimary && !(firstIsMain && i === 0) && <button type="button" onClick={() => onMakePrimary(i)} title={t("ตั้งเป็นสินค้าหลัก (สลับกับตัวหลักปัจจุบัน)", "Make primary (swap)")} className="h-7 w-7 rounded-md text-slate-400 hover:text-amber-500 hover:bg-amber-50 shrink-0"><Icon value="i:star" /></button>}
                 {onOpenParent && it.parent && <button type="button" onClick={() => onOpenParent(it.parent!.id)} title={t("เปิด drawer Parent", "Open Parent")} className="h-7 w-7 rounded-md text-violet-600 hover:bg-violet-50 shrink-0"><Icon value="i:external-link" /></button>}
                 <button type="button" onClick={() => onChange(items.filter((_, j) => j !== i))} title={t("เอาออกจากโพสต์นี้", "Remove from this post")} className="h-7 w-7 rounded-md text-slate-300 hover:text-red-500 hover:bg-red-50 shrink-0">✕</button>
               </div>
@@ -125,7 +133,8 @@ export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMak
           })}
         </div>
       )}
-      <ParentSkuPicker value={null} onChange={add} placeholder={t("＋ เพิ่มสินค้าอีกตัว (ค้นหา Parent SKU)…", "＋ Add another product (search Parent SKU)…")} disableCreate />
+      <ParentSkuPicker value={null} onChange={multi ? () => {} : add} {...(multi ? { onPickMany: addMany, exclude: [...items.map((i) => i.parent?.id), ...excludeParentIds].filter((x): x is string => !!x) } : {})}
+        placeholder={placeholder ?? t("＋ เพิ่มสินค้าอีกตัว (ค้นหา Parent SKU)…", "＋ Add another product (search Parent SKU)…")} disableCreate />
       {hint && <p className="text-[10px] text-slate-400 mt-1">{hint}</p>}
     </div>
   );

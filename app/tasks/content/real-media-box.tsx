@@ -24,16 +24,19 @@ import { useImageRatios } from "./use-image-ratios";
 
 const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 const ImageEditor = dynamic(() => import("@/components/image-editor").then((m) => m.ImageEditor), { ssr: false });
+const SourceImagePicker = dynamic(() => import("./source-image-picker").then((m) => m.SourceImagePicker), { ssr: false });
 const FOLDER = "creative-content";
 const VIDEO_MAX = 25 * 1024 * 1024;
 
-export function RealMediaBox({ value, onChange, platforms, productCode, story = false, loading = false, error = null, onRetry, readOnly = false, hint }: {
+export function RealMediaBox({ value, onChange, platforms, productCode, brandId = null, story = false, loading = false, error = null, onRetry, readOnly = false, hint }: {
   value: RealMedia[];
   onChange: (fn: (cur: RealMedia[]) => RealMedia[]) => void;
   /** ช่องทางที่เลือก → ใช้เตือนสัดส่วน/จำนวน */
   platforms: string[];
   /** รหัสรุ่นที่เลือก → คลังเปิดมาค้นรุ่นนี้ให้เลย */
   productCode?: string | null;
+  /** แบรนด์ของโพสต์ → อัลบั้มแบรนด์นี้ขึ้นก่อน */
+  brandId?: string | null;
   story?: boolean;
   /** กำลังโหลดรูปของแผนเดิม */
   loading?: boolean; error?: string | null; onRetry?: () => void;
@@ -46,6 +49,7 @@ export function RealMediaBox({ value, onChange, platforms, productCode, story = 
   const valueRef = useRef(value); valueRef.current = value;
   const fileRef = useRef<HTMLInputElement>(null);
   const [lib, setLib] = useState(false);
+  const [fromAlbum, setFromAlbum] = useState(false);
   const [editKey, setEditKey] = useState<string | null>(null);
   const [lb, setLb] = useState(-1);
   const [up, setUp] = useState<UploadProgressState | null>(null);
@@ -132,6 +136,7 @@ export function RealMediaBox({ value, onChange, platforms, productCode, story = 
       {!readOnly && !loading && !error && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {canLib && <button type="button" onClick={() => setLib(true)} disabled={busy} className="h-9 rounded-lg border border-violet-300 px-3 text-sm font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-50"><Icon value="i:photo" size={14} className="mr-1" />{t("หยิบจากคลัง", "Pick from library")}</button>}
+          {canLib && <button type="button" onClick={() => setFromAlbum(true)} disabled={busy} title={t("รูปในอัลบั้มของเมนู Contents", "Images in your Contents albums")} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="library" size={14} className="mr-1" />{t("จากคอนเทนต์", "From Contents")}</button>}
           <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon value={busyVideo ? "i:hourglass" : "i:upload"} size={14} className="mr-1" />{busyVideo ? t("กำลังอัปวิดีโอ…", "Uploading video…") : t("อัปโหลด", "Upload")}</button>
           <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void addFiles(fs); }} />
         </div>
@@ -146,6 +151,8 @@ export function RealMediaBox({ value, onChange, platforms, productCode, story = 
         </p>
       ))}
       <ImageLightbox images={images.map((m) => ({ url: r2ImageUrl(m.key, 1600) ?? "", label: m.file_name || null }))} index={lb} onClose={() => setLb(-1)} onIndex={setLb} thumbnails={images.length > 1} />
+      {fromAlbum && <SourceImagePicker kind="album" brandId={brandId} productCode={productCode} markedKeys={value.map((m) => m.key)} onClose={() => setFromAlbum(false)}
+        onPick={(xs) => { add(xs.map(({ note: _n, ...m }) => m)); setFromAlbum(false); }} />}
       {lib && <AssetPicker open multiple kinds={["image", "video"]} defaultSearch={productCode || undefined} favoriteKey="content-real-media" markedKeys={value.map((m) => m.key)}
         title={t("หยิบรูปจริงจากคลัง", "Pick final images")} contextLabel={productCode ? t(`ค้น ${productCode} ให้แล้ว · ลบคำค้นเพื่อดูทั้งคลัง`, `Searching ${productCode} · clear the search to see everything`) : undefined}
         onClose={() => setLib(false)} onSelect={(rows) => { add(rows.filter((r) => r.asset_type === "image" || r.asset_type === "video").map(mediaFromLibrary)); setLib(false); }} />}
