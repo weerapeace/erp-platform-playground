@@ -1,0 +1,21 @@
+* { box-sizing: border-box; }
+body { width: 380px; margin: 0; padding: 12px; font: 13px/1.5 system-ui, "Segoe UI", Tahoma, sans-serif; color: #1e293b; background: #fff; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+h1 { font-size: 15px; font-weight: 600; margin: 0; }
+button { font: inherit; font-size: 12px; padding: 4px 9px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: inherit; cursor: pointer; }
+button:hover { background: #f8fafc; }
+button:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+button.danger { background: #be123c; border-color: #be123c; color: #fff; }
+.seg { display: flex; gap: 4px; }
+.seg button[aria-pressed=true] { background: #1e293b; border-color: #1e293b; color: #fff; }
+#msg { color: #be123c; font-size: 12px; margin: 0; }
+#list { max-height: 400px; overflow: auto; }
+.item { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid #e2e8f0; }
+.item img, .item .noimg { width: 52px; height: 68px; object-fit: cover; border-radius: 8px; background: #f1f5f9; flex: none; }
+.item > div { flex: 1; min-width: 0; }
+.name { overflow-wrap: anywhere; }
+.meta { color: #64748b; font-size: 12px; }
+.acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.empty { padding: 28px 12px; text-align: center; color: #64748b; }
+footer { border-top: 1px solid #e2e8f0; padding-top: 8px; }
+footer p { color: #64748b; font-size: 11px; margin: 6px 0 0; }
