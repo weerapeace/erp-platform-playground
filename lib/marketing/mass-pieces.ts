@@ -24,6 +24,17 @@ export const PIECE_KINDS: { value: PieceKind; label: string; label_en: string }[
   { value: "banner", label: "แบนเนอร์", label_en: "Banner" },
   { value: "article", label: "บทความ", label_en: "Article" },
 ];
+/** ไอคอน + สีประจำแบบ (ชิปในปฏิทินภาพรวม + รายการประเภท) */
+export const PIECE_KIND_LOOK: Record<PieceKind, { icon: string; cls: string }> = {
+  image: { icon: "i:photo", cls: "bg-sky-100 text-sky-800" },
+  album: { icon: "i:copy", cls: "bg-emerald-100 text-emerald-800" },
+  reel: { icon: "i:movie", cls: "bg-orange-100 text-orange-800" },
+  video: { icon: "i:movie", cls: "bg-orange-100 text-orange-800" },
+  story: { icon: "i:circle-dashed", cls: "bg-violet-100 text-violet-800" },
+  text: { icon: "i:message-circle", cls: "bg-slate-200 text-slate-700" },
+  banner: { icon: "i:ad", cls: "bg-amber-100 text-amber-800" },
+  article: { icon: "i:file-text", cls: "bg-slate-200 text-slate-700" },
+};
 export type PieceType = {
   id: string; platform: string; name: string; name_en?: string | null; kind: PieceKind;
   /** ขนาด/สัดส่วนที่รับ คั่นด้วยจุลภาค เช่น "4:5, 1:1" หรือ "1200x600" · ว่าง = ไม่ตรวจ */
@@ -154,7 +165,7 @@ export const askedPieces = (types: PieceType[], freq: Record<string, MassFreq>):
   activePieces(types).filter((x) => (freq[x.id]?.n ?? 0) > 0).map((x) => ({ id: x.id, platform: x.platform, name: x.name, kind: x.kind, ratios: x.ratios, freq: freq[x.id] }));
 
 // ── สูตร ──
-export type MassRecipe = { id: string; name: string; name_en?: string | null; pieces: Record<string, MassFreq>; share: boolean; sort_order: number; deleted_at?: string | null; updated_at?: string | null; updated_by?: string | null };
+export type MassRecipe = { id: string; name: string; name_en?: string | null; pieces: Record<string, MassFreq>; share: boolean; /** ประเภทที่เชื่อมเป็นโพสต์เดียวกัน (lib/marketing/mass-links) */ links?: string[][]; sort_order: number; deleted_at?: string | null; updated_at?: string | null; updated_by?: string | null };
 export function cleanPieceFreqs(v: unknown): Record<string, MassFreq> {
   const out: Record<string, MassFreq> = {};
   for (const [id, f] of Object.entries((v && typeof v === "object" ? v : {}) as Record<string, { n?: unknown; unit?: unknown }>).slice(0, 100)) {
@@ -163,12 +174,21 @@ export function cleanPieceFreqs(v: unknown): Record<string, MassFreq> {
   }
   return out;
 }
+/** กลุ่มที่เชื่อมกัน: กลุ่มละ ≥ 2 · ประเภทหนึ่งอยู่ได้กลุ่มเดียว · ค่าเพี้ยนตัดทิ้ง */
+export function cleanLinks(v: unknown): string[][] {
+  const seen = new Set<string>(), out: string[][] = [];
+  for (const g of (Array.isArray(v) ? v : []).slice(0, 50)) {
+    const ids = [...new Set((Array.isArray(g) ? g : []).filter((x): x is string => typeof x === "string" && ID_RE.test(x) && !seen.has(x)))].slice(0, 20);
+    if (ids.length > 1) { ids.forEach((x) => seen.add(x)); out.push(ids); }
+  }
+  return out;
+}
 export function cleanRecipe(r: unknown): MassRecipe | null {
   if (!r || typeof r !== "object") return null;
   const o = r as Record<string, unknown>;
   const id = s(o.id, 40), name = s(o.name, 60);
   if (!ID_RE.test(id) || !name) return null;
-  return { id, name, name_en: s(o.name_en, 60) || null, pieces: cleanPieceFreqs(o.pieces), share: o.share !== false, ...meta(o) };
+  return { id, name, name_en: s(o.name_en, 60) || null, pieces: cleanPieceFreqs(o.pieces), share: o.share !== false, links: cleanLinks(o.links), ...meta(o) };
 }
 export const normalizeRecipes = (raw: unknown) => normalize(raw, cleanRecipe, []);
 export const RECIPE_RULES: UiListRules<MassRecipe> = {

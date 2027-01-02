@@ -1,30 +1,39 @@
 "use client";
 /**
  * ภาพรวมก่อนร่าง — ฝั่งขวาของขั้น "ตั้งโจทย์" ในวางแผนแบบ Mass (เจ้าของเลือก 2026-12-15)
- *   ปฏิทินย่อ: โลโก้แพลตฟอร์มที่จะลงแต่ละวัน (กระจายตามความถี่ · ประมาณการ ไม่ใช่ตารางจริง)
+ *   ชิปต่อชิ้นงาน (เจ้าของเลือก 2027-01-02): สี + ไอคอนตามแบบ (รูปเดียว/อัลบั้ม/คลิป/สตอรี่) ตามด้วยโลโก้ทุกช่องทางที่ลงโพสต์นั้น
+ *   สลับดู โพสต์ / Story / ทั้งหมด — เปิดมาเป็นโพสต์ (สตอรี่เยอะจนบัง)
+ *   ปฏิทินย่อ: สิ่งที่จะลงแต่ละวัน (กระจายตามความถี่ · ประมาณการ ไม่ใช่ตารางจริง)
  *   จุดเทา = มีโพสต์เดิมของแบรนด์วันนั้น · กรอบแดง = วันแน่นเกิน · ป้ายวันสำคัญ
  *   + แท่งจำนวนต่อแพลตฟอร์ม + ประมาณงานถ่าย
  *   วันที่ไม่ลง (เจ้าของเลือก 2026-12-28): กดวัน = ข้าม/เอากลับ · กดหัววัน = วันนั้นทุกสัปดาห์ · คลิกขวา/กดค้าง = เมนูของกลาง useContextMenu
  * ใช้ได้เฉพาะในป๊อปนี้ (ไม่ใช่ปฏิทินทั่วไป — ปฏิทินเต็มใช้ DocCalendar)
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { Choice } from "@/components/choice";
+import { Icon } from "@/components/icon";
 import { PlatformIcon } from "@/components/platform-icon";
 import { useT } from "@/components/i18n";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { addDaysKey, daysInRange, openDays, weekdayOf } from "@/lib/marketing/mass-plan";
+import { PIECE_KINDS, PIECE_KIND_LOOK, type PieceKind } from "@/lib/marketing/mass-pieces";
 import { platformMeta } from "../use-options";
 
 export type OverviewPlat = { code: string; label: string; count: number };
 
-/** กระจาย n โพสต์ลง days วันให้ห่างเท่า ๆ กัน → index วันที่ได้ */
-function spread(n: number, days: number): number[] {
+/** ชิ้นงาน 1 แบบที่ทีมทำ (เชื่อมหลายช่องทาง = ชิ้นเดียว) */
+export type OverviewUnit = { id: string; kind: PieceKind; platforms: string[]; count: number };
+
+/** กระจาย n โพสต์ลง days วันให้ห่างเท่า ๆ กัน → index วันที่ได้ · phase 0-1 = เหลื่อมวันกันระหว่างแบบ (ไม่กองวันเดียว) */
+function spread(n: number, days: number, phase: number): number[] {
   if (n <= 0 || days <= 0) return [];
-  return Array.from({ length: n }, (_, i) => Math.min(days - 1, Math.floor(((i + 0.5) * days) / n)));
+  return Array.from({ length: n }, (_, i) => Math.min(days - 1, Math.floor(((i + phase) * days) / n)));
 }
 
-export function MassPlanOverview({ start, end, plats, existingDates, specialDays, production, skipDays, onToggleDays }: {
+export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays }: {
   start: string; end: string;
+  units: OverviewUnit[];
   plats: OverviewPlat[];
   /** วันที่มีโพสต์เดิมของแบรนด์ (YYYY-MM-DD) */
   existingDates: string[];
@@ -37,23 +46,31 @@ export function MassPlanOverview({ start, end, plats, existingDates, specialDays
 }) {
   const t = useT();
   const ctx = useContextMenu();
+  const [pick, setPick] = useState<"post" | "story" | "all">("post");
+  const sumOf = (list: OverviewUnit[]) => list.reduce((a, u) => a + u.count, 0);
+  const stories = units.filter((u) => u.kind === "story"), others = units.filter((u) => u.kind !== "story");
+  const mixed = stories.length > 0 && others.length > 0;
+  const view = mixed ? pick : "all";   // มีแบบเดียว = ไม่ต้องสลับ
   const ok = !!start && !!end && start <= end;
   const n = ok ? Math.min(daysInRange(start, end), 62) : 0;
-  const { cells, total, perDay } = useMemo(() => {
-    const per: string[][] = Array.from({ length: n }, () => []);
+  const { cells, perDay } = useMemo(() => {
+    const shown = units.map((u, i) => ({ u, phase: (0.5 + i * 0.618) % 1 })).filter(({ u }) => view === "all" || (u.kind === "story") === (view === "story"));
+    const per: OverviewUnit[][] = Array.from({ length: n }, () => []);
     const open = ok ? openDays(start, addDaysKey(start, n - 1), skipDays).map((d) => daysInRange(start, d) - 1) : [];   // index วันที่ยังลงได้
-    plats.forEach((p) => spread(p.count, open.length).forEach((i) => per[open[i]].push(p.code)));
+    shown.forEach(({ u, phase }) => spread(u.count, open.length, phase).forEach((i) => per[open[i]].push(u)));
     // เริ่มวันจันทร์ของสัปดาห์แรก
     const lead = ok ? (weekdayOf(start) + 6) % 7 : 0;
     const totalCells = Math.ceil((lead + n) / 7) * 7;
     const out = Array.from({ length: totalCells }, (_, i) => {
       const di = i - lead;
       const key = ok ? addDaysKey(start, di) : "";
-      return { key, inRange: di >= 0 && di < n, codes: di >= 0 && di < n ? per[di] : [] };
+      return { key, inRange: di >= 0 && di < n, list: di >= 0 && di < n ? per[di] : [] };
     });
-    const sum = plats.reduce((a, p) => a + p.count, 0);
-    return { cells: out, total: sum, perDay: open.length ? sum / open.length : 0 };
-  }, [plats, n, start, ok, skipDays]);
+    return { cells: out, perDay: open.length ? shown.reduce((a, { u }) => a + u.count, 0) / open.length : 0 };
+  }, [units, view, n, start, ok, skipDays]);
+  const total = plats.reduce((a, p) => a + p.count, 0);
+  const kinds = PIECE_KINDS.filter((k) => units.some((u) => u.kind === k.value && u.count > 0));
+  const unitText = (u: OverviewUnit) => { const k = PIECE_KINDS.find((x) => x.value === u.kind); return `${k ? t(k.label, k.label_en) : ""}: ${u.platforms.map((c) => plats.find((p) => p.code === c)?.label ?? c).join(" + ")}`; };
   const busy = Math.max(3, Math.ceil(perDay * 1.8));
   const existing = new Set(existingDates);
   const special = new Map(specialDays.map((d) => [d.date, d.label]));
@@ -92,6 +109,11 @@ export function MassPlanOverview({ start, end, plats, existingDates, specialDays
       </div>
       {!ok ? <div className="text-xs text-slate-400">{t("เลือกช่วงวันก่อน", "Pick a date range first")}</div> : (
         <>
+          {mixed && <Choice use="one" fill collapseAtMobile={false} value={pick} onChange={setPick} options={[
+            { key: "post", label: "โพสต์", label_en: "Posts", count: sumOf(others) },
+            { key: "story", label: "Story", count: sumOf(stories) },
+            { key: "all", label: "ทั้งหมด", label_en: "All", count: sumOf(units) },
+          ]} />}
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] text-slate-500">
             {WD.map((d, i) => {
               const list = days.filter((k) => wdOf(k) === i);
@@ -106,10 +128,10 @@ export function MassPlanOverview({ start, end, plats, existingDates, specialDays
           <div className="grid grid-cols-7 gap-1">
             {cells.map((c, i) => {
               const sp = special.get(c.key);
-              const crowd = c.codes.length >= busy && c.codes.length > 2;
+              const crowd = c.list.length >= busy && c.list.length > 2;
               if (!c.inRange) return <div key={i} className="min-h-[44px]" />;
               const off = skipDays.has(c.key);
-              const info = [c.key, off ? t("ไม่ลงวันนี้", "Skipped") : "", sp ?? "", c.codes.length ? `${c.codes.length} ${t("โพสต์", "posts")}` : ""].filter(Boolean).join(" · ");
+              const info = [c.key, off ? t("ไม่ลงวันนี้", "Skipped") : "", sp ?? "", ...c.list.map(unitText)].filter(Boolean).join(" · ");
               return (
                 <button key={i} type="button" aria-pressed={off} aria-label={info} title={info} onClick={() => toggle([c.key])}
                   {...ctx.bind(() => dayMenu(c.key), { title: `${WD_FULL[wdOf(c.key)]} ${dm(c.key)}` })}
@@ -124,14 +146,24 @@ export function MassPlanOverview({ start, end, plats, existingDates, specialDays
                       </div>
                       <div className="mt-1 flex flex-wrap gap-0.5">
                         {off && <span className="text-[10px] leading-tight text-rose-600">{t("ไม่ลง", "Skip")}</span>}
-                        {c.codes.slice(0, 4).map((code, j) => <PlatformIcon key={j} code={code} iconKey={platformMeta(code)?.icon_key ?? null} size={11} />)}
-                        {c.codes.length > 4 && <span className="text-[9px] text-slate-500">+{c.codes.length - 4}</span>}
+                        {c.list.slice(0, c.list.length > 3 ? 2 : 3).map((u, j) => (
+                          <span key={j} className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded px-0.5 py-px text-[11px] ${PIECE_KIND_LOOK[u.kind].cls}`}>
+                            <Icon value={PIECE_KIND_LOOK[u.kind].icon} />
+                            {u.platforms.map((code) => <PlatformIcon key={code} code={code} iconKey={platformMeta(code)?.icon_key ?? null} size={11} title={false} />)}
+                          </span>
+                        ))}
+                        {c.list.length > 3 && <span className="text-[10px] text-slate-500">+{c.list.length - 2}</span>}
                       </div>
                     </>
                 </button>
               );
             })}
           </div>
+          {kinds.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600">
+              {kinds.map((k) => <span key={k.value} className="inline-flex items-center gap-1"><span aria-hidden className={`inline-flex rounded p-0.5 ${PIECE_KIND_LOOK[k.value].cls}`}><Icon value={PIECE_KIND_LOOK[k.value].icon} /></span>{t(k.label, k.label_en)}</span>)}
+            </div>
+          )}
           {/* แผ่นเมนูมือถืออยู่ชั้นนอกสุด — ไม่โดนกรอบเลื่อน/sticky ของป๊อปบัง */}
           {ctx.element && createPortal(ctx.element, document.body)}
           {specialDays.length > 0 && (

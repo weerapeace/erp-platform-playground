@@ -6,6 +6,7 @@
  * ⚠️ pure ล้วน ห้าม import อะไรที่แตะเครือข่าย
  */
 import { MASS_AI_MAX_ROWS, addDaysKey, countForPlan, normFreq, normSkipDays, openDays, type MassRawRow } from "@/lib/marketing/mass-plan";
+import { activeLinks, pieceUnits } from "@/lib/marketing/mass-links";
 import type { PieceAsk } from "@/lib/marketing/mass-pieces";
 
 type Topic = { title: string; pillar: string; idea: string; body: string };
@@ -37,7 +38,7 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 
 export type SamplePlan = { rows: MassRawRow[]; posts: number; warnings: string[] };
 /** แผนตัวอย่างจากค่าที่ตั้งในป๊อป Mass · productCodes = รหัสสินค้าที่เลือก · photos = จำนวนรูปในแผ่นรวม */
-export function sampleMassRows(body: Record<string, unknown>, opts: { productCodes?: string[]; photos?: number; trends?: string[]; pieces?: PieceAsk[] } = {}): SamplePlan | { error: string } {
+export function sampleMassRows(body: Record<string, unknown>, opts: { productCodes?: string[]; photos?: number; trends?: string[]; pieces?: PieceAsk[]; links?: string[][] } = {}): SamplePlan | { error: string } {
   const start = String(body.start ?? ""), end = String(body.end ?? "");
   const platforms = strs(body.platforms);
   if (!platforms.length) return { error: "เลือกแพลตฟอร์มอย่างน้อย 1 ที่" };
@@ -81,7 +82,11 @@ export function sampleMassRows(body: Record<string, unknown>, opts: { productCod
     });
   };
 
-  if (body.share) {
+  if (activeLinks(asked, opts.links).length) {
+    // เชื่อมไว้ = ใบเดียวลงครบทุกช่องทางของกลุ่ม · ที่ไม่เชื่อม = คนละเรื่อง
+    let i = 0;
+    pieceUnits(asked, opts.links).forEach((u, ui) => spread(countForPlan(u.pieces[0].freq, start, end, skip), ui).forEach((slot) => push(slot, u.pieces.map((x) => ({ p: x.platform, piece: x })), i++)));
+  } else if (body.share) {
     // เนื้อหาชุดเดียวลงหลายที่: ใบที่ i ลงแพลตฟอร์มที่ยังต้องการใบ (กระจายเท่า ๆ กัน)
     const max = Math.max(0, ...counts.map((x) => x.n));
     spread(max).forEach((slot, i) => push(slot, counts.filter((x) => Math.floor(((i + 1) * x.n) / max) > Math.floor((i * x.n) / max)), i));

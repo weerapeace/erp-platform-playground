@@ -2,6 +2,7 @@
 /**
  * เลือกชิ้นงานทีละช่องทาง — ขั้น "ตั้งโจทย์" ของวางแผนแบบ Mass (เจ้าของเลือก 2026-12-28 แบบ A + ข้อเสนอ 2, 6)
  *   MassPiecePicker   ซ้าย = ช่องทาง + จำนวน (มือถือ = แถบเลื่อน) · ขวา = ประเภทของช่องทางนั้น −/+ ต่อสัปดาห์/ต่อเดือน
+ *     ใต้ประเภทที่ลง = "โพสต์เดียวกันลงที่" เชื่อมข้ามช่องทาง (lib/marketing/mass-links · เจ้าของเลือก 2027-01-02) + ปุ่ม "ใช้ชุดเดียวกับ …" เชื่อมทีเดียวทุกประเภท
  *   ManagePiecesModal ประเภทชิ้นงาน: เพิ่ม · แก้ (ชื่อ ชื่ออังกฤษ แบบ ขนาดรูป ประจำ) · ลากเรียง · ลบแบบเก็บไว้ + กู้คืน
  *   MassRecipeBar     สูตรจำนวนชิ้นงานที่เซฟไว้ใช้เดือนหน้า: ใช้ · เซฟ · เซฟทับ · เปลี่ยนชื่อ · ลบ/กู้คืน
  * ข้อมูล = lib/marketing/mass-pieces (ui_config ใช้ร่วมทั้งทีม)
@@ -11,6 +12,7 @@ import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { Icon } from "@/components/icon";
 import { PlatformIcon } from "@/components/platform-icon";
+import { Popover } from "@/components/popover";
 import { StepInput } from "@/components/step-input";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { useT } from "@/components/i18n";
@@ -18,7 +20,8 @@ import { useToast } from "@/components/toast";
 import { tr } from "@/lib/lang";
 import { useSWRLite, mutateSWR } from "@/lib/swr-lite";
 import { FREQ_MAX, type MassFreq, type MassFreqUnit } from "@/lib/marketing/mass-plan";
-import { DEFAULT_PIECE_TYPES, PIECE_KINDS, activePieces, parseRatio, pieceName, ratioTokens, type MassRecipe, type PieceKind, type PieceType } from "@/lib/marketing/mass-pieces";
+import { commonRatios, linkAllFrom, linkOf, linkPiece, linkTargets, setPieceFreq, unlinkPiece, type PlanPieces } from "@/lib/marketing/mass-links";
+import { DEFAULT_PIECE_TYPES, PIECE_KINDS, PIECE_KIND_LOOK, activePieces, parseRatio, pieceName, ratioTokens, type MassRecipe, type PieceKind, type PieceType } from "@/lib/marketing/mass-pieces";
 import { MASS_RECIPES_SWR, PIECE_TYPES_SWR, listMassRecipes, listPieceTypes, postMassRecipes, postPieceTypes } from "../data";
 import { platformMeta } from "../use-options";
 
@@ -30,15 +33,17 @@ export function usePieceTypes() {
 const kindText = (k: PieceKind) => { const x = PIECE_KINDS.find((y) => y.value === k); return x ? tr(x.label, x.label_en) : ""; };
 const inputCls = "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm";
 const ghostBtn = "h-9 px-3 rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50";
+const sourceBtn = "inline-flex h-9 items-center gap-1 rounded-lg border border-violet-300 bg-violet-50 px-2.5 text-xs font-medium text-violet-800 hover:bg-violet-100 sm:h-7";
 const NEW_FREQ: Record<string, MassFreq> = { banner: { n: 1, unit: "month" }, article: { n: 1, unit: "month" } };
 
 export type PickerPlat = { code: string; label: string };
 
-export function MassPiecePicker({ plats, freq, onFreq, countOf, canEdit, noteOf }: {
+export function MassPiecePicker({ plats, plan, onPlan, countOf, canEdit, noteOf }: {
   plats: PickerPlat[];
-  /** จำนวนต่อประเภท (id → ความถี่) · ไม่มี = ไม่ลง */
-  freq: Record<string, MassFreq>;
-  onFreq: (id: string, f: MassFreq | null) => void;
+  /** จำนวนต่อประเภท (id → ความถี่ · ไม่มี = ไม่ลง) + กลุ่มที่เชื่อมเป็นโพสต์เดียวกัน */
+  plan: PlanPieces;
+  /** undo = ข้อความแจ้งผลพร้อมปุ่มย้อนกลับ (การเชื่อมเปลี่ยนจำนวนของช่องทางอื่นได้) */
+  onPlan: (next: PlanPieces, undo?: string) => void;
   /** จำนวนชิ้นในช่วงวันที่เลือก */
   countOf: (f: MassFreq) => number;
   canEdit: boolean;
@@ -46,7 +51,8 @@ export function MassPiecePicker({ plats, freq, onFreq, countOf, canEdit, noteOf 
   noteOf?: (code: string) => { text: string; warn: boolean } | null;
 }) {
   const t = useT();
-  const { active } = usePieceTypes();
+  const { all: types, active } = usePieceTypes();
+  const { freq, links } = plan;
   const [cur, setCur] = useState<string>(plats[0]?.code ?? "");
   const [manage, setManage] = useState(false);
   const [edit, setEdit] = useState<PieceType | "new" | null>(null);
@@ -57,8 +63,17 @@ export function MassPiecePicker({ plats, freq, onFreq, countOf, canEdit, noteOf 
   const note = noteOf?.(plat.code);
   const setN = (x: PieceType, n: number) => {
     const unit = freq[x.id]?.unit ?? NEW_FREQ[x.kind]?.unit ?? "week";
-    onFreq(x.id, n > 0 ? { n: Math.min(FREQ_MAX[unit], n), unit } : null);
+    onPlan(setPieceFreq(plan, x.id, n > 0 ? { n: Math.min(FREQ_MAX[unit], n), unit } : null));
   };
+  const labelOf = (code: string) => plats.find((p) => p.code === code)?.label ?? code;
+  const toggleLink = (x: PieceType, y: PieceType) => {
+    if (linkOf(links, x.id).includes(y.id)) onPlan(unlinkPiece(plan, y.id), t(`เลิกเชื่อมแล้ว — ${labelOf(y.platform)} ยังลงเท่าเดิม แต่เป็นคนละโพสต์`, `Unlinked — ${labelOf(y.platform)} keeps its count as separate posts`));
+    else onPlan(linkPiece(plan, types, x.id, y.id), t(`เชื่อมกับ ${labelOf(y.platform)} แล้ว — โพสต์เดียวกัน จำนวนเท่ากัน`, `Linked with ${labelOf(y.platform)} — same posts, same count`));
+  };
+  // "ใช้ชุดเดียวกับ …": ช่องทางที่ตั้งจำนวนไว้แล้วและยังมีประเภทที่เชื่อมเพิ่มได้
+  const sources = plats.filter((p) => p.code !== plat.code).map((p) => ({ ...p, r: linkAllFrom(plan, types, p.code, plat.code) })).filter((p) => p.r.linked > 0 && JSON.stringify(p.r.next) !== JSON.stringify(plan))
+    .filter((p, i, all) => all.findIndex((q) => JSON.stringify(q.r.next.links) === JSON.stringify(p.r.next.links)) === i);   // ช่องทางที่เชื่อมกันอยู่แล้ว = ชุดเดียวกัน โชว์อันเดียว
+  const applySource = (s0: (typeof sources)[number]) => onPlan(s0.r.next, t(`${plat.label} ใช้ชุดเดียวกับ ${s0.label} แล้ว (${s0.r.linked} ประเภท)`, `${plat.label} now uses the same posts as ${s0.label} (${s0.r.linked} types)`));
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 sm:grid sm:grid-cols-[10.5rem_minmax(0,1fr)]">
       <div role="tablist" aria-label={t("ช่องทาง", "Channels")} className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50 p-1.5 sm:flex-col sm:overflow-visible sm:border-b-0 sm:border-r">
@@ -80,14 +95,34 @@ export function MassPiecePicker({ plats, freq, onFreq, countOf, canEdit, noteOf 
           {note && <span className={`text-[11px] ${note.warn ? "text-amber-700" : "text-slate-400"}`}>{note.text}</span>}
           {canEdit && <button type="button" onClick={() => setManage(true)} className="ml-auto h-7 rounded-lg border border-slate-200 px-2 text-[11px] text-slate-600 hover:bg-slate-50"><Icon name="settings" /> {t("จัดการประเภท", "Manage types")}</button>}
         </div>
+        {sources.length > 0 && (
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            {sources.length === 1
+              ? <button type="button" onClick={() => applySource(sources[0])} className={sourceBtn}><Icon value="i:link" /> {t(`ใช้ชุดเดียวกับ ${sources[0].label}`, `Same posts as ${sources[0].label}`)}</button>
+              : (
+                <Popover zIndex={1000} width={240} panelClassName="w-60 p-1" trigger={(toggle, open) => <button type="button" onClick={toggle} aria-expanded={open} className={sourceBtn}><Icon value="i:link" /> {t("ใช้ชุดเดียวกับ…", "Same posts as…")}</button>}>
+                  {(close) => sources.map((p) => (
+                    <button key={p.code} type="button" onClick={() => { applySource(p); close(); }} className="flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-slate-700 hover:bg-violet-50">
+                      <PlatformIcon code={p.code} iconKey={platformMeta(p.code)?.icon_key ?? null} size={18} /><span className="min-w-0 flex-1 truncate">{p.label}</span>
+                      <span className="text-[11px] text-slate-500">{t(`${p.r.linked} ประเภท`, `${p.r.linked} types`)}</span>
+                    </button>
+                  ))}
+                </Popover>
+              )}
+            <span className="text-[11px] text-slate-500">{t("ทำรูปชุดเดียว ลงทั้งสองที่", "Make one set, post in both")}</span>
+          </div>
+        )}
         <div className="divide-y divide-slate-100">
           {mine.map((x) => {
             const f = freq[x.id], n = f?.n ?? 0, unit = f?.unit ?? NEW_FREQ[x.kind]?.unit ?? "week";
+            const group = linkOf(links, x.id).map((id) => active.find((y) => y.id === id)).filter((y): y is PieceType => !!y && plats.some((p) => p.code === y.platform));
+            const targets = n ? linkTargets(types, links, x, plats.filter((p) => p.code !== plat.code).map((p) => p.code)) : [];
+            const fit = group.length > 1 ? commonRatios(group) : null;
             return (
               <div key={x.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-2">
                 <div className="min-w-[8rem] flex-1">
                   <div className={`text-sm ${n ? "font-medium text-slate-900" : "text-slate-600"}`}>
-                    {pieceName(x)}
+                    <span aria-hidden className={`mr-1.5 inline-flex rounded p-0.5 text-xs ${PIECE_KIND_LOOK[x.kind].cls}`}><Icon value={PIECE_KIND_LOOK[x.kind].icon} /></span>{pieceName(x)}
                     {x.regular && <span className="ml-1.5 rounded bg-amber-100 px-1 text-[10px] font-normal text-amber-800">{t("ประจำ", "Regular")}</span>}
                   </div>
                   <div className="text-[11px] text-slate-400">{kindText(x.kind)}{x.ratios && ` · ${x.ratios}`}{f && <span className="text-violet-700"> · {t(`≈ ${countOf(f)} ชิ้น`, `≈ ${countOf(f)}`)}</span>}</div>
@@ -95,10 +130,28 @@ export function MassPiecePicker({ plats, freq, onFreq, countOf, canEdit, noteOf 
                 <StepInput value={n} min={0} max={FREQ_MAX[unit]} integer onChange={(v) => { if (v != null) setN(x, v); }} className="h-8 w-28" ariaLabel={t(`จำนวน ${pieceName(x)}`, `${pieceName(x)} count`)} />
                 <div role="radiogroup" aria-label={t("หน่วย", "Unit")} className={`flex h-8 overflow-hidden rounded-lg border border-slate-200 text-[11px] ${n ? "" : "opacity-40"}`}>
                   {([["week", t("ต่อสัปดาห์", "/ week")], ["month", t("ต่อเดือน", "/ month")]] as [MassFreqUnit, string][]).map(([u, l]) => (
-                    <button key={u} type="button" role="radio" aria-checked={unit === u} disabled={!n} onClick={() => onFreq(x.id, { n: Math.min(FREQ_MAX[u], n), unit: u })}
+                    <button key={u} type="button" role="radio" aria-checked={unit === u} disabled={!n} onClick={() => onPlan(setPieceFreq(plan, x.id, { n: Math.min(FREQ_MAX[u], n), unit: u }))}
                       className={`px-2 ${unit === u ? "bg-violet-50 font-medium text-violet-700" : "bg-white text-slate-600"}`}>{l}</button>
                   ))}
                 </div>
+                {targets.length > 0 && (
+                  <div className="flex w-full flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500">{t("โพสต์เดียวกันลงที่", "Same post also on")}</span>
+                    {targets.map((y) => {
+                      const on = group.includes(y), old = freq[y.id];
+                      return (
+                        <button key={y.platform} type="button" aria-pressed={on} onClick={() => toggleLink(x, y)}
+                          title={on ? t("กดเพื่อเลิกเชื่อม", "Click to unlink") : `${pieceName(y)}${old ? t(` · ตอนนี้ตั้งไว้แยก ${old.n} จะเปลี่ยนเป็นชุดเดียวกัน`, ` · set separately (${old.n}), will join this set`) : ""}`}
+                          className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2 text-xs sm:h-7 ${on ? "border-violet-400 bg-violet-50 font-medium text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`}>
+                          {on && <Icon value="i:link" />}<PlatformIcon code={y.platform} iconKey={platformMeta(y.platform)?.icon_key ?? null} size={14} title={false} /> {labelOf(y.platform)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {fit && (fit.length
+                  ? <div className="w-full text-[11px] text-slate-500">{t(`ใช้รูปขนาดเดียวกันได้ทุกที่: ${fit.join(", ")}`, `One size fits all: ${fit.join(", ")}`)}</div>
+                  : <div className="w-full text-[11px] text-amber-700"><Icon name="warning" /> {t("ขนาดไม่ตรงกัน ต้องทำเพิ่มอีกขนาด", "Sizes differ — one more size needed")}: {group.filter((y) => y.ratios).map((y) => `${labelOf(y.platform)} ${y.ratios}`).join(" · ")}</div>)}
               </div>
             );
           })}
@@ -200,8 +253,8 @@ function ManagePiecesModal({ plat, onClose }: { plat: PickerPlat; onClose: () =>
   );
 }
 
-export function MassRecipeBar({ pieces, share, onApply, canEdit }: {
-  pieces: Record<string, MassFreq>; share: boolean; onApply: (r: MassRecipe) => void; canEdit: boolean;
+export function MassRecipeBar({ pieces, links, share, onApply, canEdit }: {
+  pieces: Record<string, MassFreq>; links: string[][]; share: boolean; onApply: (r: MassRecipe) => void; canEdit: boolean;
 }) {
   const t = useT();
   const toast = useToast();
@@ -227,8 +280,8 @@ export function MassRecipeBar({ pieces, share, onApply, canEdit }: {
           <div className="space-y-1.5">
             {live.map((x) => (
               <div key={x.id} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1.5">
-                <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-slate-800">{nm(x)}</div><div className="text-[11px] text-slate-400">{t(`${Object.keys(x.pieces).length} ประเภท`, `${Object.keys(x.pieces).length} types`)}</div></div>
-                {has && <button type="button" onClick={() => void run({ action: "save", recipe: { ...x, pieces, share } }, t(`เซฟทับ "${x.name}" แล้ว`, `Updated "${x.name}"`)).then((ok) => { if (ok) toast.undo(t("เซฟทับสูตรแล้ว", "Recipe replaced"), async () => { await run({ action: "save", recipe: x }); }); })} className="h-8 rounded-lg border border-slate-200 px-2 text-xs text-slate-600">{t("เซฟทับด้วยชุดนี้", "Replace with current")}</button>}
+                <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-slate-800">{nm(x)}</div><div className="text-[11px] text-slate-400">{t(`${Object.keys(x.pieces).length} ประเภท`, `${Object.keys(x.pieces).length} types`)}{!!x.links?.length && t(` · เชื่อมไว้ ${x.links.length} ชุด`, ` · ${x.links.length} linked`)}</div></div>
+                {has && <button type="button" onClick={() => void run({ action: "save", recipe: { ...x, pieces, share, links } }, t(`เซฟทับ "${x.name}" แล้ว`, `Updated "${x.name}"`)).then((ok) => { if (ok) toast.undo(t("เซฟทับสูตรแล้ว", "Recipe replaced"), async () => { await run({ action: "save", recipe: x }); }); })} className="h-8 rounded-lg border border-slate-200 px-2 text-xs text-slate-600">{t("เซฟทับด้วยชุดนี้", "Replace with current")}</button>}
                 <button type="button" onClick={() => setOpen(x)} aria-label={t("เปลี่ยนชื่อ", "Rename")} className="h-8 w-8 rounded-lg text-slate-500 hover:bg-slate-100"><Icon value="i:pencil" /></button>
                 <button type="button" onClick={() => void remove(x)} aria-label={t("ลบ", "Delete")} className="h-8 w-8 rounded-lg text-rose-500 hover:bg-rose-50"><Icon value="i:trash" /></button>
               </div>
@@ -241,7 +294,7 @@ export function MassRecipeBar({ pieces, share, onApply, canEdit }: {
         </ERPModal>
       )}
       {open && open !== "manage" && <RecipeNameModal item={open === "new" ? null : open} onClose={() => setOpen(null)}
-        onSave={(name, name_en) => run({ action: "save", recipe: open === "new" ? { name, name_en, pieces, share } : { ...open, name, name_en } }, t("เซฟสูตรแล้ว", "Recipe saved"))} />}
+        onSave={(name, name_en) => run({ action: "save", recipe: open === "new" ? { name, name_en, pieces, share, links } : { ...open, name, name_en } }, t("เซฟสูตรแล้ว", "Recipe saved"))} />}
     </div>
   );
 }
@@ -259,7 +312,7 @@ function RecipeNameModal({ item, onClose, onSave }: { item: MassRecipe | null; o
       <div className="space-y-3">
         <label className="block text-xs font-medium text-slate-600">{t("ชื่อสูตร", "Recipe name")} *<input autoFocus value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={t("เช่น เดือนปกติ", "e.g. Normal month")} className={inputCls} /></label>
         <label className="block text-xs font-medium text-slate-600">{t("ชื่ออังกฤษ", "English name")}<input value={en} maxLength={60} onChange={(e) => setEn(e.target.value)} className={inputCls} /></label>
-        {!item && <p className="text-[11px] text-slate-500">{t("เก็บประเภทและจำนวนที่ตั้งไว้ ไม่เก็บวันที่กับโพสต์", "Keeps the types and counts, not dates or posts")}</p>}
+        {!item && <p className="text-[11px] text-slate-500">{t("เก็บประเภท จำนวน และการเชื่อมข้ามช่องทาง ไม่เก็บวันที่กับโพสต์", "Keeps the types, counts and links, not dates or posts")}</p>}
       </div>
     </ERPModal>
   );

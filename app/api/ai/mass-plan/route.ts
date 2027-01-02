@@ -1,6 +1,6 @@
 /**
  * /api/ai/mass-plan — ให้ AI ในระบบร่างแผนโพสต์ทั้งช่วง (ปุ่ม "ให้ AI ร่างเลย" ในป๊อปวางแผนแบบ Mass ของปฏิทินคอนเทนต์)
- *   POST { brand_id, start, end, platforms[], freq: { [code]: { n, unit: week|month } }, share?, pillars[], campaign?, extra?, tone?, recommended_times?,
+ *   POST { brand_id, start, end, platforms[], freq: { [code]: { n, unit: week|month } }, share?, links?[][] (ประเภทที่เชื่อมเป็นโพสต์เดียวกัน), pillars[], campaign?, extra?, tone?, recommended_times?,
  *          product_ids?[] (Parent SKU ที่เลือกจาก SKU การตลาด), skip_days?[] (วันที่ไม่ลง YYYY-MM-DD), skip_mode?: move|drop,
  *          trend_ids?[] (บอร์ดเทรนด์ที่เลือก · ไม่ส่ง = เลือกให้ตามช่วงวัน) }
  *     (per_week ตัวเลขเดียวแบบเดิมยังรับ — ใช้กับทุกแพลตฟอร์มที่ไม่ได้ส่ง freq)
@@ -27,10 +27,11 @@ import { bangkokDateKey } from "@/lib/marketing/content-plan";
 import { brandHighlights, loadBrandProfile } from "@/lib/marketing/brand-profile-server";
 import { brandProfileLines } from "@/lib/marketing/brand-profile";
 import { loadMassPlanContext, normSources } from "@/lib/marketing/mass-plan-context-server";
-import { PIECE_TYPES_KEY, askedPieces, cleanPieceFreqs, normalizePieceTypes } from "@/lib/marketing/mass-pieces";
+import { PIECE_TYPES_KEY, askedPieces, cleanLinks, cleanPieceFreqs, normalizePieceTypes } from "@/lib/marketing/mass-pieces";
+import { activeLinks, pieceUnits, type PieceUnit } from "@/lib/marketing/mass-links";
 import { loadPhotoDescriptions } from "@/lib/marketing/photo-describe-server";
 import {
-  activeTrends, briefCount, buildMassPlanContext, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, daysInRange, isRealDate, moveOffSkipDays, normSkipDays, openDays, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
+  activeTrends, briefCount, buildMassPlanContext, countForPlan, toMassTrend, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS, type MassProduct, type TrendRowLike, daysInRange, isRealDate, moveOffSkipDays, normSkipDays, openDays, normFreq, normTime, platformRule, specialDaysBetween, thaiDateLabel,
   MASS_AI_MAX_ROWS, parsePhotoRefs, photoRef, type MassFreq, type MassPlanBrief, type MassPlatform, type MassRawRow,
 } from "@/lib/marketing/mass-plan";
 
@@ -132,6 +133,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const { data: pt } = await admin.from("ui_config").select("value").eq("key", PIECE_TYPES_KEY).maybeSingle();
     brief.pieces = askedPieces(normalizePieceTypes((pt as { value?: unknown } | null)?.value ?? null), pieceFreqs).filter((x) => platforms.some((p) => p.code === x.platform));
   }
+  // เชื่อมข้ามช่องทาง: ให้ AI คิดทีละ "หน่วย" แล้วเซิร์ฟเวอร์กางเป็นทุกช่องทางเอง = ครบแน่นอน ไม่พึ่ง AI
+  const links = activeLinks(brief.pieces ?? [], cleanLinks(body.links));
+  brief.links = links;
+  const units = new Map<string, PieceUnit>(links.length ? pieceUnits(brief.pieces ?? [], links).flatMap((u) => u.pieces.map((x) => [x.id, u] as const)) : []);
   const pieceById = new Map((brief.pieces ?? []).map((x) => [x.id, x]));
   const totalRows = platforms.reduce((sum, p) => sum + briefCount(brief, p.code), 0);
   if (totalRows > MAX_ROWS) return NextResponse.json({ error: `ขอเยอะเกินไปสำหรับครั้งเดียว (≈ ${totalRows} โพสต์รวมทุกแพลตฟอร์ม · AI ร่างได้ครั้งละไม่เกิน ${MAX_ROWS}) — ลดความถี่หรือช่วงวัน หรือใช้ปุ่ม "ขอ prompt" แทน` }, { status: 400 });
@@ -150,10 +155,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         `วันนี้คือ ${thaiDateLabel(today)} — วางตารางโพสต์ในช่วง ${start} ถึง ${end} (ยังไม่ต้องเขียนแคปชั่น)`,
         `ตอบ JSON: {"posts":[{"date":"YYYY-MM-DD","time":"HH:MM","title":"หัวข้อสั้น","pillar":"ชื่อแนวจากรายการ","platforms":["code"],"idea":"ไอเดียรูป/คลิปสั้น ๆ 1 บรรทัด"${brief.trends?.length ? ',"trend":"ชื่อเทรนด์จากรายการที่ใช้ (ไม่ใช้ = เว้นว่าง)"' : ""}${products.length ? ',"products":["รหัสสินค้าจากรายการที่โพสต์นี้พูดถึง"]' : ""}${photoN ? ',"photos":["เลขรูปที่ใช้ เช่น R01"]' : ""}}]}`,
         `- code ที่ใช้ได้: ${codes}`,
-        ...(pieceById.size ? [`- ทุกรายการต้องมี "pieces":["รหัสชิ้นงาน"] บอกว่าลงเป็นชิ้นงานอะไร (รหัสของช่องทางที่อยู่ใน platforms เท่านั้น · โพสต์กับ Story ของเรื่องเดียวกันอยู่รายการเดียวกันได้) รหัสที่ใช้ได้: ${[...pieceById.values()].map((x) => `${x.id} = ${x.platform} ${x.name}`).join(", ")}`] : []),
+        ...(units.size ? [`- ทุกรายการต้องมี "pieces":["รหัสชิ้นงาน"] รายการละ 1 รหัสเท่านั้น (ระบบลงทุกช่องทางของรหัสนั้นเป็นโพสต์เดียวให้เอง) รหัสที่ใช้ได้และจำนวนรายการที่ต้องมี: ${[...new Set(units.values())].map((u) => `${u.id} = ${u.pieces.map((x) => `${x.platform} ${x.name}`).join(" + ")} → ${countForPlan(u.pieces[0].freq, start, end, { days: new Set(skipDays), mode: brief.skipMode ?? "move" })} รายการ`).join(", ")}`] : pieceById.size ? [`- ทุกรายการต้องมี "pieces":["รหัสชิ้นงาน"] บอกว่าลงเป็นชิ้นงานอะไร (รหัสของช่องทางที่อยู่ใน platforms เท่านั้น · โพสต์กับ Story ของเรื่องเดียวกันอยู่รายการเดียวกันได้) รหัสที่ใช้ได้: ${[...pieceById.values()].map((x) => `${x.id} = ${x.platform} ${x.name}`).join(", ")}`] : []),
         "- จำนวนโพสต์ของแต่ละแพลตฟอร์มให้ใกล้ตัวเลข ≈ ที่ระบุด้านบน กระจายทั้งช่วง ไม่กองวันเดียว · ลงวันสำคัญให้รับกัน",
         ...(skipDays.length ? [`- ห้ามใช้ date เหล่านี้เด็ดขาด (ทีมตั้งว่าไม่ลง): ${skipDays.join(", ")}`] : []),
-        share
+        units.size
+          ? "- แต่ละรายการเป็นคนละเรื่อง ห้ามใช้หัวข้อซ้ำกัน"
+          : share
           ? "- เรื่องเดียวกันที่ลงหลายแพลตฟอร์มในวัน-เวลาเดียวกัน ให้เป็นรายการเดียว (platforms หลายตัว)"
           : "- 1 รายการ = 1 แพลตฟอร์ม (platforms มีตัวเดียว) และห้ามใช้หัวข้อซ้ำข้ามแพลตฟอร์ม",
       ].join("\n") }],
@@ -169,7 +176,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const codes = (Array.isArray(o.products) ? o.products : []).map((c) => str(c, 60)).filter((c) => products.some((x) => x.code.toLowerCase() === c.toLowerCase()));
       return { date, time: normTime(str(o.time, 8)) || "10:00", title: str(o.title, 120), pillar: str(o.pillar, 60), platforms: [...new Set(plats)], pieces, idea: str(o.idea, 300), trend: str(o.trend, 120), products: [...new Set(codes)],
         photos: parsePhotoRefs((Array.isArray(o.photos) ? o.photos : []).map(String).join(","), photoN).map(photoRef) };
-    }).filter((p): p is PlanPost => !!p).slice(0, MAX_ROWS);
+    }).filter((p): p is PlanPost => !!p).flatMap((p) => {
+      const mine = [...new Set(p.pieces.map((id) => units.get(id)).filter((u): u is PieceUnit => !!u))];
+      return mine.length ? mine.map((u) => ({ ...p, pieces: u.pieces.map((x) => x.id), platforms: u.pieces.map((x) => x.platform) })) : [p];
+    }).slice(0, MAX_ROWS);
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
@@ -225,7 +235,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   await writeAudit(admin, {
     action: "ai_mass_plan", entityType: "creative_content", entityId: null, actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { brand_id: brandId, start, end, skip_days: skipDays, skip_mode: brief.skipMode, freq, pieces: pieceFreqs, share, brand_card: (brief.brandProfile?.length ?? 0) > 0, trends: brief.trends?.map((t) => t.title) ?? [], products: products.map((x) => x.code), platforms: platforms.map((p) => p.code), posts: plan.length, rows: rows.length, calls, model, warnings },
+    metadata: { brand_id: brandId, start, end, skip_days: skipDays, skip_mode: brief.skipMode, freq, pieces: pieceFreqs, share, links, brand_card: (brief.brandProfile?.length ?? 0) > 0, trends: brief.trends?.map((t) => t.title) ?? [], products: products.map((x) => x.code), platforms: platforms.map((p) => p.code), posts: plan.length, rows: rows.length, calls, model, warnings },
   });
   return NextResponse.json({ rows, posts: plan.length, model, warnings, error: null });
 }

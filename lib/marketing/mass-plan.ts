@@ -10,6 +10,7 @@ import { parseTableText, parseDateCell } from "@/lib/paste-table";
 import { captionLimitCheck } from "@/lib/caption-template";
 import { tr } from "@/lib/lang";
 import { PROMO_ROLE_META, type PromoRole } from "@/lib/marketing/promo-picks";
+import { activeLinks, pieceUnits } from "@/lib/marketing/mass-links";
 import { findPiece, matchPiece, minPhotos, pieceName, ratioFits, type PieceAsk, type PieceType } from "@/lib/marketing/mass-pieces";
 
 export type MassPlatform = { code: string; label: string; useCaption: boolean; useHashtags: boolean; note?: string | null };
@@ -196,6 +197,8 @@ export type MassPlanBrief = {
   pieces?: PieceAsk[];
   /** เรื่องเดียวกันลงหลายแพลตฟอร์มได้ (ประหยัดงานถ่าย) · ไม่ระบุ = ได้ */
   share?: boolean;
+  /** ประเภทที่เชื่อมเป็นโพสต์เดียวกัน (lib/marketing/mass-links) — มี = ใช้แทน share: ที่เชื่อม = ใบเดียวกัน ที่เหลือ = คนละเรื่อง */
+  links?: string[][];
   platforms: MassPlatform[]; pillars: string[]; campaign: string;
   specialDays: SpecialDay[];
   /** วันที่ไม่ลงโพสต์ (YYYY-MM-DD ในช่วง) */
@@ -268,6 +271,28 @@ export const briefFreq = (b: MassPlanBrief, code: string): MassFreq => b.freq[co
 
 export const briefSkip = (b: Pick<MassPlanBrief, "skipDays" | "skipMode">): MassSkip => ({ days: new Set(b.skipDays ?? []), mode: b.skipMode ?? "move" });
 
+/** จำนวนรูป/คลิปที่ทีมทำจริง: มีการเชื่อม = นับตรง (กลุ่มละ 1 ชิ้น) · ไม่มี = ช่วงประมาณแบบเดิม */
+export function briefProduction(b: MassPlanBrief, start = b.start, end = b.end): { min: number; max: number } {
+  const asked = b.pieces ?? [];
+  if (!activeLinks(asked, b.links).length) return productionRange(b.platforms.map((p) => briefCount(b, p.code, start, end)), b.share !== false);
+  const n = pieceUnits(asked, b.links).reduce((sum, u) => sum + countForPlan(u.pieces[0].freq, start, end, briefSkip(b)), 0);
+  return { min: n, max: n };
+}
+/** กติกา "เรื่องเดียวกันหลายช่องทาง" ที่บอก AI */
+function shareLines(b: MassPlanBrief, plats: MassPlatform[]): string[] {
+  if (plats.length < 2) return [];
+  const skip = briefSkip(b), asked = b.pieces ?? [], label = (code: string) => b.platforms.find((p) => p.code === code)?.label ?? code;
+  const units = pieceUnits(asked, b.links).filter((u) => u.pieces.length > 1);
+  if (units.length) return [
+    "- โพสต์เดียวกันลงหลายช่องทาง (ทีมทำรูป/คลิปชุดเดียว) ต้องลงครบทุกช่องทางในกลุ่ม เรื่องเดียวกัน วัน-เวลาเดียวกัน:",
+    ...units.map((u) => `  • ${u.pieces.map((x) => `${label(x.platform)} ${x.name}`).join(" + ")} = ${freqLabel(u.pieces[0].freq)} (≈ ${countForPlan(u.pieces[0].freq, b.start, b.end, skip)} เรื่อง)`),
+    "- ชิ้นงานที่ไม่ได้อยู่ในกลุ่มด้านบน = คนละเรื่อง ห้ามใช้หัวข้อหรือไอเดียรูปซ้ำกับชิ้นงานอื่น",
+  ];
+  return [b.share === false
+    ? "- แต่ละแพลตฟอร์มต้องเป็นเรื่องของตัวเอง ห้ามใช้หัวข้อหรือไอเดียรูปซ้ำข้ามแพลตฟอร์ม"
+    : "- เรื่องเดียวกันลงหลายแพลตฟอร์มได้ (ทีมทำรูป/คลิปชุดเดียวใช้หลายที่) · แพลตฟอร์มที่ลงบ่อยกว่าค่อยเสริมเรื่องเฉพาะของตัวเอง"];
+}
+
 /** ประเภทชิ้นงานที่ขอในช่องทางนี้ */
 export const briefPieces = (b: Pick<MassPlanBrief, "pieces">, code: string): PieceAsk[] => (b.pieces ?? []).filter((x) => x.platform === code);
 /** จำนวนโพสต์ของช่องทางนี้ในช่วง = รวมทุกประเภทที่ตั้งไว้ (ไม่ได้ตั้งประเภท = ความถี่ของช่องทาง) */
@@ -293,11 +318,7 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
     ...plats.map((p) => platformAskLine(b, p)),
     ...(plats.some((p) => briefPieces(b, p.code).length) ? ["- ทำให้ครบตามประเภทชิ้นงานที่ขอ · ไอเดียรูป/คลิปต้องเข้ากับประเภท (แบนเนอร์ = ภาพ + ข้อความสั้นบนภาพ · Story = แนวตั้ง ดูจบเร็ว ไม่ต้องมีแคปชั่น)"] : []),
     ...(skip.days.size ? [`วันที่ห้ามลงโพสต์เด็ดขาด (ข้ามไปเลย ห้ามวางโพสต์ในวันเหล่านี้ ให้กระจายในวันที่เหลือแทน): ${[...skip.days].sort().map(thaiDateLabel).join(", ")}`] : []),
-    ...(plats.length > 1
-      ? [b.share === false
-        ? "- แต่ละแพลตฟอร์มต้องเป็นเรื่องของตัวเอง ห้ามใช้หัวข้อหรือไอเดียรูปซ้ำข้ามแพลตฟอร์ม"
-        : "- เรื่องเดียวกันลงหลายแพลตฟอร์มได้ (ทีมทำรูป/คลิปชุดเดียวใช้หลายที่) · แพลตฟอร์มที่ลงบ่อยกว่าค่อยเสริมเรื่องเฉพาะของตัวเอง"]
-      : []),
+    ...shareLines(b, plats),
     `แนวคอนเทนต์ที่ใช้ได้: ${b.pillars.length ? b.pillars.join(", ") : "เลือกเองตามความเหมาะสม"}`,
     `สินค้า/แคมเปญช่วงนี้: ${b.campaign.trim() || (b.products?.length ? "ตามรายการสินค้าด้านล่าง" : "ไม่ระบุ — เน้นสินค้าเด่นของแบรนด์")}`,
   ];
@@ -352,7 +373,7 @@ export function buildMassPlanPrompt(b: MassPlanBrief, only?: MassPlatform[]): st
     "- 1 แถว = 1 โพสต์ ใน 1 แพลตฟอร์ม · วันที่แบบ 3/11/2569 (พ.ศ.) · เวลาแบบ 19:00",
     `- แคปชั่นเขียนในบรรทัดเดียว ถ้าต้องการขึ้นบรรทัดใหม่ให้ใช้ " ${LINE_BREAK_MARK} " คั่น`,
     "- แฮชแท็กคั่นด้วยช่องว่าง · แพลตฟอร์มที่ไม่ใช้แคปชั่นให้เว้นช่องแคปชั่น/แฮชแท็กว่าง แต่ใส่ไอเดียรูป",
-    ...(plats.length > 1 && b.share !== false ? ['- เรื่องเดียวกันที่ลงหลายแพลตฟอร์มในวัน-เวลาเดียวกัน ให้ใช้ "หัวข้อ" เดียวกันเป๊ะ (ระบบจะรวมเป็นโพสต์เดียว)'] : []),
+    ...(plats.length > 1 && (b.share !== false || activeLinks(b.pieces ?? [], b.links).length) ? ['- เรื่องเดียวกันที่ลงหลายแพลตฟอร์มในวัน-เวลาเดียวกัน ให้ใช้ "หัวข้อ" เดียวกันเป๊ะ (ระบบจะรวมเป็นโพสต์เดียว)'] : []),
     ...(b.pieces?.length ? [`- ${PIECE_COLUMN} = ชื่อประเภทตรงตัวจากรายการของช่องทางนั้น: ${plats.map((p) => { const m = briefPieces(b, p.code); return m.length ? `${p.label} [${m.map((x) => x.name).join(" / ")}]` : ""; }).filter(Boolean).join(" · ")}`] : []),
     ...(b.products?.length ? ["- รหัสสินค้า = รหัสจากรายการสินค้าด้านบนที่โพสต์นั้นพูดถึง (หลายตัวคั่นด้วย , · ไม่เกี่ยวกับสินค้าตัวไหน = เว้นว่าง) · ห้ามแต่งรหัสเอง"] : []),
     ...(usesTrends(b) ? ["- เทรนด์ที่ใช้ = ชื่อเทรนด์ (+ ลิงก์ที่มา ถ้ามี) · ใส่เฉพาะโพสต์ที่ใช้เทรนด์จริง ที่เหลือเว้นว่าง"] : []),
@@ -538,7 +559,7 @@ export type GroupContext = {
   /** รูปในแผ่นรวมรูป (ลำดับ = R01…) — ใช้แจกรูปตามคอลัมน์ "รูปที่ใช้" */
   photos?: MassPhoto[];
   /** ประเภทชิ้นงานที่ใช้ได้ + ที่ขอในแผนนี้ — ไม่ส่ง = ไม่แยกประเภท */
-  pieces?: { types: PieceType[]; asked: Pick<PieceAsk, "id" | "platform">[] };
+  pieces?: { types: PieceType[]; asked: Pick<PieceAsk, "id" | "platform">[]; /** กลุ่มที่เชื่อม (activeLinks) */ links?: string[][] };
   /** สินค้าที่เลือกไว้ — ใช้จับรหัสในคอลัมน์ "รหัสสินค้า" */
   products?: Pick<MassProduct, "id" | "code">[];
 };
@@ -562,6 +583,9 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
   const byKey = new Map<string, MassPost>();
   const seen = new Set<string>();
   const label = (code: string) => ctx.platforms.find((p) => p.code === code)?.label ?? code;
+  // มีการเชื่อม = 1 ใบ มีได้หน่วยเดียว (กลุ่มที่เชื่อม หรือประเภทเดี่ยว) แม้ AI ใช้หัวข้อซ้ำ
+  const links = ctx.pieces?.links ?? [], unitAt = new Map<string, string>();
+  const unitOf = (id: string) => links.find((g) => g.includes(id))?.[0] ?? id;
 
   for (const r of rows) {
     const date = parseDateCell(r.date);
@@ -580,6 +604,15 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
     if (piece && code && byKey.get(key)?.captions.some((c) => c.platform === code && c.piece !== piece.id)) {
       title = `${title} · ${piece.name}`;
       key = `${date}|${time}|${normTitle(title)}`;
+    }
+    if (piece && links.length) {
+      const unit = unitOf(piece.id), lead = findPiece(ctx.pieces!.types, unit) ?? piece, base = title;
+      for (const tail of [lead.name, `${label(lead.platform)} ${lead.name}`]) {
+        if (!unitAt.has(key) || unitAt.get(key) === unit) break;
+        title = `${base} · ${tail}`;
+        key = `${date}|${time}|${normTitle(title)}${piece.kind === "story" ? "|story" : ""}`;
+      }
+      unitAt.set(key, unit);
     }
     let post = byKey.get(key);
     if (!post) {
@@ -621,8 +654,49 @@ export function groupMassPlan(rows: MassRawRow[], ctx: GroupContext): { posts: M
     post.captions.push({ platform: code, caption, hashtags, idea: r.idea.trim(), ...(piece ? { piece: piece.id } : {}) });
   }
 
-  const posts = [...byKey.values()].map((p) => checkPost(p, ctx)).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`) || a.title.localeCompare(b.title, "th"));
+  const cards = links.reduce((list, g) => completeLinked(list, g, ctx, label), [...byKey.values()]);
+  const posts = cards.map((p) => checkPost(p, ctx)).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`) || a.title.localeCompare(b.title, "th"));
   return { posts, errors };
+}
+
+/**
+ * ใบของกลุ่มที่เชื่อมกันต้องมีครบทุกช่องทาง แม้ AI ตอบไม่ครบ:
+ *   1) วันเดียวกันแต่แยกใบ (หัวข้อ/เวลาไม่ตรง) → รวมเป็นใบเดียว เฉพาะที่จับคู่ได้ชัด
+ *   2) ช่องทางที่ไม่มีแถวเลย → เติมให้แบบยังไม่มีแคปชั่น · มีแถวของช่องทางนั้นค้างอยู่ใบอื่น = เตือน ไม่เดา
+ */
+function completeLinked(cards: MassPost[], group: string[], ctx: GroupContext, label: (code: string) => string): MassPost[] {
+  const has = (p: MassPost, id: string) => p.captions.some((c) => c.piece === id);
+  const partial = (list: MassPost[]) => list.filter((p) => group.some((id) => has(p, id)) && !group.every((id) => has(p, id)));
+  const gone = new Set<MassPost>();
+  const apart = (a: MassPost, b: MassPost) => !a.captions.some((c) => b.captions.some((d) => d.platform === c.platform));
+  const join = (a: MassPost, b: MassPost) => {
+    a.captions.push(...b.captions); a.lines.push(...b.lines);
+    a.rowIssues.push(...b.rowIssues.filter((i) => !a.rowIssues.some((j) => j.text === i.text)));
+    a.productIds = [...new Set([...a.productIds, ...b.productIds])];
+    const extra = (b.photos ?? []).filter((x) => !(a.photos ?? []).some((y) => y.key === x.key));
+    if (extra.length) a.photos = [...(a.photos ?? []), ...extra];
+    a.trend ||= b.trend; a.pillarId ??= b.pillarId; gone.add(b);
+  };
+  const todo = partial(cards);
+  for (const a of todo) for (const b of todo)
+    if (a !== b && !gone.has(a) && !gone.has(b) && a.date === b.date && normTitle(a.title) === normTitle(b.title) && apart(a, b)) join(a, b);
+  for (const date of new Set(todo.map((p) => p.date))) {
+    const day = partial(todo).filter((p) => p.date === date && !gone.has(p));
+    if (day.length > 1 && day.every((a, i) => day.slice(i + 1).every((b) => apart(a, b)))) day.slice(1).forEach((b) => join(day[0], b));
+  }
+  const left = partial(todo).filter((p) => !gone.has(p));
+  const lone = new Set(group.filter((id) => left.some((p) => has(p, id))));
+  for (const p of left) for (const id of group.filter((x) => !has(p, x))) {
+    const x = findPiece(ctx.pieces!.types, id);
+    if (!x) continue;
+    const name = label(x.platform);
+    if (lone.has(id)) { p.rowIssues.push({ level: "warn", text: tr(`เชื่อมไว้กับ ${name} แต่ AI วางคนละวัน — ตรวจก่อนลง`, `Linked with ${name}, but the AI put it on another day — please check`) }); continue; }
+    p.captions.push({ platform: x.platform, caption: "", hashtags: "", idea: p.captions[0]?.idea ?? "", piece: id });
+    p.rowIssues.push(x.kind === "story"
+      ? { level: "info", text: tr(`เติม ${name} ให้ตามที่เชื่อมไว้`, `Added ${name} because it is linked`) }
+      : { level: "warn", text: tr(`เติม ${name} ให้ตามที่เชื่อมไว้ — ยังไม่มีแคปชั่น`, `Added ${name} because it is linked — no caption yet`) });
+  }
+  return cards.filter((p) => !gone.has(p));
 }
 
 /**

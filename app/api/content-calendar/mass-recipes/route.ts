@@ -14,7 +14,7 @@ export const revalidate = 0;
 
 const CFG: UiConfigListCfg<MassRecipe> = {
   ...RECIPE_RULES, key: MASS_RECIPES_KEY, entityType: "content_mass_recipe", normalize: normalizeRecipes,
-  strip: (x) => ({ name: x.name, name_en: x.name_en ?? null, share: x.share, pieces: Object.entries(x.pieces).map(([k, f]) => `${k}:${f.n}/${f.unit}`).join(", ") }),
+  strip: (x) => ({ name: x.name, name_en: x.name_en ?? null, share: x.share, links: (x.links ?? []).map((g) => g.join(" + ")).join(", "), pieces: Object.entries(x.pieces).map(([k, f]) => `${k}:${f.n}/${f.unit}`).join(", ") }),
 };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {

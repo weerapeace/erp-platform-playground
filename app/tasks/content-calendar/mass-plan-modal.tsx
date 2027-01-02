@@ -34,13 +34,14 @@ import { todayBangkok } from "@/lib/date";
 import { parseImportFile } from "@/lib/import";
 import { dateKeyOf } from "@/lib/marketing/content-plan";
 import {
-  addDaysKey, briefFromCaptions, buildMassPlanPrompt, briefCount, checkPost, countForPlan, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, photosReady, ratioIssues, recurringPost, matchPlatform, moveOffSkipDays, openDays,
-  freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, productionRange, rowsFromGrid, specialDaysBetween,
+  addDaysKey, briefFromCaptions, buildMassPlanPrompt, briefCount, briefProduction, checkPost, countForPlan, daysInRange, freqFromMonthly, freqHint, freqHintTextEn, freqOverHint, groupMassPlan, photosReady, ratioIssues, recurringPost, matchPlatform, moveOffSkipDays, openDays,
+  freqLabel, monthRange, monthlyFromFreq, normTime, normalizeHashtagText, parseMassPlanText, platformRule, postLevel, rowsFromGrid, specialDaysBetween,
   activeTrends, massPostBrief, trendSlotPosts, newProductSlotPosts, NEW_SLOT_MAX, photoRef, selectableTrends, thaiDateLabel, toMassTrend, trendInRange, trendLabel, weekdayOf,
   MASS_AI_MAX_ROWS, MASS_CONTEXT_SOURCES, type MassContextSource, MASS_MAX_POSTS, MASS_MAX_PRODUCTS, MASS_MAX_TRENDS,
   type MassProduct, type TrendRowLike,
   type MassFreq, type MassIssue, type MassPhoto, type MassPlanBrief, type MassPlatform, type MassPost, type MassRawRow, type MassSkipMode,
 } from "@/lib/marketing/mass-plan";
+import { activeLinks, pieceUnits, undoPlan, type PlanPieces } from "@/lib/marketing/mass-links";
 import { activePieces, askedPieces, findPiece, pieceForRule, pieceFormat, pieceName, piecePostType, type MassRecipe } from "@/lib/marketing/mass-pieces";
 import { readDraftData, type MassDraftData } from "@/lib/marketing/mass-drafts";
 import { PROMO_ROLES, PROMO_ROLE_META, type PromoRole } from "@/lib/marketing/promo-picks";
@@ -163,6 +164,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const [end, setEnd] = useState(() => initRange().end);
   // จำนวนต่อประเภทชิ้นงาน (id → ความถี่) เริ่มว่าง — ช่องทางที่ลง = ช่องทางที่มีอย่างน้อย 1 ประเภท
   const [pieces, setPieces] = useState<Record<string, MassFreq>>({});
+  const [links, setLinks] = useState<string[][]>([]);   // ประเภทที่เชื่อมเป็นโพสต์เดียวกัน (ข้ามช่องทาง)
   const [share, setShare] = useState(true);
   const [remember, setRemember] = useState(false);
   const [saved, setSaved] = useState<Record<string, number>>({});   // เป้ารายเดือนที่จำไว้ของแบรนด์ { platform: ครั้ง/เดือน }
@@ -293,6 +295,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     useCaption: pset?.[p.value]?.use_caption !== false, useHashtags: pset?.[p.value]?.use_hashtags !== false, note: pset?.[p.value]?.note ?? null,
   })), [platforms, pset]);
   const asked = useMemo(() => askedPieces(pieceTypes, pieces).filter((x) => massPlatforms.some((p) => p.code === x.platform)), [pieceTypes, pieces, massPlatforms]);
+  const linked = useMemo(() => activeLinks(asked, links), [asked, links]);
   const chosen = useMemo(() => massPlatforms.filter((p) => asked.some((x) => x.platform === p.code)), [massPlatforms, asked]);
   const savedFreq = useMemo(() => Object.fromEntries(Object.entries(saved)
     .filter(([c]) => massPlatforms.some((p) => p.code === c)).map(([c, m]) => [c, freqFromMonthly(m)])) as Record<string, MassFreq>, [saved, massPlatforms]);
@@ -310,11 +313,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     return mine.every((f) => f.unit === mine[0].unit) ? { unit: mine[0].unit, n: mine.reduce((n, f) => n + f.n, 0) } : { unit: "month", n: mine.reduce((n, f) => n + monthlyFromFreq(f), 0) };
   };
   /** เปลี่ยนชุดชิ้นงานทั้งชุด — ย้อนได้ */
-  const replacePieces = (next: Record<string, MassFreq>, msg: string) => {
-    const before = pieces;
-    setPieces(next);
-    if (Object.keys(before).length) toastApi.undo(msg, () => setPieces(before));
+  const planRef = useRef<PlanPieces>({ freq: pieces, links }); planRef.current = { freq: pieces, links };
+  const setPlan = (next: PlanPieces, undo?: string) => {
+    const before = { freq: pieces, links };
+    setPieces(next.freq); setLinks(next.links);
+    if (undo) toastApi.undo(undo, () => { const back = undoPlan(planRef.current, before, next); setPieces(back.freq); setLinks(back.links); });
   };
+  const replacePieces = (next: Record<string, MassFreq>, msg: string, nextLinks: string[][] = []) => setPlan({ freq: next, links: nextLinks }, Object.keys(pieces).length ? msg : undefined);
   // ค่าที่จำไว้ของแบรนด์เป็นตัวเลขต่อช่องทาง → ลงที่ประเภทแรกของช่องทางนั้น แล้วค่อยแบ่งเอง
   const applyPreset = () => {
     if (!preset) return;
@@ -322,7 +327,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     for (const code of preset.codes) { const x = activePieces(pieceTypes).find((y) => y.platform === code); if (x) next[x.id] = savedFreq[code] ?? freqHint(code).def; }
     replacePieces(next, t("ใส่ค่าของแบรนด์แล้ว", "Brand set applied"));
   };
-  const applyRecipe = (r: MassRecipe) => { setShare(r.share); replacePieces(r.pieces, t(`ใช้สูตร "${r.name}" แล้ว`, `Applied "${r.name}"`)); };
+  const applyRecipe = (r: MassRecipe) => { setShare(r.share); replacePieces(r.pieces, t(`ใช้สูตร "${r.name}" แล้ว`, `Applied "${r.name}"`), r.links); };
   const labelOf = (code: string) => massPlatforms.find((p) => p.code === code)?.label ?? code;
   const brandName = brands.find((b) => b.id === brandId)?.name ?? "";
   const recTimesText = useMemo(() => [1, 2, 3, 4, 5, 6, 0]
@@ -413,7 +418,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const ctxKey = `${brandId}|${start < today ? today : start}|${end}|${MASS_CONTEXT_SOURCES.filter((s0) => srcSel.has(s0)).join(",")}`;
   const ctxReady = ctxData?.key === ctxKey;
   const brief: MassPlanBrief = {
-    brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), pieces: asked, share, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
+    brandName, start, end, freq: Object.fromEntries(chosen.map((p) => [p.code, freqOf(p.code)])), pieces: asked, share, links: linked, platforms: chosen, pillars: pillars.filter((p) => selPillars.has(p.name)).map((p) => p.name),
     campaign, specialDays, skipDays: [...skipDays], skipMode, recommendedTimes: recTimesText, tone: resolvePrompt(capCfg, brandId || null), extra,
     brandProfile: brandProfileLines(card?.profile, { highlights: card?.highlights }),
     trends: chosenTrends.map(toMassTrend),
@@ -428,7 +433,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const platCount = (code: string) => (planOk ? briefCount(brief, code, planStart, end) : 0);
   const planCounts = chosen.map((p) => platCount(p.code));
   const planTotal = planCounts.reduce((a, b) => a + b, 0);
-  const production = productionRange(planCounts, share);
+  const production = planOk ? briefProduction(brief, planStart, end) : { min: 0, max: 0 };
+  const units = pieceUnits(asked, links).map((u) => ({ id: u.id, kind: u.pieces[0].kind, platforms: u.pieces.map((x) => x.platform), count: pieceCount(u.pieces[0].freq) }));
 
   /** ติ๊ก "จำชุดนี้" → แทนที่เป้ารายเดือนทั่วไปของแบรนด์ (ทำเบื้องหลังตอนกดไปขั้นถัดไป · ไม่ขวางการร่าง) */
   const rememberIfAsked = () => {
@@ -512,7 +518,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const existing = useMemo(() => items
     .filter((c) => c.brand_id === brandId && !c.is_template && c.status !== "cancelled" && c.scheduled_at)
     .map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] })), [items, brandId]);
-  const checkCtx = useMemo(() => ({ platforms: massPlatforms, todayKey: today, existing, skipDays, pieces: { types: activePieces(pieceTypes), asked } }), [massPlatforms, today, existing, skipDays, pieceTypes, asked]);
+  const checkCtx = useMemo(() => ({ platforms: massPlatforms, todayKey: today, existing, skipDays, pieces: { types: activePieces(pieceTypes), asked, links: linked } }), [massPlatforms, today, existing, skipDays, pieceTypes, asked, linked]);
 
   /** แถวดิบ → เติมแฮชแท็กเริ่มต้นของแบรนด์/แพลตฟอร์ม (แบบเดียวกับสร้างคอนเทนต์ใหม่) → รวมเป็นโพสต์ + ตรวจ → หน้าตรวจ */
   const review = (rows: MassRawRow[]) => {
@@ -571,7 +577,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     setAiBusy(true); setSetupErr(null);
     try {
       const r = await aiMassPlan({
-        brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, pieces: Object.fromEntries(asked.map((x) => [x.id, x.freq])), share, platforms: chosen.map((p) => p.code),
+        brand_id: brandId, start: start < today ? today : start, end, skip_days: brief.skipDays, skip_mode: skipMode, freq: brief.freq, pieces: Object.fromEntries(asked.map((x) => [x.id, x.freq])), share, links: linked, platforms: chosen.map((p) => p.code),
         sources: [...srcSel], photo_keys: sheetPhotos.map((p) => p.key), product_ids: products.map((x) => x.id), product_roles: Object.fromEntries(products.flatMap((x) => (x.role ? [[x.id, x.role]] : []))), trend_ids: chosenTrends.map((x) => x.id as string),
         pillars: brief.pillars, campaign, extra, tone: brief.tone, recommended_times: recTimesText,
       });
@@ -700,13 +706,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const finished = step === "done" && !posts.length && !!result?.created;
   const snap = useMemo(() => {
     const data: MassDraftData = {
-      v: 1, step: draftStep, start, end, pieces, share, skip: [...skipSel].sort(), skipMode, recurOff: [...recurOff], pillars: [...selPillars], campaign, extra,
+      v: 1, step: draftStep, start, end, pieces, share, links, skip: [...skipSel].sort(), skipMode, recurOff: [...recurOff], pillars: [...selPillars], campaign, extra,
       products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors,
     };
     const live = posts.filter((p) => !p.blocked);
     return { name: draftTitle.trim() || autoName, brand_id: brandId || null, data, post_count: live.length, ready_count: live.filter((p) => photosReady(p, pieceTypes)).length, status: finished ? "done" as const : "open" as const };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftStep, start, end, pieces, share, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
+  }, [draftStep, start, end, pieces, share, links, skipSel, skipMode, recurOff, selPillars, campaign, extra, products, trendSlots, newSlots, paste, sheetPhotos, posts, rowErrors, draftTitle, autoName, brandId, finished]);
   const draft = useMassDraft(snap, posts.length > 0);
   useEffect(() => { if (open) listMassDrafts().then((l) => setOpenDrafts(l.filter((r) => !r.deleted_at && r.status === "open").length)).catch(() => {}); }, [open, draftsOpen, draft.id]);
   const openDraft = async (id: string) => {
@@ -716,7 +722,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       if (!d) throw new Error(t("ดราฟต์นี้อ่านไม่ได้", "This draft can't be read"));
       const b = full.brand_id && brands.some((x) => x.id === full.brand_id) ? full.brand_id : brandId;
       const had = items.filter((c) => c.brand_id === b && !c.is_template && c.status !== "cancelled" && c.scheduled_at).map((c) => ({ date: dateKeyOf(c.scheduled_at), title: c.title, platforms: c.platforms ?? [] }));
-      setBrandId(b); setStart(d.start); setEnd(d.end); setPieces(d.pieces); setShare(d.share); setSkipSel(new Set(d.skip)); setSkipMode(d.skipMode); setRecurOff(new Set(d.recurOff));
+      setBrandId(b); setStart(d.start); setEnd(d.end); setPieces(d.pieces); setShare(d.share); setLinks(d.links); setSkipSel(new Set(d.skip)); setSkipMode(d.skipMode); setRecurOff(new Set(d.recurOff));
       setSelPillars(new Set(d.pillars)); setCampaign(d.campaign); setExtra(d.extra); setProducts(d.products); setTrendSlots(d.trendSlots); setNewSlots(d.newSlots); setPaste(d.paste); setSheetPhotos(d.sheetPhotos); setRowErrors(d.rowErrors);
       setPosts(d.posts.map((p) => checkPost(p, { ...checkCtx, existing: had, skipDays: new Set(d.skip) })));   // ตรวจวันชน/วันผ่านใหม่กับปฏิทินวันนี้
       setDraftTitle(full.name); setResult(null); setBatch([]); setAiNote(null); setDraftErr(null); setSetupErr(null); setPhotoErr(null);
@@ -984,14 +990,13 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   {chosen.length > 0 && <button type="button" onClick={() => replacePieces({}, t("ล้างจำนวนแล้ว", "Counts cleared"))} className="h-7 px-2.5 text-xs text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ล้าง", "Clear")}</button>}
                 </div>
               </div>
-              <div className="mb-1.5"><MassRecipeBar pieces={pieces} share={share} onApply={applyRecipe} canEdit={canPieces} /></div>
-              <MassPiecePicker plats={massPlatforms} freq={pieces} countOf={pieceCount} canEdit={canPieces}
-                onFreq={(id, f) => setPieces((all) => { const n = { ...all }; if (f) n[id] = f; else delete n[id]; return n; })}
+              <div className="mb-1.5"><MassRecipeBar pieces={pieces} links={links} share={share} onApply={applyRecipe} canEdit={canPieces} /></div>
+              <MassPiecePicker plats={massPlatforms} plan={{ freq: pieces, links }} onPlan={setPlan} countOf={pieceCount} canEdit={canPieces}
                 noteOf={(code) => { const th = freqHint(code).text; if (!th) return null; const h = t(th, freqHintTextEn(th)); const warn = chosen.some((p) => p.code === code) && freqOverHint(code, freqOf(code)); return { warn, text: warn ? t(`รวมเกินช่วงทั่วไป (${h})`, `Above typical (${h})`) : `${t("ทั่วไป", "typical")} ${h}` }; }} />
               {chosen.length > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                   <span>{t(`${chosen.length} ช่องทาง`, `${chosen.length} channels`)}</span>
-                  <span>{t(`รวม ≈ ${planTotal} ชิ้น`, `≈ ${planTotal} pieces`)}</span>
+                  <span>{t(`ลงรวม ≈ ${planTotal} ครั้ง`, `≈ ${planTotal} posts in total`)}</span>
                   <span className="font-medium text-slate-800"><Icon name="camera" /> {t(`ทีมต้องทำรูป/คลิปจริง ≈ ${production.min === production.max ? production.max : `${production.min}–${production.max}`} ชิ้น`, `Team makes ≈ ${production.min === production.max ? production.max : `${production.min}–${production.max}`} visuals`)}</span>
                 </div>
               ) : (
@@ -1000,7 +1005,8 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               {planTotal > MASS_AI_MAX_ROWS && (
                 <div className="mt-1 text-xs text-amber-700"><Icon name="warning" /> {t(`รวมเกิน ${MASS_AI_MAX_ROWS} — ปุ่ม AI ในระบบร่างครั้งเดียวไม่ไหว ลดความถี่/ช่วงวัน หรือใช้ปุ่มขอ prompt (ลงปฏิทินได้ครั้งละไม่เกิน ${MASS_MAX_POSTS} โพสต์)`, `Over ${MASS_AI_MAX_ROWS} — too many for the in-system AI`)}</div>
               )}
-              {chosen.length > 1 && (
+              {linked.length > 0 && <div className="mt-2 text-xs text-slate-600"><Icon value="i:link" /> {t("ที่เชื่อมไว้ = โพสต์เดียวกัน · ที่ไม่ได้เชื่อม = คนละเรื่อง", "Linked = the same post · not linked = different stories")}</div>}
+              {chosen.length > 1 && !linked.length && (
                 <label className="mt-2 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
                   <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="h-4 w-4 accent-violet-600" />
                   {t("เรื่องเดียวกันลงหลายช่องทางได้ (ประหยัดงานถ่าย)", "Same story can go to several platforms (less shooting)")}
@@ -1170,7 +1176,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
             {setupErr && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{setupErr}</div>}
           </div>
           <div ref={overviewRef} className="min-w-0 scroll-mt-2 lg:sticky lg:top-0 lg:self-start">
-            <MassPlanOverview start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip}
+            <MassPlanOverview units={units} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip}
               plats={chosen.map((p) => ({ code: p.code, label: p.label, count: platCount(p.code) }))}
               existingDates={existing.map((x) => x.date).filter((d): d is string => !!d)} specialDays={specialDays} production={production} />
           </div>

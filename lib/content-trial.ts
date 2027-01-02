@@ -13,7 +13,7 @@ import { sanitizeStorySettings } from "@/lib/social-publish/story-overlay";
 import { normalizeDraftSettings } from "@/lib/caption-draft";
 import { captionOptionsFormat } from "@/lib/ai-caption-prompt";
 import { isRealDate } from "@/lib/marketing/mass-plan";
-import { PIECE_TYPE_RULES, RECIPE_RULES, askedPieces, cleanPieceFreqs, normalizePieceTypes, normalizeRecipes, type MassRecipe, type PieceType } from "@/lib/marketing/mass-pieces";
+import { PIECE_TYPE_RULES, RECIPE_RULES, askedPieces, cleanLinks, cleanPieceFreqs, normalizePieceTypes, normalizeRecipes, type MassRecipe, type PieceType } from "@/lib/marketing/mass-pieces";
 import { applyDraftAction, listDrafts, type MassDraftFull } from "@/lib/marketing/mass-drafts";
 import { applyUiListAction } from "@/lib/ui-config-list";
 import { applyOverrides, type PromoRole } from "@/lib/marketing/promo-picks";
@@ -466,7 +466,7 @@ class Handler {
   private async aiPlan(body: Row): Promise<TrialAnswer> {
     const ids = strs(body.product_ids).slice(0, 30);
     const rows = ids.length ? arr((await this.deps.get(`/api/pickers/parent-skus?ids=${ids.join(",")}&limit=100`))?.data) as Row[] : [];
-    const r = sampleMassRows(body, { productCodes: rows.map((x) => str(x.code)).filter(Boolean), photos: strs(body.photo_keys).length, pieces: askedPieces(this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES)), cleanPieceFreqs(body.pieces)) });
+    const r = sampleMassRows(body, { productCodes: rows.map((x) => str(x.code)).filter(Boolean), photos: strs(body.photo_keys).length, pieces: askedPieces(this.st.pieceTypes ?? normalizePieceTypes(await this.realList(PIECES)), cleanPieceFreqs(body.pieces)), links: cleanLinks(body.links) });
     if ("error" in r) return { status: 400, body: { error: r.error } };
     return ok({ rows: r.rows, posts: r.posts, model: this.t("ตัวอย่างจากระบบ ฿0", "System sample ฿0"), warnings: r.warnings });
   }
