@@ -17,6 +17,8 @@ export type SlotPlan = {
   id: string; unit: string; date: string;
   pick: string | null; title: string; note: string;
   images: string[]; links: RefLink[]; products: IdeaProduct[];
+  /** ทีมลากมาวางวันนี้เอง → ร่างจริงต้องลงวันนี้ แม้ยังไม่ได้เลือกเรื่อง */
+  moved?: boolean;
 };
 export type MassIdeas = { ideas: DayIdea[]; slots: SlotPlan[] };
 export const NO_IDEAS: MassIdeas = { ideas: [], slots: [] };
@@ -36,7 +38,7 @@ export type SlotUnit = { id: string; ids: string[]; count: number; kind?: string
 export type DaySlot = { key: string; unit: string; date: string; plan: SlotPlan | null };
 
 /** ช่องนี้มีอะไรที่ทีมใส่ไว้ไหม */
-export const slotFilled = (p: SlotPlan | null | undefined): boolean => !!p && (!!p.pick || !!p.title.trim() || !!p.note.trim() || p.images.length > 0 || p.links.length > 0 || p.products.length > 0);
+export const slotFilled = (p: SlotPlan | null | undefined): boolean => !!p && (!!p.moved || !!p.pick || !!p.title.trim() || !!p.note.trim() || p.images.length > 0 || p.links.length > 0 || p.products.length > 0);
 /** ช่องนี้รู้แล้วว่าจะทำเรื่องอะไร (เครื่องหมายถูกในปฏิทิน) */
 export const slotDone = (p: SlotPlan | null | undefined): boolean => !!p && (!!p.pick || !!p.title.trim() || !!p.note.trim());
 
@@ -109,6 +111,16 @@ export function patchSlot(m: MassIdeas, s: Pick<DaySlot, "key" | "unit" | "date"
   const has = m.slots.some((p) => p.id === s.key);
   return { ...m, slots: has ? m.slots.map((p) => (p.id === s.key ? { ...p, ...patch } : p)) : [...m.slots, { ...blank(s), ...patch }] };
 }
+/**
+ * ลากโพสต์ไปวันอื่น · ตรึงโพสต์อื่นไว้วันเดิมทั้งหมดด้วย ไม่งั้นพอย้ายใบเดียว ระบบกระจายใหม่แล้วใบอื่นขยับตาม
+ * slots = ที่เห็นบนจอตอนนี้ · undo = เรียกซ้ำด้วยวันเดิม + moved เดิม
+ */
+export function moveSlot(m: MassIdeas, slots: DaySlot[], key: string, date: string, moved = true): MassIdeas {
+  let next = m;
+  for (const s of slots) if (!next.slots.some((p) => p.id === s.key)) next = patchSlot(next, s, {});
+  const s = slots.find((x) => x.key === key);
+  return s ? patchSlot(next, s, { date, moved }) : next;
+}
 export const ideaOf = (m: MassIdeas, id: string | null | undefined): DayIdea | null => (id ? m.ideas.find((x) => x.id === id) ?? null : null);
 /** กดเลือกไอเดีย · กดอันเดิมซ้ำ = เลิกเลือก · หัวข้อเปลี่ยนตามไอเดีย เว้นแต่ทีมพิมพ์หัวข้อเองไว้ */
 export function pickIdea(m: MassIdeas, s: Pick<DaySlot, "key" | "unit" | "date">, ideaId: string): MassIdeas {
@@ -162,7 +174,7 @@ export function cleanIdeas(raw: unknown): MassIdeas {
   const ids = new Set(ideas.map((x) => x.id)), seen = new Set<string>();
   const slots = list(o.slots).map((x): SlotPlan => ({
     id: txt(x.id, 120), unit: txt(x.unit, 80), date: txt(x.date, 10), pick: ids.has(String(x.pick)) ? String(x.pick) : null,
-    title: typeof x.title === "string" ? x.title.slice(0, 120) : "", note: typeof x.note === "string" ? x.note.slice(0, 2000) : "", ...cleanRefs(x.images, x.links), products: cleanProducts(x.products),
+    title: typeof x.title === "string" ? x.title.slice(0, 120) : "", note: typeof x.note === "string" ? x.note.slice(0, 2000) : "", ...cleanRefs(x.images, x.links), products: cleanProducts(x.products), ...(x.moved === true ? { moved: true } : {}),
   })).filter((x) => { if (!x.id || !x.unit || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || seen.has(x.id)) return false; seen.add(x.id); return true; });
   return { ideas, slots };
 }
@@ -258,7 +270,7 @@ export function applyFixed<T extends { date: string; title: string; pieces: stri
 }
 /** หน้าตรวจ: ผูกไอเดีย/รูปอ้างอิง/สินค้าเข้าใบที่ตรงกัน · AI ข้างนอกไม่ได้เขียนให้ = เพิ่มใบที่ยังไม่มีแคปชั่น พร้อมเตือน */
 export function attachFixed(posts: MassPost[], fixed: FixedPost[], o: { platformOf: (piece: string) => string | null; isStory: (piece: string) => boolean; time: string }): MassPost[] {
-  const got = matchFixed(posts, fixed, (p) => p.captions.map((c) => c.piece ?? ""), (p, f) => p.date === f.date || (!!f.title && norm(p.title.replace(/ · Story$/, "")) === norm(f.title)) || (!!f.title && norm(p.title) === norm(f.title)));
+  const got = matchFixed(posts, fixed, (p) => p.captions.map((c) => c.piece ?? ""), (p, f) => p.date === f.date || (!f.title && !f.idea) || (!!f.title && norm(p.title.replace(/ · Story$/, "")) === norm(f.title)) || (!!f.title && norm(p.title) === norm(f.title)));
   const byPost = new Map([...got].map(([f, p]) => [p, f]));
   const extra = (p: MassPost, f: FixedPost): MassPost => ({
     ...p, date: f.date, captions: f.idea ? p.captions.map((c) => (norm(c.idea) === norm(f.idea) ? { ...c, idea: "" } : c)) : p.captions, productIds: [...new Set([...f.products.map((x) => x.id), ...p.productIds])],

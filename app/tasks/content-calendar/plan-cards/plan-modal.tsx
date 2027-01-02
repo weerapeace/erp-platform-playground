@@ -38,11 +38,14 @@ import { noteToHtml, isEmptyNote } from "@/lib/rich-note";
 import { useUserPref } from "@/lib/use-user-pref";
 import { MAX_PLAN_REF_IMAGES, refNotesFor } from "@/lib/content-plan-refs";
 import { autoPlanTitle, fallbackPlanTitle, matchPreset, type PlanPreset } from "@/lib/content-plan-presets";
-import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, newInParentIds, type RecommendedTimes, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
+import { createContent, updateContent, listContentAttachments, getRecommendedTimes, suggestPostSlot, newInParentIds, type RecommendedTimes, type BrandOption, type ContentItem, type ContentProduct } from "../../data";
 import { JOB_TYPE_NEW_IN, findJobType, jobTypeName } from "@/lib/content-job-types";
 import { JOB_TOP, JobTypePicker, JobTypeTag, ManageJobTypesModal, useJobTypes, useJobUsage } from "./job-types";
 import { PostSlotField } from "../../content/post-slot-row";
 import { RefBox } from "../../content/ref-box";
+import { RealMediaBox } from "../../content/real-media-box";
+import { saveRealMedia } from "../../content/save-real-media";
+import { diffMedia, mediaFromAttachments, type RealMedia } from "@/lib/content-real-media";
 import { AutoTitle } from "../../content/auto-title";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
@@ -130,6 +133,24 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     setF(v); setOrig(v); setTitleAuto(!item); presetInit.current = false; userPicked.current = false;
   }, [open, item, blank]);
 
+  // 🖼 รูปจริงที่จะโพสต์ = ไฟล์แนบของโพสต์ · แผนเดิมโหลดมาก่อน (mediaOrig null = ยังไม่รู้ของเดิม → ไม่แตะตอนบันทึก)
+  const [media, setMedia] = useState<RealMedia[]>([]);
+  const [mediaOrig, setMediaOrig] = useState<RealMedia[] | null>([]);
+  const [mediaErr, setMediaErr] = useState<string | null>(null);
+  const [mediaTry, setMediaTry] = useState(0);
+  const itemRef = useRef(item); itemRef.current = item;
+  useEffect(() => {
+    if (!open) return;
+    const it = itemRef.current;
+    setMedia([]); setMediaErr(null); setMediaOrig(it ? null : []);
+    if (!it) return;
+    let alive = true;
+    listContentAttachments(it.id).then((a) => { if (!alive) return; const m = mediaFromAttachments(a, it.platform_images?._order); setMedia(m); setMediaOrig(m); })
+      .catch((e) => { if (alive) setMediaErr((e as Error).message); });
+    return () => { alive = false; };
+  }, [open, item?.id, mediaTry]);
+  const mediaDirty = !!mediaOrig && diffMedia(mediaOrig, media).changed;
+
   const applyPreset = (p: PlanPreset, base: Form): Form => ({ ...base, post_types: p.post_types, platforms: p.platforms.filter((x) => enabled.includes(x)), ...(p.job_type ? { jobType: p.job_type } : {}) });
 
   // เลือกชุดตอนเปิด: แก้ = ชุดที่ตรงกับค่าจริง (ไม่ตรง = กำหนดเอง) · เพิ่มใหม่ = ชุดที่ใช้ล่าสุด (ไม่นับเป็น "ยังไม่ได้บันทึก")
@@ -158,7 +179,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   };
 
   const dirtyKeys = (a: Form) => (titleAuto && !item ? { ...a, title: "" } : a);   // ชื่ออัตโนมัติคำนวณจากช่องอื่น ไม่นับแยก
-  const dirty = JSON.stringify(dirtyKeys(f)) !== JSON.stringify(dirtyKeys(orig));
+  const dirty = JSON.stringify(dirtyKeys(f)) !== JSON.stringify(dirtyKeys(orig)) || mediaDirty;
   const upd = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); };
 
   // ✏️ ชื่อแผนอัตโนมัติ = ประเภทงาน + สินค้า (แบบ A: ตัวแรก + อีก N รุ่น) — ชุดประเภท+ช่องทางไม่เอามาตั้งชื่อ (เจ้าของสั่ง 2026-12-15)
@@ -250,8 +271,13 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     if (notifyOn && f.assignee && f.assignee.id !== orig.assignee?.id) body.notify_assignees = true;
     else if (!item && !f.assignee) delete body.assignee_ids;
     try {
-      if (item) { await updateContent(item.id, body); onSaved({ id: item.id, real: asReal, created: false }); }
-      else { const r = await createContent(body); onSaved({ id: r.id, real: asReal, created: true }); }
+      const id = item ? item.id : (await createContent(body)).id;
+      if (item) await updateContent(item.id, body);
+      if (mediaDirty) {
+        try { await saveRealMedia(id, mediaOrig ?? [], media, item?.platform_images); }
+        catch (e) { toast.error(t("บันทึกแผนแล้ว แต่ใส่รูปจริงไม่ครบ — เปิดแผนนี้แล้วตรวจรูปอีกครั้ง (", "Plan saved, but some images weren't — reopen it and check (") + `${(e as Error).message})`); }
+      }
+      onSaved({ id, real: asReal, created: !item });
       // นับประเภทงานที่ใช้ (เฉพาะตอนเลือกใหม่/เปลี่ยน) → 6 อันดับที่ใช้บ่อยของฉัน
       if (f.jobType && (!item || f.jobType !== orig.jobType)) countJob(f.jobType);
     } catch (e) { toast.error((e as Error).message); }
@@ -336,6 +362,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             </div>
             {/* ขวา: รูปใหญ่ + บรีฟ */}
             <div className="order-1 lg:order-2 min-w-0 space-y-2.5">
+              {(media.length > 0 || mediaErr) && <div className="rounded-xl border border-slate-200 p-3"><RealMediaBox readOnly value={media} onChange={() => {}} platforms={f.platforms} story={f.post_types.length > 0 && f.post_types.every((x) => x === "story")} error={mediaErr} onRetry={() => setMediaTry((n) => n + 1)} /></div>}
               {cur ? (
                 <>
                   <button type="button" onClick={() => setLbIdx(imgs.indexOf(cur))} title={t("กดดูรูปใหญ่", "Click to view full size")}
@@ -459,9 +486,13 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
           )}
         </div>
 
-        {/* ④ รูปอ้างอิง / ลิงก์ — วาง Ctrl+V ได้ทุกที่ในป๊อป · กดดูตัวอย่างในหน้านี้ */}
-        <RefBox value={{ images: f.refKeys, links: f.refLinks, notes: f.refNotes }} brandId={f.brand_id || null}
-          onChange={(p) => upd({ ...(p.images ? { refKeys: p.images } : {}), ...(p.links ? { refLinks: p.links } : {}), ...(p.notes ? { refNotes: p.notes } : {}) })} />
+        {/* ④ ซ้าย = รูปที่จะโพสต์จริง · ขวา = อ้างอิง (Ctrl+V วางได้ทุกที่ในป๊อป เข้าช่องอ้างอิง) · มือถือเรียงลงมา รูปจริงก่อน */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 rounded-xl border border-slate-200 p-3"><RealMediaBox value={media} onChange={setMedia} platforms={f.platforms} story={f.post_types.length > 0 && f.post_types.every((x) => x === "story")} productCode={f.products[0]?.code}
+          loading={!mediaOrig && !mediaErr} error={mediaErr} onRetry={() => setMediaTry((n) => n + 1)} /></div>
+        <div className="min-w-0 rounded-xl border border-slate-200 p-3"><RefBox productCode={f.products[0]?.code} value={{ images: f.refKeys, links: f.refLinks, notes: f.refNotes }} brandId={f.brand_id || null}
+          onChange={(p) => upd({ ...(p.images ? { refKeys: p.images } : {}), ...(p.links ? { refLinks: p.links } : {}), ...(p.notes ? { refNotes: p.notes } : {}) })} /></div>
+        </div>
 
         {/* ⑤ บรีฟ / ไอเดีย */}
         <div>

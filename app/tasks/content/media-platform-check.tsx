@@ -6,15 +6,12 @@
  *   ตัวยิงโพสต์เติมขอบให้อัตโนมัติอยู่แล้ว (lib/social-publish/fit DEFAULT_IG_FIT) → ที่นี่แค่บอกให้รู้ล่วงหน้า
  *   อ่านขนาดรูปจากรูปย่อ (w=240) ในเบราว์เซอร์ — ไม่ยิง API เพิ่ม
  */
-import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { PLATFORM_MAX_MEDIA as MAX_MEDIA, igRatioOff } from "@/lib/content-real-media";
+import { useImageRatios } from "./use-image-ratios";
 import { PlatformChip } from "../platform-chip";
-import { IG_FEED_RANGE } from "@/lib/social-publish/fit";
-
-/** สูงสุดกี่รูปต่อโพสต์ (ตามที่แพลตฟอร์มรับ) — ไม่อยู่ในนี้ = ไม่เช็กจำนวน */
-const MAX_MEDIA: Record<string, number> = { instagram: 10, facebook: 10, tiktok: 35 };
 
 export function MediaPlatformCheck({ platforms, allKeys, selectedFor, onToggle, mediaType, platformLabel }: {
   platforms: string[];
@@ -26,21 +23,8 @@ export function MediaPlatformCheck({ platforms, allKeys, selectedFor, onToggle, 
   platformLabel: (p: string) => string;
 }) {
   const t = useT();
-  const [ratios, setRatios] = useState<Record<string, number>>({});
   const keys = [...new Set(platforms.flatMap((p) => selectedFor(p)))].filter((k) => mediaType(k) === "image" && !k.startsWith("drive:"));
-  const keySig = keys.join("|");
-  useEffect(() => {
-    let alive = true;
-    for (const k of keySig ? keySig.split("|") : []) {
-      if (ratios[k] != null) continue;
-      const src = r2ImageUrl(k, 240); if (!src) continue;
-      const img = new Image();
-      img.onload = () => { if (alive && img.naturalHeight) setRatios((m) => ({ ...m, [k]: img.naturalWidth / img.naturalHeight })); };
-      img.src = src;
-    }
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keySig]);
+  const ratios = useImageRatios(keys);
   if (platforms.length === 0) return null;
   return (
     <div className="rounded-xl border border-slate-200 bg-white">
@@ -49,7 +33,7 @@ export function MediaPlatformCheck({ platforms, allKeys, selectedFor, onToggle, 
         {platforms.map((p) => {
           const sel = selectedFor(p); const max = MAX_MEDIA[p];
           const over = max != null && sel.length > max;
-          const badRatio = p === "instagram" ? sel.filter((k) => { const r = ratios[k]; return r != null && (r < IG_FEED_RANGE[0] - 0.01 || r > IG_FEED_RANGE[1] + 0.01); }).length : 0;
+          const badRatio = p === "instagram" ? sel.filter((k) => igRatioOff(ratios[k])).length : 0;
           const ok = sel.length > 0 && !over && badRatio === 0;
           return (
             <div key={p} className="px-3 py-2 text-[13px] space-y-1.5">

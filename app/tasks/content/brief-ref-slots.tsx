@@ -147,6 +147,12 @@ export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max
       const inside = !!ae && box.contains(ae);
       // board: รูปวางได้ทุกที่ในป๊อปเดียวกัน (รวมตอนพิมพ์บรีฟ) · ลิงก์ = เฉพาะตอนไม่ได้พิมพ์อยู่
       const top = box.closest("[data-erp-modal]");
+      // มีป๊อปอื่นเปิดทับอยู่ (คลังรูป / ตัวแต่งรูป) = ของที่วางเป็นของป๊อปนั้น
+      if (top) {
+        const z = (el: Element) => parseInt(getComputedStyle(el).zIndex, 10) || 0;
+        const front = [...document.querySelectorAll("[data-erp-modal]")].reduce((a, b) => (z(b) >= z(a) ? b : a), top);
+        if (front !== top) return;
+      }
       const sameModal = board && (!ae || ae === document.body || !top || top.contains(ae));
       if (board ? !sameModal || (!pastedImage && isTyping(ae)) : inside ? isTyping(ae) : !(hoverRef.current && !isTyping(ae))) return;
       const files = Array.from(e.clipboardData?.items ?? []).map((i) => i.getAsFile()).filter((f): f is File => !!f && f.type.startsWith("image/"));

@@ -8,12 +8,14 @@
  *   + แท่งจำนวนต่อแพลตฟอร์ม + ประมาณงานถ่าย
  *   กดวัน = เปิดรายละเอียดของวัน (mass-day-detail · เจ้าของเลือก 2027-01-02) · ถูก = เลือกเรื่องครบแล้ว · ประกาย = มีไอเดีย AI รอเลือก
  *   วันที่ไม่ลง: คลิกขวา/กดค้างที่วันหรือหัววัน = เมนูของกลาง useContextMenu (กดปกติไม่ข้ามวันอีกแล้ว)
+ *   ลากไอคอนโพสต์ไปวางวันอื่น = ย้ายวัน (เจ้าของสั่ง 2027-01-02 · มือถือกดค้างที่ไอคอนแล้วลาก) · วันที่ไม่ลงวางไม่ได้
  * ใช้ได้เฉพาะในป๊อปนี้ (ไม่ใช่ปฏิทินทั่วไป — ปฏิทินเต็มใช้ DocCalendar)
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Choice } from "@/components/choice";
 import { Icon } from "@/components/icon";
+import { useDragReorder } from "@/components/sortable-list";
 import { PlatformIcon } from "@/components/platform-icon";
 import { useT } from "@/components/i18n";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
@@ -29,7 +31,7 @@ export type OverviewPlat = { code: string; label: string; count: number };
 /** ชิ้นงาน 1 แบบที่ทีมทำ (เชื่อมหลายช่องทาง = ชิ้นเดียว) */
 export type OverviewUnit = { id: string; kind: PieceKind; platforms: string[]; count: number };
 
-export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays, skipMenu, slots, ideas, openDay, onOpenDay }: {
+export function MassPlanOverview({ start, end, units, plats, existingDates, specialDays, production, skipDays, onToggleDays, skipMenu, slots, ideas, openDay, onOpenDay, onMoveSlot }: {
   start: string; end: string;
   units: OverviewUnit[];
   plats: OverviewPlat[];
@@ -49,9 +51,12 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
   /** วันที่เปิดรายละเอียดอยู่ */
   openDay: string | null;
   onOpenDay: (day: string) => void;
+  /** ลากโพสต์ไปวางวันอื่น */
+  onMoveSlot: (key: string, day: string) => void;
 }) {
   const t = useT();
   const ctx = useContextMenu();
+  const drag = useDragReorder(() => {}, { onDropTarget: (i, day) => { const s = slots[i]; if (s && s.date !== day) onMoveSlot(s.key, day); } });   // i = ลำดับใน slots · วันในปฏิทิน = ที่วาง
   const desk = useMediaQuery("(hover: hover) and (min-width: 640px)");
   const [pick, setPick] = useState<"post" | "story" | "all">("post");
   const sumOf = (list: OverviewUnit[]) => list.reduce((a, u) => a + u.count, 0);
@@ -117,11 +122,17 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
     ];
   };
 
+  /** ลากที่ไอคอน — ไม่ให้กดค้างของวัน (เมนูไม่ลง) ทำงานซ้อน */
+  const dragProps = (s: DaySlot) => {
+    const p = drag.holdProps(slots.indexOf(s));
+    return { ...p, onPointerDown: (e: ReactPointerEvent<HTMLElement>) => { if (e.pointerType !== "mouse") e.stopPropagation(); p.onPointerDown(e); } };
+  };
+
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
       <div>
         <div className="text-sm font-medium text-slate-800">{t("ภาพรวมก่อนร่าง", "Preview before drafting")}</div>
-        <div className="text-[11px] text-violet-700">{desk ? t("กดวัน = รายละเอียดและไอเดีย · คลิกขวา = ไม่ลง", "Click a day = details and ideas · right-click = skip") : t("แตะวัน = รายละเอียดและไอเดีย · กดค้าง = ไม่ลง", "Tap a day = details and ideas · long-press = skip")}</div>
+        <div className="text-[11px] text-violet-700">{desk ? t("กดวัน = รายละเอียดและไอเดีย · ลากไอคอน = ย้ายวัน · คลิกขวา = ไม่ลง", "Click a day = details and ideas · drag an icon = move the day · right-click = skip") : t("แตะวัน = รายละเอียดและไอเดีย · กดค้างที่ไอคอนแล้วลาก = ย้ายวัน · กดค้างที่ว่างในวัน = ไม่ลง", "Tap a day = details and ideas · hold an icon and drag = move the day · hold an empty spot = skip")}</div>
         <div className="text-[11px] text-slate-500">{t("เปลี่ยนตามที่ตั้งทันที · จุดเทา = โพสต์เดิม · กรอบแดง = วันแน่นเกิน (ประมาณการ)", "Updates as you set · grey dot = existing post · red = crowded day (estimate)")}</div>
       </div>
       {!ok ? <div className="text-xs text-slate-400">{t("เลือกช่วงวันก่อน", "Pick a date range first")}</div> : (
@@ -152,9 +163,9 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
               const waiting = !done && c.list.some(({ s }) => !slotDone(s.plan) && optionsOf(ideas, s.key).length > 0);
               const info = [c.key, off ? t("ไม่ลงวันนี้", "Skipped") : "", sp ?? "", ...c.list.map(({ s, u }) => { const title = s.plan?.title.trim(); return title ? `${unitText(u)} — ${title}` : unitText(u); })].filter(Boolean).join(" · ");
               return (
-                <button key={i} type="button" aria-pressed={openDay === c.key} aria-label={[info, done ? t("เลือกเรื่องครบแล้ว", "All chosen") : waiting ? t("มีไอเดียรอเลือก", "Ideas waiting") : ""].filter(Boolean).join(" · ")} title={info} onClick={() => onOpenDay(c.key)}
+                <button key={i} type="button" aria-pressed={openDay === c.key} aria-label={[info, done ? t("เลือกเรื่องครบแล้ว", "All chosen") : waiting ? t("มีไอเดียรอเลือก", "Ideas waiting") : ""].filter(Boolean).join(" · ")} title={info} onClick={() => onOpenDay(c.key)} data-reorder-drop={c.key}
                   {...ctx.bind(() => dayMenu(c.key), { title: `${WD_FULL[wdOf(c.key)]} ${dm(c.key)}` })}
-                  className={`flex min-h-[44px] select-none flex-col justify-start rounded-md border p-1 text-left transition [-webkit-touch-callout:none] ${openDay === c.key ? "ring-2 ring-violet-500 " : ""}${off ? "border-rose-200 bg-rose-50" : crowd ? "border-rose-300 bg-white hover:border-violet-300" : "border-slate-200 bg-white hover:border-violet-300"}`}>
+                  className={`flex min-h-[44px] select-none flex-col justify-start rounded-md border p-1 text-left transition [-webkit-touch-callout:none] data-[drop-over]:ring-2 ${off ? "data-[drop-over]:ring-rose-400" : "data-[drop-over]:bg-violet-50 data-[drop-over]:ring-violet-400"} ${openDay === c.key ? "ring-2 ring-violet-500 " : ""}${off ? "border-rose-200 bg-rose-50" : crowd ? "border-rose-300 bg-white hover:border-violet-300" : "border-slate-200 bg-white hover:border-violet-300"}`}>
                     <>
                       <div className="flex w-full items-center justify-between text-[10px] leading-none">
                         <span className={`font-medium ${off ? "text-rose-600 line-through" : "text-slate-600"}`}>{Number(c.key.slice(8))}</span>
@@ -168,7 +179,7 @@ export function MassPlanOverview({ start, end, units, plats, existingDates, spec
                       <div className="mt-1 flex flex-wrap gap-0.5">
                         {off && <span className="text-[10px] leading-tight text-rose-600">{t("ไม่ลง", "Skip")}</span>}
                         {c.list.slice(0, c.list.length > 3 ? 2 : 3).map(({ s, u }) => (
-                          <span key={s.key} className={`inline-flex max-w-full flex-wrap items-center gap-0.5 rounded px-0.5 py-px text-[11px] ${PIECE_KIND_LOOK[u.kind].cls}`}>
+                          <span key={s.key} {...dragProps(s)} className={`inline-flex max-w-full cursor-grab flex-wrap items-center gap-0.5 rounded px-0.5 py-px text-[11px] ${drag.dragIdx != null && slots[drag.dragIdx]?.key === s.key ? "opacity-40 " : ""}${PIECE_KIND_LOOK[u.kind].cls}`}>
                             <KindMark kind={u.kind} />
                             {u.platforms.map((code) => <PlatformIcon key={code} code={code} iconKey={platformMeta(code)?.icon_key ?? null} size={11} title={false} />)}
                           </span>

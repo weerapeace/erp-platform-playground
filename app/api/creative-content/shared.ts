@@ -177,6 +177,12 @@ export async function attachProducts(admin: Admin, items: Record<string, unknown
   for (const it of items) it.products = m.get(String(it.id)) ?? [];
 }
 
+/** เรียงไฟล์ตามลำดับที่ทีมลากไว้ · ตัวที่ไม่อยู่ในลำดับต่อท้ายตามเดิม */
+function byOrder<T>(list: T[], platformImages: unknown, keyOf: (x: T) => string): T[] {
+  const order = (platformImages as Record<string, string[]> | null | undefined)?._order ?? [];
+  const at = (x: T) => { const i = order.indexOf(keyOf(x)); return i < 0 ? 1e9 : i; };
+  return order.length ? [...list].sort((a, b) => at(a) - at(b)) : list;
+}
 /**
  * ความพร้อมของโพสต์ (ไว้โชว์บนการ์ดปฏิทิน/quick view โดยไม่ต้องเปิด drawer):
  *   caption_platforms = แพลตฟอร์มที่มีแคปชั่นแล้ว (ข้อความไม่ว่าง) · image_keys = รูปแนบ (r2_key) สูงสุด 6 · image_count = จำนวนรูป/วิดีโอทั้งหมด
@@ -201,12 +207,13 @@ export async function attachReadiness(admin: Admin, items: Record<string, unknow
     const key = a.r2_key || ((a.kind ?? "image") === "image" && (a.url ?? "").startsWith("drive:") ? (a.url as string) : null);
     if ((a.kind ?? "image") === "link" || !key) continue;
     const e = imgMap.get(a.content_id) ?? imgMap.set(a.content_id, { keys: [], count: 0 }).get(a.content_id)!;
-    e.count++; if (e.keys.length < 6) e.keys.push(key);
+    e.count++; e.keys.push(key);
   }
   for (const it of items) {
     const id = String(it.id);
     it.caption_platforms = [...(capMap.get(id) ?? [])];
-    it.image_keys = imgMap.get(id)?.keys ?? [];
+    // ลำดับที่ทีมลากไว้ (platform_images._order) มาก่อน — รูปแรก = ปกบนการ์ด
+    it.image_keys = byOrder(imgMap.get(id)?.keys ?? [], it.platform_images, (k) => k).slice(0, 6);
     it.image_count = imgMap.get(id)?.count ?? 0;
     it.file_count = fileCount.get(id) ?? 0;
   }
@@ -234,8 +241,9 @@ export async function syncPrimaryProduct(admin: Admin, contentId: string, parent
 
 // รูปหน้าปกของคอนเทนต์ (ให้การ์ดบนกระดานแคมเปญโชว์รูป) — ลำดับ: สื่อที่แนบ(รูป) → รูป SKU → รูปงานที่ผูก
 async function resolveContentCover(admin: Admin, contentId: string, flat: Record<string, unknown>): Promise<string | null> {
-  const { data: att } = await admin.from("erp_creative_attachments").select("r2_key").eq("content_id", contentId).eq("kind", "image").not("r2_key", "is", null).order("created_at", { ascending: true }).limit(1);
-  if (att?.[0]?.r2_key) return r2ImageUrl(String(att[0].r2_key), 480);
+  const { data: att } = await admin.from("erp_creative_attachments").select("r2_key").eq("content_id", contentId).eq("kind", "image").not("r2_key", "is", null).order("created_at", { ascending: true }).limit(50);
+  const first = byOrder(att ?? [], flat.platform_images, (a) => String(a.r2_key))[0];
+  if (first?.r2_key) return r2ImageUrl(String(first.r2_key), 480);
   const skuId = flat.sku_id as string | null;
   if (skuId) { const { data: sk } = await admin.from("skus_v2").select("cover_image_r2_key").eq("id", skuId).maybeSingle(); if (sk?.cover_image_r2_key) return r2ImageUrl(String(sk.cover_image_r2_key), 480); }
   const taskId = flat.task_id as string | null;

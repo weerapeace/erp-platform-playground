@@ -334,7 +334,7 @@ export function buildMassPlanContext(b: MassPlanBrief, only?: MassPlatform[]): s
   const fixed = (b.fixed ?? []).flatMap((f) => { const mine = (b.pieces ?? []).filter((x) => f.pieces.includes(x.id) && plats.some((p) => p.code === x.platform)); return mine.length ? [{ f, mine }] : []; });
   if (fixed.length) {
     lines.push("โพสต์ที่ทีมเลือกไว้แล้ว (ต้องมีครบทุกข้อ ตรงวัน ตรงประเภท ใช้หัวข้อตามนี้เป๊ะ และเขียนแคปชั่นจากไอเดียนี้ · นับรวมในจำนวนด้านบน ไม่ใช่เพิ่ม):",
-      ...fixed.map(({ f, mine }) => `- ${thaiDateLabel(f.date)} · ${mine.map((x) => `${plats.find((p) => p.code === x.platform)?.label ?? x.platform} ${x.name}`).join(" + ")} · หัวข้อ: ${f.title || "(ตั้งให้จากไอเดีย)"}${f.idea ? ` · ไอเดีย: ${f.idea.replace(/\s*\n\s*/g, " / ")}` : ""}${f.products.length ? ` · สินค้า: ${f.products.map((p) => `${p.code} ${p.name}`).join(", ")}` : ""}`));
+      ...fixed.map(({ f, mine }) => `- ${thaiDateLabel(f.date)} · ${mine.map((x) => `${plats.find((p) => p.code === x.platform)?.label ?? x.platform} ${x.name}`).join(" + ")} · หัวข้อ: ${f.title || (f.idea ? "(ตั้งให้จากไอเดีย)" : "(คิดให้ — ทีมล็อกไว้แค่วัน)")}${f.idea ? ` · ไอเดีย: ${f.idea.replace(/\s*\n\s*/g, " / ")}` : ""}${f.products.length ? ` · สินค้า: ${f.products.map((p) => `${p.code} ${p.name}`).join(", ")}` : ""}`));
   }
   if (specialDays.length) lines.push(`วันสำคัญในช่วงนี้ (วางโพสต์ให้รับกัน): ${specialDays.map((d) => `${thaiDateLabel(d.date)} ${d.label}`).join(" · ")}`);
   if (b.recommendedTimes?.trim()) lines.push(`เวลาโพสต์ที่ใช้ประจำ: ${b.recommendedTimes.trim()}`);

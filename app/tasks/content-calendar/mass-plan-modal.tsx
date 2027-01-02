@@ -45,7 +45,7 @@ import {
 } from "@/lib/marketing/mass-plan";
 import { activeLinks, pieceUnits, undoPlan, type PlanPieces } from "@/lib/marketing/mass-links";
 import { activePieces, askedPieces, findPiece, pieceForRule, pieceFormat, pieceName, piecePostType, type MassRecipe } from "@/lib/marketing/mass-pieces";
-import { IDEA_BATCH, IDEA_MAX_SLOTS, NO_IDEAS, addIdeas, attachFixed, clearUnused, fixedPosts, ideaPool, optionsOf, patchSlot, restoreIdeas, slotDone, slotFilled, spreadSlots, SLOT_MAX_PRODUCTS, type DaySlot, type IdeaAsk, type IdeaProduct, type MassIdeas } from "@/lib/marketing/mass-ideas";
+import { IDEA_BATCH, IDEA_MAX_SLOTS, NO_IDEAS, addIdeas, attachFixed, clearUnused, fixedPosts, ideaPool, moveSlot, optionsOf, patchSlot, restoreIdeas, slotDone, slotFilled, spreadSlots, SLOT_MAX_PRODUCTS, type DaySlot, type IdeaAsk, type IdeaProduct, type MassIdeas } from "@/lib/marketing/mass-ideas";
 import { readDraftData, type MassDraftData } from "@/lib/marketing/mass-drafts";
 import { PROMO_ROLES, PROMO_ROLE_META, type PromoRole } from "@/lib/marketing/promo-picks";
 import { NumberStepper } from "./promo/number-stepper";
@@ -650,6 +650,15 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     } catch (e) { pushToast("error", (e as Error).message); }
     finally { setIdeaBusy(false); }
   };
+  /** ลากโพสต์ในภาพรวมไปวันอื่น — ย้อนได้ */
+  const moveDay = (key: string, day: string) => {
+    const s = slots.find((x) => x.key === key);
+    if (!s) return;
+    const dm = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
+    if (skipDays.has(day)) { pushToast("info", t(`วันที่ ${dm(day)} ตั้งไว้ว่าไม่ลง — คลิกขวาที่วันเพื่อกลับมาลงก่อน`, `${dm(day)} is set to skip — right-click it to post on that day first`)); return; }
+    setIdeas((cur) => moveSlot(cur, slots, key, day));
+    toastApi.undo(t(`ย้ายจากวันที่ ${dm(s.date)} ไป ${dm(day)} แล้ว`, `Moved from ${dm(s.date)} to ${dm(day)}`), () => setIdeas((cur) => patchSlot(cur, s, { date: s.date, moved: !!s.plan?.moved })));
+  };
   const desk = useMediaQuery("(min-width: 1024px)");   // ใช้เลือกคำแนะนำ คลิกขวา/กดค้าง
   const dayOpen = step === "setup" && planOk && !!openDay && openDay >= planStart && openDay <= end ? openDay : null;
   const dayProps: MassDayDetailProps | null = dayOpen ? {
@@ -1246,7 +1255,7 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                   : t("AI ดูสินค้าขายดี ของค้าง เทรนด์ วันสำคัญ แล้วเสนอโพสต์ละ 3 แบบ เรากดวันเพื่อเลือกเอง", "The AI checks best sellers, slow stock, trends and key dates, then offers 3 ideas per post for you to choose")}{noIdea.length > IDEA_MAX_SLOTS && <> · {t(`ครั้งละไม่เกิน ${IDEA_MAX_SLOTS} โพสต์ กดซ้ำเพื่อทำต่อ`, `up to ${IDEA_MAX_SLOTS} posts per press`)}</>}</div>
               </div>
             )}
-            <MassPlanOverview units={units} slots={slots} ideas={ideas} openDay={dayOpen} onOpenDay={setOpenDay} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip} skipMenu={skipMenu}
+            <MassPlanOverview units={units} slots={slots} ideas={ideas} openDay={dayOpen} onOpenDay={setOpenDay} onMoveSlot={moveDay} start={planStart} end={end} skipDays={skipDays} onToggleDays={toggleSkip} skipMenu={skipMenu}
               plats={chosen.map((p) => ({ code: p.code, label: p.label, count: platCount(p.code) }))}
               existingDates={existing.map((x) => x.date).filter((d): d is string => !!d)} specialDays={specialDays} production={production} />
           </div>

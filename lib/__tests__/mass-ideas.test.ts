@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   NO_IDEAS, addIdeas, applyFixed, attachFixed, cleanAsks, cleanFixed, cleanIdeas, clearUnused, fixedPosts, ideaPool, ideaPromptLines, optionsOf, patchSlot, pickIdea, readIdeaAnswer, removeIdea, restoreIdeas,
-  slotDone, slotFilled, fillEmptyDays, spreadSlots, spreadTogether, usedIn, type MassIdeas, type SlotUnit,
+  slotDone, slotFilled, moveSlot, fillEmptyDays, spreadSlots, spreadTogether, usedIn, type MassIdeas, type SlotUnit,
 } from "@/lib/marketing/mass-ideas";
 import { buildMassPlanContext, massPostBrief, openDays, type FixedPost, type MassPlanBrief, type MassPost } from "@/lib/marketing/mass-plan";
 import { readDraftData } from "@/lib/marketing/mass-drafts";
@@ -14,6 +14,23 @@ const sl = (m: MassIdeas, units = U, open = ALL) => spreadSlots(units, open, m.s
 let n = 0; const id = () => `i${++n}`;
 const got = (slot: string, ...t: string[]) => t.map((title) => ({ slot, title, idea: `ทำ ${title}`, reason: "r", product: null }));
 const P = { id: "p1", code: "KC1", name: "กระเป๋า" };
+
+describe("ลากย้ายวัน", () => {
+  it("ย้ายใบเดียว ใบอื่นอยู่วันเดิมทุกใบ · ย้อนแล้วเหมือนเดิม", () => {
+    const before = sl(NO_IDEAS), a = before.find((x) => x.unit === "ig_album")!, to = ALL.find((d) => !before.some((x) => x.unit === "ig_album" && x.date === d))!;
+    const m = moveSlot(NO_IDEAS, before, a.key, to), after = sl(m);
+    const at = (s: typeof before) => Object.fromEntries(s.map((x) => [x.key, x.date]));
+    expect(at(after)).toEqual({ ...at(before), [a.key]: to });
+    expect(at(sl(patchSlot(m, a, { date: a.date, moved: false })))).toEqual(at(before));
+  });
+  it("วันที่ลากไว้ไปถึงร่างจริง แม้ยังไม่ได้เลือกเรื่อง · เก็บในดราฟต์ได้", () => {
+    const before = sl(NO_IDEAS), a = before[0], m = cleanIdeas(JSON.parse(JSON.stringify(moveSlot(NO_IDEAS, before, a.key, ALL[6]))));
+    const f = fixedPosts(m, sl(m), U);
+    expect(f).toHaveLength(1); expect(f[0]).toMatchObject({ date: ALL[6], title: "", idea: "" });
+    const ai = [{ date: ALL[1], title: "เรื่องของ AI", pieces: f[0].pieces, idea: "x", products: [] as string[] }];
+    expect(applyFixed(ai, f, () => ai[0], (x) => x)).toEqual([{ ...ai[0], date: ALL[6] }]);
+  });
+});
 
 describe("โพสต์ตกวันไหน", () => {
   it("จำนวนครบ กระจายห่างกัน กุญแจไม่ซ้ำ", () => {

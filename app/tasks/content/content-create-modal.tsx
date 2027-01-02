@@ -23,6 +23,9 @@ import { useToast } from "@/components/toast";
 import { ContentDatePickModal } from "./content-date-pick";
 import { PostSlotField } from "./post-slot-row";
 import { RefBox } from "./ref-box";
+import { RealMediaBox } from "./real-media-box";
+import { saveRealMedia } from "./save-real-media";
+import type { RealMedia } from "@/lib/content-real-media";
 import { AutoTitle } from "./auto-title";
 import { refNotesFor, type RefSet } from "@/lib/content-plan-refs";
 import { autoPlanTitle, fallbackPlanTitle } from "@/lib/content-plan-presets";
@@ -81,6 +84,7 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   const [manageJobsOpen, setManageJobsOpen] = useState(false);
   const [titleAuto, setTitleAuto] = useState(true);   // ชื่อไม่บังคับ — ว่าง = ระบบตั้งจากประเภทงาน + สินค้า
   const [refs, setRefs] = useState<RefSet>(NO_REFS);
+  const [media, setMedia] = useState<RealMedia[]>([]);   // รูปจริงที่จะโพสต์ → แนบหลังสร้างเสร็จ
   const toast = useToast();
   const { platforms } = useCreativeOptions();
   const [form, setForm] = useState<Form>(emptyForm());
@@ -118,7 +122,7 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
     setForm({ ...emptyForm(), brand_id: defaultBrandId ?? "", scheduled_at: sched, ...(preset?.title ? { title: preset.title } : {}), ...(preset?.platforms ? { platforms: preset.platforms } : {}), ...(preset?.post_types ? { post_types: preset.post_types } : {}), ...(preset?.parent ? { parent: preset.parent } : {}),
       ...(preset?.board?.campaign ? { campaign_id: preset.board.campaign.id } : {}), ...(preset?.board?.task?.brand_id && !defaultBrandId ? { brand_id: preset.board.task.brand_id } : {}),
       ...(preset?.board?.caption?.trim() ? { note: preset.board.caption.trim() } : {}) });
-    setCardMode("combined"); setTitleAuto(!preset?.title?.trim()); setRefs(NO_REFS);
+    setCardMode("combined"); setTitleAuto(!preset?.title?.trim()); setRefs(NO_REFS); setMedia([]);
     setDirty(false); setFormErr(null); setChildren([]); setSkuIds([]); setExtras([]); brandTouchedRef.current = !!defaultBrandId;
   }, [open, defaultBrandId, defaultDate, preset]);
 
@@ -195,6 +199,7 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   const named = [form.product ?? form.parent, ...extras.map((e) => e.sku ? childToSkuValue(e.sku, e.parent) : e.parent)].flatMap((p) => (p ? [{ code: p.code ?? "", name: p.name ?? "" }] : []));
   const autoTitle = autoPlanTitle(job ? jobTypeName(job) : "", named, L) || fallbackPlanTitle(form.post_types[0] ? postTypeLabel(form.post_types[0]) : "", form.scheduled_at, L);
   const title = titleAuto ? autoTitle : form.title;
+  const productCode = form.parent?.code || form.product?.parent_code || form.product?.code || null;   // คลังรูปเปิดมาค้นรุ่นนี้
   const save = async () => {
     const finalTitle = title.trim() || autoTitle;
     setSaving(true); setFormErr(null);
@@ -222,6 +227,8 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
         } : {}),
       });
       setDirty(false);
+      try { await saveRealMedia(r.id, [], media); }
+      catch (e) { pushToast("error", t(`สร้าง ${r.content_no} แล้ว แต่ใส่รูปจริงไม่ครบ — เปิดโพสต์แล้วใส่เพิ่มที่แท็บรูป/วิดีโอ (`, `${r.content_no} was created, but some images weren't attached — add them in the post's Media tab (`) + `${(e as Error).message})`); }
       if (form.job_type) countJob(form.job_type);
       if (r.warning) pushToast("error", r.warning);
       toast.action(t(`สร้างคอนเทนต์ ${r.content_no} แล้ว`, `Content ${r.content_no} created`), t("เปิดในปฏิทิน", "Open in calendar"),
@@ -323,7 +330,10 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
               className={`px-2.5 py-1 rounded-full text-xs border ${onSel ? "bg-violet-600 text-white border-violet-600" : skip ? "bg-rose-50 text-rose-400 border-rose-200" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}>{p.label}</button>
           ); })}</div>
         </ERPFormField>
-        <div className="sm:col-span-2"><RefBox value={refs} brandId={form.brand_id || null} onChange={(p) => { setRefs((x) => ({ ...x, ...p })); setDirty(true); }} /></div>
+        {/* ซ้าย = รูปที่จะโพสต์จริง · ขวา = อ้างอิง (มือถือเรียงลงมา รูปจริงก่อน) */}
+        <div className="min-w-0 rounded-xl border border-slate-200 p-3"><RealMediaBox value={media} onChange={(fn) => { setMedia(fn); setDirty(true); }} platforms={form.platforms} story={form.post_types.length > 0 && form.post_types.every((x) => x === "story")} productCode={productCode}
+          hint={preset?.album ? t("ไฟล์จากอัลบั้มแนบให้อยู่แล้ว ใส่ตรงนี้เฉพาะที่อยากเพิ่ม", "Album files are attached already — add extras only") : board?.images?.length ? t("รูปจากกระดานแนบให้อยู่แล้ว ใส่ตรงนี้เฉพาะที่อยากเพิ่ม", "Board images are attached already — add extras only") : undefined} /></div>
+        <div className="min-w-0 rounded-xl border border-slate-200 p-3"><RefBox value={refs} brandId={form.brand_id || null} productCode={productCode} onChange={(p) => { setRefs((x) => ({ ...x, ...p })); setDirty(true); }} /></div>
         <ERPFormField label="Campaign" hint={board?.campaign ? t("ล็อกตามกระดานแคมเปญนี้", "Locked to this campaign board") : undefined}>
           {board?.campaign
             ? <ERPInput value={board.campaign.name} disabled readOnly />
