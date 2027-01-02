@@ -2,7 +2,7 @@
 
 /**
  * 🎨 หัวหน้า + แถบเมนูของ Creative Studio — ใช้ร่วมทุกหน้าใน /tasks/studio (เจ้าของเลือกแบบ A + ข้อ 1–3 · 2027-01-02)
- *   แถบ: เทมเพลต · ภาพขยับ · ตัวหนังสือ · ธีม · งานที่ส่งไป — เทมเพลตเป็นหน้าแรก
+ *   แถบ: เทมเพลต · ภาพขยับ · ตัวหนังสือ · Element · ธีม · งานที่ส่งไป — เทมเพลตเป็นหน้าแรก
  *   เมนู ⋯ : โปรเจกต์แบนเนอร์เดิม · ขนาดแพลตฟอร์ม · คลังฟอนต์ · ชุดทดสอบเอฟเฟกต์ · ถังขยะของหน้านั้น
  *   หน้าที่สลับแท็บในตัวเอง (เทมเพลต/ภาพขยับ/งานที่ส่ง) ส่ง onPick คืน true = จัดการเองแล้ว งานที่ทำค้างไม่หาย
  */
@@ -15,9 +15,9 @@ import { Popover } from "@/components/popover";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { STUDIO_MANAGE } from "@/lib/creative-studio";
 
-export type StudioTab = "templates" | "motion" | "lettering" | "themes" | "jobs";
+export type StudioTab = "templates" | "motion" | "lettering" | "elements" | "themes" | "jobs";
 export const STUDIO_TAB_HREF: Record<StudioTab, string> = {
-  templates: "/tasks/studio", motion: "/tasks/studio?tab=motion", lettering: "/tasks/studio/lettering", themes: "/tasks/studio/themes", jobs: "/tasks/studio?tab=jobs",
+  templates: "/tasks/studio", motion: "/tasks/studio?tab=motion", lettering: "/tasks/studio/lettering", elements: "/tasks/studio/elements", themes: "/tasks/studio/themes", jobs: "/tasks/studio?tab=jobs",
 };
 const ITEM = "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50";
 
@@ -58,7 +58,7 @@ export function StudioNav({ active, hint, onPick, trash = false, onTrash }: {
       <ScrollTabs activeKey={active} ariaLabel="Creative Studio" onChange={(k) => { if (k === "projects") return; const x = k as StudioTab; if (!onPick?.(x)) router.push(STUDIO_TAB_HREF[x]); }}
         items={[
           { key: "templates", label: t("เทมเพลต", "Templates"), icon: "image" }, { key: "motion", label: t("ภาพขยับ", "Motion"), icon: "i:player-play" },
-          { key: "lettering", label: t("ตัวหนังสือ", "Lettering"), icon: "typography" }, { key: "themes", label: t("ธีม", "Themes"), icon: "palette" },
+          { key: "lettering", label: t("ตัวหนังสือ", "Lettering"), icon: "typography" }, { key: "elements", label: t("ชิ้นส่วน (Element)", "Elements"), icon: "i:puzzle" }, { key: "themes", label: t("ธีม", "Themes"), icon: "palette" },
           { key: "jobs", label: t("งานที่ส่งไป", "Sent jobs"), icon: "i:send" },
           // โผล่เฉพาะตอนเปิดโปรเจกต์เดิมจากเมนู ⋯ (ไม่งั้นแถบจะไฮไลต์แท็บแรกให้เอง)
           { key: "projects", label: t("โปรเจกต์เดิม", "Older projects"), icon: "folder", hidden: active !== "projects" },
