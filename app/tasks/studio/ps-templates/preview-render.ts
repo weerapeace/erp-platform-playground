@@ -172,7 +172,16 @@ export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
 export type ElementArt = Pick<JobElement, "x" | "y" | "w" | "rot" | "ratio" | "opacity" | "flip" | "back"> & { src: string };
 /** หน้าตาคำของขนาดนี้ + สีต่อส่วน + โทนทั้งภาพ (อัลบั้มไม่ส่ง = กติกาเดิม) */
 export type RenderLook = Pick<DraftLook, "colors" | "tone" | "lut" | "photoOnly"> & { texts: Record<string, TextLook> };
-export type RenderInput = { elements?: ElementArt[]; look?: RenderLook | null; /** กรอบจริงของคำที่วาดใหม่ */ onTexts?: (b: Record<string, TextBoxAt>) => void; photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean; edge?: Edge | null } | null; /** ตัวหนังสือแต่งอ่านออกไหมบนพื้นจริงใต้มัน */ onLook?: (x: Legibility | null) => void };
+export const photoBoxKey = (slot: string) => `รูป:${slot}`;
+/** กรอบพอดีเนื้อรูปที่มองเห็น (ช่องของคนตัดพื้นใหญ่กว่าตัวคนมาก) · ย่อก่อนนับ = ละเอียดราว 1/300 ของแผ่น */
+function tightBox(c: HTMLCanvasElement, pad: number, w: number, h: number): TextBoxAt | null {
+  const W = 300, H = Math.max(1, Math.round((W * h) / w)), [, g] = canvas(W, H);
+  g.drawImage(c, pad, 0, w, h, 0, 0, W, H);
+  const a = g.getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (a[(y * W + x) * 4 + 3] > 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  return x1 < 0 ? null : { x: (x0 + x1 + 1) / 2 / W, y: (y0 + y1 + 1) / 2 / H, w: (x1 + 1 - x0) / W, h: (y1 + 1 - y0) / H, rot: 0 };
+}
+export type RenderInput = { elements?: ElementArt[]; look?: RenderLook | null; /** กรอบจริงของคำที่วาดใหม่ และของรูปตัดพื้น/รูปในกรอบ (key = photoBoxKey) */ onTexts?: (b: Record<string, TextBoxAt>) => void; photos: Record<string, string>; words: Record<string, string>; color: string | null; defaultColor: string | null; theme?: AppliedTheme | null; cuts?: Record<string, CutInput>; /** ตัวหนังสือแต่งแทนหัวเรื่อง */ lettering?: { src: string; rect: Rect01; front: boolean; edge?: Edge | null } | null; /** ตัวหนังสือแต่งอ่านออกไหมบนพื้นจริงใต้มัน */ onLook?: (x: Legibility | null) => void };
 /** ตัวหนังสือแต่งพร้อมขอบ (ถ้าเลือก) บนผืนขนาดเท่าแผ่น · ขอบหนาเท่ากับที่แผงใส่ใน Photoshop */
 function letterSheet(art: HTMLImageElement, l: NonNullable<RenderInput["lettering"]>, W: number, H: number): HTMLCanvasElement {
   const [c, g] = canvas(W, H), at = [l.rect.x * W, l.rect.y * H, l.rect.w * W, l.rect.h * H] as const; g.imageSmoothingQuality = "high";
@@ -292,6 +301,7 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
         g.globalAlpha = l.opacity; g.globalCompositeOperation = "multiply"; softDraw(g, c, l.shadow);
       } else {
         placed.set(l.slot, c);
+        if (v.onTexts && (l.cut != null || l.mask)) { const b = tightBox(c, pad, doc.w, doc.h); if (b) at[photoBoxKey(l.slot)] = b; }
         g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.drawImage(c, 0, 0);
       }
     } else {

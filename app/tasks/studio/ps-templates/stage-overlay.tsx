@@ -3,6 +3,7 @@
 /**
  * 🎯 ชั้นกด/ลากบนภาพของตัวแก้เทมเพลต: กดรูป คำ ตัวหนังสือแต่ง หรือชิ้นส่วน = เลือกชิ้นนั้น
  *   ชิ้นส่วนและตัวหนังสือแต่ง ลากย้าย/ลากมุมย่อขยายได้ (ชิ้นส่วนหมุนได้ด้วย) · ใกล้กึ่งกลางแผ่น = ดูดเข้า
+ *   ชี้เมาส์ = เส้นบางรอบชิ้นนั้น + ป้ายชื่อ (เจ้าของเลือกแบบ B 2027-01-02)
  *   ชิ้นส่วนที่อยู่หน้ารูปวาดตรงนี้เลย (ลากลื่น) · ที่อยู่หลังรูปอยู่ในผืนภาพ โผล่ตรงนี้เฉพาะตอนลาก
  */
 import { useMemo, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import type { Rect01 } from "@/lib/studio-lettering";
 import type { PreviewDoc, TplSize } from "@/lib/studio-psd-templates";
 import { growBox } from "@/lib/studio-tpl-fx";
 import type { FxArt } from "./fx-art";
-import type { TextBoxAt } from "./preview-render";
+import { photoBoxKey, type TextBoxAt } from "./preview-render";
 import { cleanPos, elementName, elementUrl, rotateTo, scaleBy, type ElementPos, type JobElement, type Pt } from "@/lib/studio-tpl-elements";
 
 export type Sel = { t: "photo" | "text" | "el"; id: string } | { t: "letter"; id: "letter" } | null;
@@ -29,14 +30,15 @@ export function StageOverlay({ doc, size, W, H, elements, lettering, sel, onSel,
   const t = useT(), root = useRef<HTMLDivElement>(null), drag = useRef<Drag | null>(null);
   const [live, setLive] = useState<{ id: string; p: ElementPos; k: number } | null>(null), [guide, setGuide] = useState({ x: false, y: false });
 
+  const [over, setOver] = useState<string | null>(null), keyOf = (h: Hit) => `${h.sel.t}:${h.sel.id}`;
   const hits = useMemo(() => {
     const out: Hit[] = [];
     if (doc) {
       const seen = new Set<string>();
       for (const l of doc.layers) if (l.t === "photo" && l.shadow == null && !seen.has(l.slot)) {
         seen.add(l.slot);
-        const q = l.quad, s = size.slots.find((x) => x.n === l.slot);
-        out.push({ sel: { t: "photo", id: l.slot }, name: t(s?.th ?? `รูป ${l.slot}`, s?.en ?? `Photo ${l.slot}`), drag: false, h: Math.hypot(q[6] - q[0], q[7] - q[1]) / doc.h, pos: { x: (q[2] + q[6]) / 2 / doc.w, y: (q[3] + q[7]) / 2 / doc.h, w: Math.hypot(q[2] - q[0], q[3] - q[1]) / doc.w, rot: (Math.atan2(q[3] - q[1], q[2] - q[0]) * 180) / Math.PI } });
+        const b = boxes[photoBoxKey(l.slot)], q = l.quad, s = size.slots.find((x) => x.n === l.slot);
+        out.push({ sel: { t: "photo", id: l.slot }, name: t(s?.th ?? `รูป ${l.slot}`, s?.en ?? `Photo ${l.slot}`), drag: false, h: b ? b.h : Math.hypot(q[6] - q[0], q[7] - q[1]) / doc.h, pos: b ? { x: b.x, y: b.y, w: b.w, rot: 0 } : { x: (q[2] + q[6]) / 2 / doc.w, y: (q[3] + q[7]) / 2 / doc.h, w: Math.hypot(q[2] - q[0], q[3] - q[1]) / doc.w, rot: (Math.atan2(q[3] - q[1], q[2] - q[0]) * 180) / Math.PI } });
       }
     }
     const el = (e: JobElement): Hit => ({ sel: { t: "el", id: e.id }, name: elementName(e, t("th", "en") === "en"), drag: canEdit, h: (e.w * size.w) / e.ratio / size.h, pos: e });
@@ -104,12 +106,19 @@ export function StageOverlay({ doc, size, W, H, elements, lettering, sel, onSel,
       {hits.map((h) => {
         const on = sel?.t === h.sel.t && sel.id === h.sel.id, l = on && live ? live : null, hh = h.h * (l?.k ?? 1);
         return (
-          <div key={`${h.sel.t}:${h.sel.id}`} role="button" tabIndex={-1} aria-label={h.name} aria-pressed={on} title={on ? undefined : h.name} onPointerDown={down(h, "move")} {...grab}
-            className={`absolute outline-offset-1 ${h.drag ? "cursor-move touch-none" : "cursor-pointer"} ${on ? "outline outline-2 outline-violet-600" : "hover:outline hover:outline-2 hover:outline-violet-400/80"}`} style={box(l?.p ?? h.pos, hh)}>
+          <div key={`${h.sel.t}:${h.sel.id}`} role="button" tabIndex={-1} aria-label={h.name} aria-pressed={on} onPointerDown={down(h, "move")} {...grab}
+            onPointerEnter={(e) => { if (e.pointerType === "mouse") setOver(keyOf(h)); }} onPointerLeave={() => setOver((k) => (k === keyOf(h) ? null : k))}
+            className={`absolute outline-offset-1 ${h.drag ? "cursor-move touch-none" : "cursor-pointer"} ${on ? "outline outline-2 outline-violet-600" : ""}`} style={box(l?.p ?? h.pos, hh)}>
             {on && !h.drag && <span className="pointer-events-none absolute left-0 top-0 max-w-full truncate bg-violet-600 px-1.5 py-0.5 text-[11px] text-white">{h.name}</span>}
           </div>
         );
       })}
+      {/* เส้นบาง + ป้ายชื่อของชิ้นที่ชี้ อยู่บนสุดแต่ไม่บังการกด · เส้นขาวซ้อนให้เห็นบนรูปเข้ม */}
+      {!live && hits.filter((h) => keyOf(h) === over && !(sel?.t === h.sel.t && sel.id === h.sel.id)).map((h) => (
+        <div key="over" aria-hidden className="pointer-events-none absolute" style={{ ...box(h.pos, h.h), outline: "1px solid #7c3aed", boxShadow: "0 0 0 2px rgba(255,255,255,.75)" }}>
+          <span className={`absolute left-0 max-w-[220px] truncate whitespace-nowrap rounded bg-violet-600 px-1.5 py-0.5 text-[11px] text-white ${(h.pos.y - h.h / 2) * H > 24 ? "bottom-full mb-1" : "top-1 ml-1"}`}>{h.name}</span>
+        </div>
+      ))}
       {/* จุดจับของชิ้นที่เลือก อยู่บนสุดเสมอ ไม่โดนชิ้นอื่นบัง */}
       {hits.filter((h) => h.drag && sel?.t === h.sel.t && sel.id === h.sel.id).map((h) => (
         <div key="grip" className="pointer-events-none absolute" style={box(live?.p ?? h.pos, h.h * (live?.k ?? 1))}>
