@@ -19,7 +19,6 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { Choice } from "@/components/choice";
-import { Popover } from "@/components/popover";
 import type { ContextMenuItem } from "@/components/context-menu";
 import { PlatformIcon } from "@/components/platform-icon";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
@@ -65,6 +64,7 @@ import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post
 import { useMassPlanPhotos } from "./mass-plan-photos";
 import { MassPlanOverview, type OverviewUnit } from "./mass-plan-overview";
 import { RecurringPlanPanel } from "./recurring-plan-panel";
+import { PickCheck, PickLine } from "./mass-pick-line";
 import { MassDayDetail, dayTitle, type MassDayDetailProps } from "./mass-day-detail";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { MassReviewBoard, useMassPhotoUpload } from "./mass-plan-review-board";
@@ -976,6 +976,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     </div>
   );
 
+  const srcPick = !srcSel.size ? t("ไม่ให้อ่าน", "Nothing") : srcSel.size === MASS_CONTEXT_SOURCES.length ? t(`ครบทุกอย่าง (${srcSel.size})`, `Everything (${srcSel.size})`)
+    : MASS_CONTEXT_SOURCES.filter((k) => srcSel.has(k)).map((k) => srcText[k]).join(", ");
+  const slotPick = [trendSlots ? t(`เทรนด์ ${trendSlots}/สัปดาห์`, `Trends ${trendSlots}/week`) : "", newSlots ? t(`สินค้าใหม่ ${newSlots} ช่อง`, `${newSlots} new products`) : ""].filter(Boolean).join(" · ") || t("ไม่เว้น", "None");
+
   return (
     <>
       {pillarMgr && (
@@ -1106,43 +1110,6 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                 )}
               </div>
             )}
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="shrink-0 text-xs font-medium text-slate-600">{t("แนวคอนเทนต์", "Content styles")}</span>
-                {/* บรรทัดเดียวเสมอ ไม่ว่ามีกี่แนว (เจ้าของขอให้โล่ง 2027-01-03) — เลือก/เพิ่มในแผงเล็ก */}
-                <div className="min-w-0">
-                  <Popover width={288} panelClassName="w-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg" trigger={(toggle, on) => (
-                    <button type="button" onClick={toggle} aria-expanded={on} title={pillarText} className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:border-violet-300">
-                      <span className="truncate">{pillarText}</span><Icon value="i:chevron-down" className="shrink-0 text-slate-400" />
-                    </button>
-                  )}>{() => (
-                    <div>
-                      {pillars.length > 1 && (
-                        <button type="button" onClick={() => setSelPillars(new Set(pillarOn.length === pillars.length ? [] : pillars.map((p) => p.name)))} className="h-8 w-full rounded-lg px-2 text-left text-xs text-violet-700 hover:bg-violet-50">{pillarOn.length === pillars.length ? t("เอาออกทั้งหมด", "Clear all") : t("เลือกทั้งหมด", "Select all")}</button>
-                      )}
-                      <div className="max-h-64 overflow-y-auto">
-                        {pillars.map((p) => (
-                          <label key={p.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-slate-700 hover:bg-slate-50">
-                            <input type="checkbox" checked={selPillars.has(p.name)} className="h-4 w-4 accent-violet-600"
-                              onChange={() => setSelPillars((s0) => { const n = new Set(s0); if (n.has(p.name)) n.delete(p.name); else n.add(p.name); return n; })} />
-                            <span className="min-w-0 truncate">{t(p.name, p.name_en || p.name)}</span>
-                          </label>
-                        ))}
-                        {!pillars.length && <div className="px-2 py-2 text-xs text-slate-500">{t("ยังไม่มีแนวคอนเทนต์", "No styles yet")}</div>}
-                      </div>
-                      {canRemember && (
-                        <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-1.5">
-                          <input value={newPillar ?? ""} maxLength={60} onChange={(e) => setNewPillar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addPillar(); } }}
-                            aria-label={t("เพิ่มแนว", "Add style")} placeholder={t("เพิ่มแนว เช่น แกะกล่อง", "Add a style, e.g. Unboxing")} className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm focus:border-violet-400 focus:outline-none" />
-                          <button type="button" onClick={() => void addPillar()} disabled={!newPillar?.trim()} className="h-8 shrink-0 rounded-lg bg-violet-600 px-3 text-sm text-white disabled:opacity-50">{t("เพิ่ม", "Add")}</button>
-                        </div>
-                      )}
-                    </div>
-                  )}</Popover>
-                </div>
-                {canRemember && <button type="button" onClick={() => setPillarMgr(true)} title={t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")} aria-label={t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")} className={gearCls}><Icon name="settings" /></button>}
-              </div>
-            </div>
             <label className="block">
               <span className="mb-1 block text-xs text-slate-500">{t("สินค้า / แคมเปญช่วงนี้", "Products / campaign")}</span>
               <textarea value={campaign} onChange={(e) => setCampaign(e.target.value)} rows={2} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-400 focus:outline-none"
@@ -1172,30 +1139,45 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               </div>
               {products.length > 0 && <p className="mt-1 text-[11px] text-slate-400">{t("AI จะใส่รหัสสินค้าต่อโพสต์ → ลงปฏิทินแล้วระบบผูกสินค้าให้เอง (ตัวแรก = สินค้าหลัก)", "AI tags each post with product codes → products get linked when added")}</p>}
             </div>
-            <div>
-              <div className="mb-1.5 text-xs font-medium text-slate-600">{t("ข้อมูลจริงที่ AI อ่านก่อนวางแผน", "Real data the AI reads first")} <span className="font-normal text-slate-400">{t("· ใช้ทั้งสองปุ่ม · ไม่มีต้นทุน", "· both buttons · no cost data")}</span></div>
-              <div className="flex flex-wrap gap-1.5">
-                {MASS_CONTEXT_SOURCES.map((k) => {
-                  const on = srcSel.has(k);
-                  return (
-                    <button key={k} type="button" className={chipCls(on)} onClick={() => setSrcSel((s0) => { const n = new Set(s0); if (n.has(k)) n.delete(k); else n.add(k); return n; })}>
-                      <input type="checkbox" checked={on} readOnly tabIndex={-1} aria-hidden className="pointer-events-none h-3.5 w-3.5 accent-violet-600" /> {srcText[k]}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-              <Icon name="hot" /> {t("เว้นช่องว่างให้เทรนด์", "Leave trend slots")}
-              {[0, 1, 2].map((n) => (
-                <button key={n} type="button" onClick={() => setTrendSlots(n)} className={chipCls(trendSlots === n)}>{n === 0 ? t("ไม่เว้น", "None") : t(`${n} ช่อง/สัปดาห์`, `${n}/week`)}</button>
-              ))}
-              <span className="text-[11px] text-slate-400">{t("เว้นใบว่างไว้ในแผน · เทรนด์มาเมื่อไหร่ กดเลือกใส่ได้คลิกเดียว", "Empty posts in the plan · pick a trend in one click later")}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-              <Icon value="i:package" /> {t("เว้นช่องให้สินค้าใหม่", "Leave new-product slots")}
-              <NumberStepper value={newSlots} max={NEW_SLOT_MAX} onChange={setNewSlots} label={t("ช่องสินค้าใหม่", "New-product slots")} />
-              <span className="text-[11px] text-slate-400">{t("กระจายทั้งช่วง · ยังไม่มีรหัสก็วางแผนได้ กดที่ใบแล้วเลือกสินค้าใส่ทีหลัง", "Spread over the range · plan before the code exists, then pick the product later")}</span>
+            {/* ค่าที่ตั้งไม่บ่อย = บรรทัดสรุป 3 บรรทัด ไม่ว่ารายการจะยาวแค่ไหน (เจ้าของขอให้โล่ง 2027-01-03) */}
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+              <PickLine label={t("แนวคอนเทนต์", "Content styles")} text={pillarText}
+                after={canRemember && <button type="button" onClick={() => setPillarMgr(true)} title={t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")} aria-label={t("จัดการแนว (แก้ชื่อ/อังกฤษ/ลบ)", "Manage styles")} className={gearCls}><Icon name="settings" /></button>}>
+                {pillars.length > 1 && (
+                  <button type="button" onClick={() => setSelPillars(new Set(pillarOn.length === pillars.length ? [] : pillars.map((p) => p.name)))} className="h-8 w-full rounded-lg px-2 text-left text-xs text-violet-700 hover:bg-violet-50">{pillarOn.length === pillars.length ? t("เอาออกทั้งหมด", "Clear all") : t("เลือกทั้งหมด", "Select all")}</button>
+                )}
+                <div className="max-h-64 overflow-y-auto">
+                  {pillars.map((p) => <PickCheck key={p.id} on={selPillars.has(p.name)} onChange={() => setSelPillars((s0) => { const n = new Set(s0); if (n.has(p.name)) n.delete(p.name); else n.add(p.name); return n; })}>{t(p.name, p.name_en || p.name)}</PickCheck>)}
+                  {!pillars.length && <div className="px-2 py-2 text-xs text-slate-500">{t("ยังไม่มีแนวคอนเทนต์", "No styles yet")}</div>}
+                </div>
+                {canRemember && (
+                  <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-1.5">
+                    <input value={newPillar ?? ""} maxLength={60} onChange={(e) => setNewPillar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addPillar(); } }}
+                      aria-label={t("เพิ่มแนว", "Add style")} placeholder={t("เพิ่มแนว เช่น แกะกล่อง", "Add a style, e.g. Unboxing")} className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm focus:border-violet-400 focus:outline-none" />
+                    <button type="button" onClick={() => void addPillar()} disabled={!newPillar?.trim()} className="h-8 shrink-0 rounded-lg bg-violet-600 px-3 text-sm text-white disabled:opacity-50">{t("เพิ่ม", "Add")}</button>
+                  </div>
+                )}
+              </PickLine>
+              <PickLine label={t("ข้อมูลที่ AI อ่าน", "Data the AI reads")} text={srcPick}>
+                <p className="px-2 pb-1 pt-1.5 text-xs text-slate-500">{t("ก่อนวางแผน AI จะดูข้อมูลจริงของร้านตามที่ติ๊ก แผนจะได้ตรงกับของที่ขายอยู่ · ไม่ส่งต้นทุน", "Before planning, the AI checks the shop data you tick so the plan fits what you sell · costs are never sent")}</p>
+                {MASS_CONTEXT_SOURCES.map((k) => <PickCheck key={k} on={srcSel.has(k)} onChange={() => setSrcSel((s0) => { const n = new Set(s0); if (n.has(k)) n.delete(k); else n.add(k); return n; })}>{srcText[k]}</PickCheck>)}
+              </PickLine>
+              <PickLine label={t("เว้นช่องไว้", "Keep slots free")} text={slotPick}>
+                <div className="space-y-3 p-2">
+                  <div>
+                    <div className="mb-1.5 text-sm text-slate-700">{t("เทรนด์", "Trends")}</div>
+                    <Choice use="one" fill collapseAtMobile={false} value={String(trendSlots)} onChange={(v) => setTrendSlots(Number(v) as typeof trendSlots)} options={[
+                      { key: "0", label: "ไม่เว้น", label_en: "None" }, { key: "1", label: "1/สัปดาห์", label_en: "1/week" }, { key: "2", label: "2/สัปดาห์", label_en: "2/week" },
+                    ]} />
+                    <p className="mt-1 text-xs text-slate-500">{t("เทรนด์มาเมื่อไหร่ กดเลือกใส่ได้เลย", "Drop a trend in when it comes")}</p>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-sm text-slate-700">{t("สินค้าใหม่", "New products")}
+                      <NumberStepper value={newSlots} max={NEW_SLOT_MAX} onChange={setNewSlots} label={t("ช่องสินค้าใหม่", "New-product slots")} /></div>
+                    <p className="mt-1 text-xs text-slate-500">{t("ยังไม่มีรหัสก็วางแผนได้ เลือกสินค้าใส่ทีหลัง", "Plan before the code exists, pick the product later")}</p>
+                  </div>
+                </div>
+              </PickLine>
             </div>
             <button type="button" onClick={() => setMoreOpen((v) => !v)} className="flex w-full items-center gap-2 text-left text-sm font-medium text-slate-700">
               <Icon value={moreOpen ? "i:chevron-down" : "i:chevron-right"} /> {t("ตั้งค่าเพิ่ม", "More settings")}
