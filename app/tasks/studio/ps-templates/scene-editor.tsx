@@ -16,7 +16,6 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { RangeInput } from "@/components/range-input";
 import { SaveButton } from "@/components/save-button";
 import { useToast } from "@/components/toast";
-import { ToggleSwitch } from "@/components/toggle-switch";
 import { ImageDropBox, resizeAndCap, useUploadResize } from "@/components/upload-resize";
 import { createPromoProject, updatePromoProject, uploadPromoFile } from "@/lib/promo-video/client";
 import { loadPromoImage } from "@/lib/promo-video/media";
@@ -30,6 +29,8 @@ import { AlbumPieces } from "./album-pieces";
 import { BTN, IN, WordLine } from "./detail-parts";
 import { EditorShell } from "./editor-shell";
 import type { Sfx } from "./reveal-player";
+import { OpenerPanel } from "./scene-opener";
+import type { BadPiece } from "./scene-render";
 import { SceneList, ScenePieceSettings, usePieceName } from "./scene-pieces";
 import { PlayBar, SceneStage, SoundRow, newClock } from "./scene-stage";
 import { StickerPanel } from "./sticker-panel";
@@ -53,7 +54,7 @@ export type SceneAsk = { n: number; project?: PromoProject; keep?: boolean };
 export function SceneEditor({ ask, show, active, canEdit, removed, onShow, onWork }: { ask: SceneAsk; show: boolean; active: boolean; canEdit: boolean; /** งานที่เพิ่งลบ */ removed: string | null; onShow: (v: boolean) => void; onWork: (w: { title: string; dirty: boolean; id: string | null } | null) => void }) {
   const t = useT(), toast = useToast(), nameOf = usePieceName(), rz = useUploadResize("gift_card", { initial: 1600 }), h = useHistory<Draft>();
   const [d, setD] = useState<Draft>(fresh), [saved, setSaved] = useState<Draft>(d), [size, setSize] = useState<SceneSize>("3x4"), [sel, setSel] = useState<string | null>(null), [cat, setCat] = useState("list");
-  const [clock] = useState(newClock), [pop, setPop] = useState<Pop>(null), [busy, setBusy] = useState<string | null>(null), [auto, setAuto] = useState(true), [from, setFrom] = useState<"album" | "sticker">("album"), [bad, setBad] = useState<ScenePiece[]>([]), [leave, setLeave] = useState<Draft | null>(null);
+  const [clock] = useState(newClock), [pop, setPop] = useState<Pop>(null), [busy, setBusy] = useState<string | null>(null), [auto, setAuto] = useState(true), [from, setFrom] = useState<"album" | "sticker">("album"), [bad, setBad] = useState<BadPiece[]>([]), [leave, setLeave] = useState<Draft | null>(null);
   // ตัดพื้น/อัปโหลดใช้เวลา ผู้ใช้อาจแก้อย่างอื่นไปแล้ว → เขียนทับจากค่าล่าสุดเสมอ
   const cur = useRef(d); cur.current = d;
   const put = (p: Partial<Draft>) => { const n = { ...cur.current, ...p }; cur.current = n; setD(n); };
@@ -143,6 +144,8 @@ export function SceneEditor({ ask, show, active, canEdit, removed, onShow, onWor
     { key: "list", icon: "i:stack-2", label: t("ชิ้น", "Pieces"), body: <><SceneList list={list} sel={sel} canEdit={canEdit} onSel={pick} onHide={(id, hide) => pieces((l) => patchPiece(l, id, { hide }))} menuOf={menuOf} />
       {canEdit && <button type="button" className={BTN} onClick={() => undoable(t("กลับเป็นฉากตั้งต้นแล้ว", "Back to the original scene"), () => freshScene().pieces)}><Icon value="i:arrow-back-up" /> {t("กลับเป็นฉากตั้งต้น", "Reset the scene")}</button>}</> },
     ...(canEdit ? [
+      { key: "open", icon: "i:cloud", label: t("เปิดฉาก", "Opener"), body: <OpenerPanel doc={d.doc} onReplay={() => clock.set({ t: 0, playing: true })} load={async (key) => { if (!(await loadPromoImage(key, 900)).img) throw new Error("image"); }}
+        onDoc={(p, replaced) => { const { opener, clouds } = cur.current.doc; set({ doc: cleanScene({ ...cur.current.doc, ...p }) }); if (replaced) toast.undo(replaced, () => setDoc({ opener, clouds })); }} /> },
       { key: "add", icon: "i:plus", label: t("เพิ่มชิ้น", "Add"), body: <><Choice use="one" fill value={from} onChange={setFrom} options={[{ key: "album", label: "Element", label_en: "Elements" }, { key: "sticker", label: "สติกเกอร์", label_en: "Stickers" }]} />{from === "album" ? <AlbumPieces disabled={full} onAdd={place} /> : <StickerPanel swatches={[]} disabled={full} onAdd={place} />}</> },
       { key: "photo", icon: "i:photo", label: t("กระเป๋า", "Bags"), body: <section className="space-y-2">
         <div className="flex flex-wrap items-center gap-2"><h3 className={H}>{t("รูปกระเป๋า", "Bags")}</h3><span className="text-[12px] text-slate-500">{t(`${photos.length} จาก ${SCENE_PHOTOS} รูป`, `${photos.length} of ${SCENE_PHOTOS}`)}</span></div>
@@ -166,9 +169,6 @@ export function SceneEditor({ ask, show, active, canEdit, removed, onShow, onWor
     : { key: "job", title: t("ชื่องานและฉาก", "Name and scene"), body: <>
       <label className="block text-[13px] text-slate-600">{t("ชื่องาน", "Name")}<input value={d.name} disabled={!canEdit} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={t("ตั้งชื่องาน", "Name this work")} className={`${IN} mt-1`} /></label>
       {canEdit && <section className="space-y-3 text-[13px] text-slate-600"><h3 className={H}>{t("ฉาก", "Scene")}</h3>
-        <ToggleSwitch on={d.doc.clouds} onChange={(clouds) => setDoc({ clouds })} label={t("เมฆแหวกเปิดฉาก", "Clouds part at the start")} />
-        {d.doc.clouds && <ToggleSwitch on={d.doc.close} onChange={(close) => set({ doc: cleanScene({ ...cur.current.doc, close }) })} label={t("เมฆปิดตอนจบ เล่นวนไม่สะดุด", "Clouds close at the end for a smooth loop")} />}
-        <ToggleSwitch on={d.doc.petals} onChange={(petals) => setDoc({ petals })} label={t("กลีบดอกไม้ร่วง", "Falling petals")} />
         <RangeInput label={t("ความยาว", "Length")} ariaLabel={t("ความยาว", "Length")} unit={t("วิ", "s")} min={SCENE_SECONDS[0]} max={SCENE_SECONDS[1]} hardMin={SCENE_SECONDS[0]} hardMax={SCENE_SECONDS[1]} step={0.5} value={d.doc.seconds} defaultValue={7} onChange={(seconds) => set({ doc: cleanScene({ ...cur.current.doc, seconds }) })} />
       </section>}</> };
   return (

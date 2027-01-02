@@ -1,7 +1,8 @@
 /** 🏮 ตัววาดฉากหลายชิ้น (เมฆเปิดฉาก แพะทอง 2027) — จอตัวอย่าง วิดีโอ GIF และภาพนิ่งใช้ตัวเดียวกัน · กติกา lib/studio-scene.ts
  *   แต่ละชิ้นวาดพร้อมเงาเก็บไว้ครั้งเดียวต่อช่วงขนาด แล้ววางด้วยท่าของวินาทีนั้น → ลากหรือย่อขยายไม่ต้องเตรียมใหม่ทั้งฉาก */
 import { loadPromoImage } from "@/lib/promo-video/media";
-import { CURTAIN_ART, SCENE_SIZES, backOpen, cloudOpen, isSceneArt, sceneArtUrl, scenePose, type Pose, type SceneDoc, type SceneFont, type SceneInk, type ScenePiece, type ScenePos, type SceneSize } from "@/lib/studio-scene";
+import { fallKind, liveArt, openerPose, openerSpots, type OpenerSpot } from "@/lib/studio-opener";
+import { SCENE_SIZES, backOpen, cloudOpen, isSceneArt, sceneArtUrl, scenePose, type Pose, type SceneDoc, type SceneFont, type SceneInk, type ScenePiece, type ScenePos, type SceneSize } from "@/lib/studio-scene";
 import { opaqueBox } from "./preview-render";
 
 const TAU = Math.PI * 2, PAD = 30, STEP = 1.25, EDGE = 26;
@@ -24,15 +25,17 @@ const open = (key: string, w: number): Promise<HTMLImageElement | null> => {
   return p;
 };
 export type SceneArt = Map<string, { im: HTMLImageElement; box: { x: number; y: number; w: number; h: number } }>;
+export type BadPiece = Pick<ScenePiece, "kind" | "th" | "en" | "hide" | "text">;
 /** โหลดรูปและฟอนต์ที่ฉากใช้ · had = ของที่โหลดแล้ว · bad = ชื่อชิ้นที่โหลดไม่ได้ */
-export async function loadScene(doc: SceneDoc, w: number, had: SceneArt = new Map()): Promise<{ art: SceneArt; bad: ScenePiece[] }> {
-  const keys = [...new Set([...CURTAIN_ART, ...doc.pieces.filter((p) => p.kind !== "text").map((p) => p.key)])], art: SceneArt = new Map();
+export async function loadScene(doc: SceneDoc, w: number, had: SceneArt = new Map()): Promise<{ art: SceneArt; bad: BadPiece[] }> {
+  const keys = [...new Set([...curtainArt(doc).map((x) => x.key), ...doc.pieces.filter((p) => p.kind !== "text").map((p) => p.key)])], art: SceneArt = new Map();
   await Promise.all([loadFonts(doc), ...keys.map(async (k) => {
     const old = had.get(k); if (old) { art.set(k, old); return; }
     const im = await open(k, w); if (im) art.set(k, { im, box: isSceneArt(k) ? { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight } : opaqueBox(im) });
   })]);
-  return { art, bad: doc.pieces.filter((p) => p.kind !== "text" && !art.has(p.key)) };
+  return { art, bad: [...doc.pieces.filter((p) => p.kind !== "text" && !art.has(p.key)), ...curtainArt(doc).filter((x) => !art.has(x.key)).map((x) => ({ kind: "art" as const, th: x.th, en: x.en }))] };
 }
+const curtainArt = (doc: SceneDoc) => (doc.clouds ? liveArt(doc.opener) : []);
 
 const canvas = (w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); const g = c.getContext("2d"); if (!g) throw new Error("canvas"); g.imageSmoothingQuality = "high"; return [c, g]; };
 const random = (seed: number) => { let s = seed; const f = () => (s = (s * 16807) % 2147483647) / 2147483647; f(); f(); f(); return f; };
@@ -50,17 +53,11 @@ function backdrop(W: number, H: number, k: number): HTMLCanvasElement[] {
     return c;
   });
 }
-function curtain(size: SceneSize) {
-  const { w: W, h: H } = SCENE_SIZES[size], r = random(77), nx = 3, ny = size === "9x16" ? 8 : 6, out: { key: string; x: number; y: number; w: number; flip: boolean; dir: number; d: number; up: number }[] = [];
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = ((i + 0.5 + (j % 2 ? 0.28 : -0.18)) * W) / nx + (r() - 0.5) * 70, y = ((j + 0.5) * H) / ny + (r() - 0.5) * 50; out.push({ key: (i + j * 3) % 5 === 2 ? CURTAIN_ART[1] : CURTAIN_ART[0], x, y, w: 640 + r() * 170, flip: r() < 0.5, dir: x < W / 2 ? -1 : 1, d: Math.abs(y / H - 0.5) * 0.35 + r() * 0.18, up: (y / H - 0.5) * 380 }); }
-  return out.sort((a, b) => b.d - a.d);
-}
-
 type Sprite = { c: HTMLCanvasElement; /** ขนาดจริงตอนวาดเก็บ (หน่วยฉาก) */ w: number; h: number };
 export type LiveScene = { W: number; H: number; /** กรอบและท่าของชิ้นในวินาที t (ไว้กด/ลาก) */ where: (p: ScenePiece, at: ScenePos, t: number, sec: number) => (Pose & { w: number; h: number }) | null; draw: (g: CanvasRenderingContext2D, t: number, doc: SceneDoc, live?: { id: string; at: ScenePos } | null) => void };
 /** เตรียมฉากที่มาตราส่วน k (1 = กว้าง 1080) · doc ส่งใหม่ได้ทุกเฟรม */
 export function buildScene(size: SceneSize, k: number, art: SceneArt): LiveScene {
-  const { w: U, h: V } = SCENE_SIZES[size], W = Math.round(U * k), H = Math.round(V * k), back = backdrop(U, V, k), clouds = curtain(size), cache = new Map<string, Sprite>();
+  const { w: U, h: V } = SCENE_SIZES[size], W = Math.round(U * k), H = Math.round(V * k), back = backdrop(U, V, k), cache = new Map<string, Sprite>();
   // ขนาดที่เก็บไว้เป็นขั้น ๆ (ห่างกัน 1.25 เท่า) → ลากย่อขยายไม่ต้องวาดใหม่ทุกพิกเซล
   const bucket = (w: number) => STEP ** Math.ceil(Math.log(Math.max(20, w)) / Math.log(STEP) - 1e-6);
   const shade = (g: CanvasRenderingContext2D) => { g.shadowColor = "rgba(50,0,5,.5)"; g.shadowBlur = 16 * k; g.shadowOffsetY = 9 * k; };
@@ -89,6 +86,11 @@ export function buildScene(size: SceneSize, k: number, art: SceneArt): LiveScene
   const stamp = (g: CanvasRenderingContext2D, s: Sprite, w: number, flip: boolean) => { const z = w / s.w; g.scale(flip ? -z : z, z); g.drawImage(s.c, -s.w / 2 - PAD, -s.h / 2 - PAD, s.w + PAD * 2, s.h + PAD * 2); };
   const petals = Array.from({ length: 22 }, (_, i) => { const r = random(i * 97 + 13); return { x: r() * U, y: r(), s: 9 + r() * 12, n: 1 + (i % 2), a: r() * TAU, c: r() < 0.6 ? "#f6c6b8" : "#e7c27a" }; });
 
+  // จัดเรียงตัวเปิดใหม่เฉพาะตอนค่าเปลี่ยน (doc เดิม = ใช้ของเดิมทุกเฟรม)
+  let had: SceneDoc["opener"] | null = null, spots: OpenerSpot[] = [];
+  const curtain = (o: SceneDoc["opener"]) => { if (o !== had) { had = o; spots = openerSpots(o, U, V, (key) => { const a = art.get(key); return a ? a.box.w / a.box.h : null; }); } return spots; };
+  const LEAF = ["#2f7d5f", "#d3a047", "#6f9f56"];
+
   return { W, H, where, draw(g, t, doc, live) {
     const sec = doc.seconds, a = (TAU * t) / sec;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.imageSmoothingQuality = "high";
@@ -104,8 +106,16 @@ export function buildScene(size: SceneSize, k: number, art: SceneArt): LiveScene
       if (p.string) { g.strokeStyle = "#d9a654"; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -V * 1.2); g.lineTo(0, -q.h / 2 + 6); g.stroke(); }
       stamp(g, s, q.w, !!p.flip);
     }
-    if (doc.petals) for (const f of petals) { const y = ((f.y + (t / sec) * f.n) % 1) * (V + 80) - 40, x = f.x + Math.sin(a * 2 + f.a) * 34; g.setTransform(k, 0, 0, k, x * k, y * k); g.rotate(f.a + a * f.n); g.fillStyle = f.c; g.beginPath(); g.ellipse(0, 0, f.s, f.s * 0.55, 0, 0, TAU); g.fill(); }
-    if (doc.clouds) for (const c of clouds) { const u = cloudOpen(t, c.d, doc); if (u >= 1) continue; const s = picture(c.key, c.w); if (!s) continue; g.setTransform(k, 0, 0, k, (c.x + c.dir * u * (U * 0.5 + c.w * 0.75)) * k, (c.y + c.up * u + Math.sin(a * 2 + c.x) * 6) * k); stamp(g, s, c.w, c.flip); }
+    const leafy = fallKind(doc.opener) === "leaf";
+    if (doc.petals) petals.forEach((f, i) => {
+      const y = ((f.y + (t / sec) * f.n) % 1) * (V + 80) - 40, x = f.x + Math.sin(a * 2 + f.a) * 34; g.setTransform(k, 0, 0, k, x * k, y * k); g.rotate(f.a + a * f.n); g.beginPath();
+      if (leafy) { const s = f.s * 1.5; g.moveTo(-s, 0); g.quadraticCurveTo(0, -s * 0.8, s, 0); g.quadraticCurveTo(0, s * 0.8, -s, 0); g.fillStyle = LEAF[i % 3]; g.fill(); g.strokeStyle = "rgba(255,236,190,.75)"; g.lineWidth = 1.6; g.beginPath(); g.moveTo(-s, 0); g.lineTo(s, 0); g.stroke(); }
+      else { g.ellipse(0, 0, f.s, f.s * 0.55, 0, 0, TAU); g.fillStyle = f.c; g.fill(); }
+    });
+    if (doc.clouds) for (const c of curtain(doc.opener)) {
+      const u = cloudOpen(t, c.d, doc); if (u >= 1) continue; const s = picture(c.key, c.w); if (!s) continue;
+      const q = openerPose(c, doc.opener.move, u, U, V); g.setTransform(k, 0, 0, k, q.x * k, (q.y + Math.sin(a * 2 + c.ph) * 6) * k); g.rotate(q.rot); stamp(g, s, c.w, c.flip);
+    }
     g.setTransform(1, 0, 0, 1, 0, 0);
   } };
 }

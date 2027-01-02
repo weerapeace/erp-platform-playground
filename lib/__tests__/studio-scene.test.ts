@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CURTAIN_ART, SCENE_KEY, SCENE_KEYS, SCENE_MAX, SCENE_PHOTOS, SCENE_SIZES, SCENE_IDLES, addPiece, cleanScene, cloudOpen, copyPiece, freshScene, maxStart, movePiece, orderPiece, sceneArtUrl, scenePose, sceneSounds, sceneStill } from "@/lib/studio-scene";
+import { OPENER_ART, OPENER_ART_MAX, OPENER_MOVES, OPENER_SETS, cleanOpener, openerPose, openerSet, openerSpots } from "@/lib/studio-opener";
+import { SCENE_KEY, SCENE_KEYS, SCENE_MAX, SCENE_PHOTOS, SCENE_SIZES, SCENE_IDLES, addPiece, cleanScene, cloudOpen, copyPiece, freshScene, maxStart, movePiece, orderPiece, sceneArtUrl, scenePose, sceneSounds, sceneStill } from "@/lib/studio-scene";
 import { MOTION_KEYS, MOTION_TEMPLATES } from "@/lib/studio-motion";
 
 const d = freshScene();
 describe("ฉากแพะ 2027", () => {
-  it("ภาพของแบบมีไฟล์จริงครบ", () => { for (const k of [...CURTAIN_ART, ...d.pieces.filter((p) => p.kind === "art").map((p) => p.key)]) expect(existsSync(`public${sceneArtUrl(k)}`), k).toBe(true); });
+  it("ภาพของแบบมีไฟล์จริงครบ", () => { for (const k of [...Object.keys(OPENER_ART).map((x) => `m:${x}`), ...d.pieces.filter((p) => p.kind === "art").map((p) => p.key)]) expect(existsSync(`public${sceneArtUrl(k)}`), k).toBe(true); });
   it("อยู่ในทะเบียนแบบขยับ จำนวนรูปตรงกัน", () => { expect(MOTION_KEYS).toContain(SCENE_KEY); expect(MOTION_TEMPLATES.find((m) => m.key === SCENE_KEY)?.photos[1]).toBe(SCENE_PHOTOS); });
   it("ค่าตั้งต้นผ่านการตรวจโดยไม่เปลี่ยน", () => expect(cleanScene(JSON.parse(JSON.stringify(d)))).toEqual(d));
   it("วนต่อไม่สะดุด: ท่าวนทุกท่าและเมฆ ต้นคลิป = ท้ายคลิป ทุกความยาว", () => {
@@ -32,4 +33,18 @@ describe("ตรวจก่อนบันทึก", () => {
     expect(bad.pieces.map((x) => x.id)).toEqual([p.id, "z"]); expect(bad.seconds).toBe(12); const z = bad.pieces[1]; expect(z.idle).toBe("none"); expect(z.t).toBeLessThan(12); for (const s of SCENE_KEYS) { expect(z.at[s].y).toBeLessThanOrEqual(SCENE_SIZES[s].h + 300); expect(z.at[s].x).toBeLessThanOrEqual(1380); }
   });
   it("ไม่มีข้อมูล = ฉากตั้งต้น · ลบหมดได้", () => { expect(cleanScene(undefined)).toEqual(d); expect(cleanScene({ pieces: [] }).pieces).toEqual([]); });
+});
+describe("ตัวเปิดฉาก", () => {
+  const ratio: Record<string, number> = { "m:fl-trio": 1.59, "m:lf-ginkgo": 1.36, "m:tr-hedge": 2.03, "m:cloud-cream": 1.5, "m:cloud-red": 1.5 }, q = (k: string) => ratio[k] ?? 1.05;
+  it("งานเก่าที่มีแต่เมฆยังเป็นเมฆ เปิด/ปิดตามเดิม", () => { const { opener: _, ...old } = d; expect(cleanScene(old).opener).toEqual(openerSet("cloud")); expect(cleanScene({ ...old, clouds: false }).clouds).toBe(false); });
+  it("ทุกชุด ทุกวิธี: พ้นจอหมดตอนเปิดสุด ท่าเริ่ม = ท่าปิด", () => {
+    for (const s of OPENER_SETS) for (const m of OPENER_MOVES) for (const k of SCENE_KEYS) { const { w: W, h: H } = SCENE_SIZES[k], l = openerSpots({ ...s.make(), size: 150 }, W, H, q); expect(l.length).toBeGreaterThan(7);
+      for (const x of l) { const a = openerPose(x, m.key, 0, W, H), b = openerPose(x, m.key, 1, W, H); expect(a.x).toBe(x.x); expect(a.y).toBe(x.y); expect(a.rot).toBeCloseTo(x.rot, 9); expect(Math.hypot(Math.max(-b.x, 0, b.x - W), Math.max(-b.y, 0, b.y - H)) >= x.r, `${s.key} ${m.key} ${k}`).toBe(true); } }
+  });
+  it("จำนวนมาก = ชิ้นเล็กลง · รูปที่โหลดไม่ได้ข้ามไป", () => { const f = openerSet("flower"), a = openerSpots({ ...f, count: 8 }, 1080, 1440, q), b = openerSpots({ ...f, count: 40 }, 1080, 1440, q); expect(b.length).toBeGreaterThan(a.length); expect(b[0].r).toBeLessThan(a[0].r); expect(openerSpots(f, 1080, 1440, () => null)).toEqual([]); expect(new Set(openerSpots(f, 1080, 1440, (k) => (k.includes("peony") ? null : 1)).map((x) => x.key)).size).toBe(4); });
+  it("ตรวจก่อนบันทึก", () => {
+    for (const s of OPENER_SETS) expect(cleanOpener(JSON.parse(JSON.stringify(s.make())))).toEqual(s.make());
+    const x = cleanOpener({ set: "leaf", move: "??", count: 999, size: -4, art: [{ key: "https://x.com/a.png" }, { key: "m:toString" }, { key: "ok/a.png", th: "ก", off: true }, { key: "ok/a.png" }] }); expect(x).toEqual({ set: "leaf", move: "fall", count: 40, size: 70, art: [{ key: "ok/a.png", th: "ก", en: "ก" }] });
+    expect(cleanOpener({ set: "tree", art: [] }).art).toHaveLength(6); expect(cleanOpener({ art: Array.from({ length: 30 }, (_, i) => ({ key: `a/${i}.png` })) }).art).toHaveLength(OPENER_ART_MAX); expect(cleanScene({ ...d, pieces: [{ ...d.pieces[0], key: "m:toString" }] }).pieces).toEqual([]);
+  });
 });

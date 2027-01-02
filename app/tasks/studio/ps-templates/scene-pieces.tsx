@@ -12,7 +12,7 @@ import { SCENE_FONTS, SCENE_IDLES, SCENE_INKS, SCENE_INS, isSceneArt, maxStart, 
 import { BTN, IN } from "./detail-parts";
 
 const MINI = "flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30";
-export function usePieceName() { const t = useT(); return (p: ScenePiece) => (p.kind === "text" ? p.text?.trim() || `${t(p.th, p.en)} (${t("ว่าง", "empty")})` : t(p.th, p.en)); }
+export function usePieceName() { const t = useT(); return (p: Pick<ScenePiece, "kind" | "th" | "en" | "text">) => (p.kind === "text" ? p.text?.trim() || `${t(p.th, p.en)} (${t("ว่าง", "empty")})` : t(p.th, p.en)); }
 
 export function SceneList({ list, sel, canEdit, onSel, onHide, menuOf }: { list: ScenePiece[]; sel: string | null; canEdit: boolean; onSel: (id: string) => void; onHide: (id: string, v: boolean) => void; menuOf: (id: string) => ContextMenuItem[] }) {
   const t = useT(), menu = useContextMenu(), name = usePieceName(), off = list.filter((p) => p.hide).length;

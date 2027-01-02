@@ -4,6 +4,7 @@
  *   ท่าขยับวนเป็นคาบลงตัวกับความยาวคลิป + เมฆปิดตอนจบ = เล่นวนแล้วไม่สะดุด · ตัววาด: ps-templates/scene-render.ts
  */
 import type { PromoItem } from "@/lib/promo-video/types";
+import { OPENER_ART, cleanOpener, isFileKey, openerSet, type Opener } from "@/lib/studio-opener";
 
 export const SCENE_KEY = "goat_clouds";
 export type SceneSize = "3x4" | "9x16";
@@ -29,13 +30,11 @@ export const SCENE_INKS: Opt<SceneInk>[] = [{ key: "gold", label: "ทอง", l
 /** ชิ้นในฉาก · key = "m:<ชื่อ>" (ภาพที่มากับแบบ) หรือ key ในคลังไฟล์ */
 export type ScenePos = { x: number; y: number; w: number; rot: number };
 export type ScenePiece = { id: string; kind: "art" | "photo" | "text"; key: string; th: string; en: string; at: Record<SceneSize, ScenePos>; in: SceneIn; t: number; idle: SceneIdle; ph: number; flip?: boolean; hide?: boolean; /** สายโคมห้อยจากขอบบน */ string?: boolean; text?: string; font?: SceneFont; ink?: SceneInk; item?: PromoItem };
-export type SceneDoc = { seconds: number; /** เมฆเปิดฉาก */ clouds: boolean; /** เมฆปิดตอนจบ วนต่อไม่สะดุด */ close: boolean; petals: boolean; /** ท้ายรายการ = อยู่หน้าสุด */ pieces: ScenePiece[] };
+export type SceneDoc = { seconds: number; /** มีตัวเปิดฉาก (ชื่อเดิมจากรุ่นที่มีแต่เมฆ) */ clouds: boolean; /** ปิดฉากตอนจบ วนต่อไม่สะดุด */ close: boolean; /** ของร่วงในฉาก */ petals: boolean; /** หน้าตาของตัวเปิดฉาก */ opener: Opener; /** ท้ายรายการ = อยู่หน้าสุด */ pieces: ScenePiece[] };
 
 const ART: Record<string, [string, string]> = { "goat-gold": ["แพะทอง", "Golden goat"], "2027-gold": ["ปี 2027", "Year 2027"], medallion: ["เหรียญแพะ", "Goat medallion"], plum: ["กิ่งเหมย", "Plum branch"], "lantern-red": ["โคมแดง", "Red lantern"], "lantern-cream": ["โคมครีม", "Cream lantern"], "pavilion-gold": ["ศาลาทอง", "Golden pavilion"], "pavilion-teal": ["ศาลาเขียว", "Green pavilion"], "wave-hills": ["เนินคลื่น", "Wave hills"], peony: ["ดอกโบตั๋น", "Peony"], "cloud-cream": ["เมฆครีม", "Cream cloud"], "cloud-red": ["เมฆแดง", "Red cloud"] };
-export const isSceneArt = (key: string): boolean => key.startsWith("m:") && key.slice(2) in ART;
-export const sceneArtUrl = (key: string): string => `/studio/motion/goat2027/${key.slice(2)}.webp`;
-/** ภาพที่เมฆเปิดฉากใช้ (ต้องโหลดเสมอแม้ไม่มีเมฆในรายการ) */
-export const CURTAIN_ART = ["m:cloud-cream", "m:cloud-red"];
+export const isSceneArt = (key: string): boolean => key.startsWith("m:") && (Object.hasOwn(ART, key.slice(2)) || Object.hasOwn(OPENER_ART, key.slice(2)));
+export const sceneArtUrl = (key: string): string => `/studio/motion/${Object.hasOwn(ART, key.slice(2)) ? "goat2027" : "opener"}/${key.slice(2)}.webp`;
 
 // ตำแหน่งสองขนาด: 9:16 สูงกว่า 480 → ของกลางภาพเลื่อนลงตาม m · b = นับจากขอบล่าง
 type Put = { x: number; y?: number; b?: number; w: number; m?: number };
@@ -43,7 +42,7 @@ const both = ({ x, y = 0, b, w, m = 1 }: Put): Record<SceneSize, ScenePos> => ({
 const art = (id: string, name: string, put: Put, o: Partial<ScenePiece> = {}): ScenePiece => { const [th, en] = ART[name], n = id.match(/\d+$/)?.[0]; return { id, kind: "art", key: `m:${name}`, th: n ? `${th} ${n}` : th, en: n ? `${en} ${n}` : en, at: both(put), in: "none", t: 0, idle: "none", ph: 0, ...o }; };
 export const TEXT_TOP = "textTop", TEXT_LOW = "textLow";
 export function freshScene(): SceneDoc {
-  return { seconds: 7, clouds: true, close: true, petals: true, pieces: [
+  return { seconds: 7, clouds: true, close: true, petals: true, opener: openerSet("cloud"), pieces: [
     art("float1", "lantern-cream", { x: 390, y: 360, w: 72 }, { th: "โคมลอย 1", en: "Floating lantern 1", idle: "fly", ph: 0.1 }), art("float2", "lantern-red", { x: 640, y: 300, w: 80 }, { th: "โคมลอย 2", en: "Floating lantern 2", idle: "fly", ph: 0.55 }), art("float3", "lantern-cream", { x: 560, y: 520, w: 58 }, { th: "โคมลอย 3", en: "Floating lantern 3", idle: "fly", ph: 0.8 }),
     art("pavGold", "pavilion-gold", { x: 150, b: 470, w: 400 }, { in: "left", t: 1.2 }), art("pavTeal", "pavilion-teal", { x: 940, b: 440, w: 350 }, { in: "right", t: 1.3 }),
     art("medal", "medallion", { x: 150, y: 150, w: 330, m: 0.5 }, { idle: "sway" }), art("plum", "plum", { x: 915, y: 130, w: 420, m: 0.45 }, { idle: "sway", flip: true }),
@@ -124,11 +123,11 @@ const num = (v: unknown, a: number, b: number, d: number) => (typeof v === "numb
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v), str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
 const one = <K extends string>(l: Opt<K>[], v: unknown, d: K): K => l.find((x) => x.key === v)?.key ?? d;
 function cleanPos(v: unknown, size: SceneSize): ScenePos { const o = isObj(v) ? v : {}, H = SCENE_SIZES[size].h; return { x: r1(num(o.x, -300, 1380, 540)), y: r1(num(o.y, -300, H + 300, H / 2)), w: r1(num(o.w, 30, 2200, 300)), rot: r1(num(o.rot, -180, 180, 0)) }; }
-const okKey = (k: string) => isSceneArt(k) || (!!k && !/^(m:|\w+:\/\/|\/)/.test(k) && !k.includes(".."));
+const okKey = (k: string) => isSceneArt(k) || isFileKey(k);
 function cleanItem(v: unknown): PromoItem | undefined { if (!isObj(v)) return undefined; return { sku_id: str(v.sku_id, 64), code: str(v.code, 80), name: str(v.name, 200), image_key: str(v.image_key, 400) || null, color: str(v.color, 60) || null, cutout_key: str(v.cutout_key, 400) || null }; }
 export function cleanScene(v: unknown): SceneDoc {
   const base = freshScene(); if (!isObj(v) || !Array.isArray(v.pieces)) return base;
-  const head = { seconds: r1(num(v.seconds, ...SCENE_SECONDS, base.seconds)), clouds: v.clouds !== false, close: v.close !== false, petals: v.petals !== false }, late = maxStart(head), pieces: ScenePiece[] = [], ids = new Set<string>(); let photos = 0;
+  const head = { seconds: r1(num(v.seconds, ...SCENE_SECONDS, base.seconds)), clouds: v.clouds !== false, close: v.close !== false, petals: v.petals !== false, opener: cleanOpener(v.opener) }, late = maxStart(head), pieces: ScenePiece[] = [], ids = new Set<string>(); let photos = 0;
   for (const x of v.pieces) {
     if (pieces.length >= SCENE_MAX) break; if (!isObj(x)) continue;
     const kind = x.kind === "photo" || x.kind === "text" ? x.kind : "art", key = kind === "text" ? "" : str(x.key, 400), id = str(x.id, 40);

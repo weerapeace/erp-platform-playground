@@ -7,9 +7,10 @@ import { useT } from "@/components/i18n";
 import { MusicRow } from "@/app/marketing/promo-video/panels";
 import { mixAudio } from "@/lib/promo-video/sfx";
 import type { PromoMusic } from "@/lib/promo-video/types";
+import { liveArt } from "@/lib/studio-opener";
 import { SCENE_SIZES, sceneSounds, sceneStill, type SceneDoc, type ScenePiece, type ScenePos, type SceneSize } from "@/lib/studio-scene";
 import type { Sfx } from "./reveal-player";
-import { buildScene, loadScene, type LiveScene, type SceneArt } from "./scene-render";
+import { buildScene, loadScene, type BadPiece, type LiveScene, type SceneArt } from "./scene-render";
 
 /** เวลาที่กำลังเล่น ใช้ร่วมกันระหว่างจอ แถบเวลา และแถวเพลง (หน้าแก้ทั้งหน้าไม่ต้องวาดใหม่ทุกเฟรม) */
 export type Clock = { t: number; playing: boolean; set: (p: Partial<{ t: number; playing: boolean }>, quiet?: boolean) => void; on: (f: () => void) => () => void; snap: () => string };
@@ -24,7 +25,7 @@ const useClock = (c: Clock) => useSyncExternalStore(c.on, c.snap, c.snap);
 export const mixScene = (doc: SceneDoc, music: { buffer: AudioBuffer; offset: number; volume: number } | null, sfx: Sfx) => mixAudio(doc.seconds, sceneSounds(doc), music, sfx);
 
 export function SceneStage({ doc, size, sel, onSel, onMove, canEdit, active, clock, onBad }: {
-  doc: SceneDoc; size: SceneSize; sel: string | null; onSel: (id: string | null) => void; onMove: (id: string, p: ScenePos) => void; canEdit: boolean; active: boolean; clock: Clock; /** ชิ้นที่โหลดรูปไม่ได้ */ onBad: (l: ScenePiece[]) => void;
+  doc: SceneDoc; size: SceneSize; sel: string | null; onSel: (id: string | null) => void; onMove: (id: string, p: ScenePos) => void; canEdit: boolean; active: boolean; clock: Clock; /** ชิ้นที่โหลดรูปไม่ได้ */ onBad: (l: BadPiece[]) => void;
 }) {
   const t = useT(), S = SCENE_SIZES[size];
   const view = useRef<HTMLCanvasElement>(null), frame = useRef<HTMLSpanElement>(null), scene = useRef<LiveScene | null>(null), art = useRef<SceneArt>(new Map());
@@ -44,7 +45,7 @@ export function SceneStage({ doc, size, sel, onSel, onMove, canEdit, active, clo
   }, [clock]);
 
   // รูป/ฟอนต์ใหม่เท่านั้นที่ต้องเตรียมฉากใหม่ · ย้าย ย่อ เปลี่ยนท่า = วาดจากของเดิม
-  const need = doc.pieces.map((p) => (p.kind === "text" ? (p.text?.trim() ? `${p.font}:${p.text}` : "") : p.key)).join("\n");
+  const need = [...(doc.clouds ? liveArt(doc.opener) : []), ...doc.pieces].map((p) => ("kind" in p && p.kind === "text" ? (p.text?.trim() ? `${p.font}:${p.text}` : "") : p.key)).join("\n");
   useEffect(() => {
     let on = true;
     const go = async () => {
@@ -121,5 +122,5 @@ export function PlayBar({ clock, doc }: { clock: Clock; doc: SceneDoc }) {
 export function SoundRow({ clock, doc, music, sfx, onMusic, onSfx, canEdit, active }: { clock: Clock; doc: SceneDoc; music: PromoMusic | null; sfx: Sfx; onMusic: (m: PromoMusic | null) => void; onSfx: (v: Sfx) => void; canEdit: boolean; active: boolean }) {
   const t = useT(); useClock(clock);
   const mix = useCallback((m: { buffer: AudioBuffer; offset: number; volume: number } | null) => mixScene(doc, m, sfx), [doc, sfx]);
-  return <MusicRow music={music} duration={doc.seconds} canEdit={canEdit} onChange={onMusic} playing={clock.playing && active} time={clock.t} sfx={sfx} onSfx={onSfx} mix={mix} sfxHint={t("เมฆแหวก แพะขึ้น ปีเด้ง", "Clouds parting, the goat rising, the year popping in")} />;
+  return <MusicRow music={music} duration={doc.seconds} canEdit={canEdit} onChange={onMusic} playing={clock.playing && active} time={clock.t} sfx={sfx} onSfx={onSfx} mix={mix} sfxHint={t("เปิดฉาก แพะขึ้น ปีเด้ง", "The opener, the goat rising, the year popping in")} />;
 }
