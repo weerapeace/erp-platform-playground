@@ -3,12 +3,13 @@
  *   วัดจากขอบหมึกจริงของตัวอักษร สระและวรรณยุกต์ไทยจึงไม่ชนบรรทัดอื่น · รอยพู่กันใช้เลขสุ่มชุดเดิมเสมอ วาดใหม่กี่ครั้งก็เหมือนเดิม
  */
 import { r2ImageUrl } from "@/lib/r2-image";
-import { ART_ROLES, artStyle, decorPic } from "@/lib/studio-lettering-styles";
+import { ART_ROLES, artStyle, decorPic, isMetalDecor, splitDecor } from "@/lib/studio-lettering-styles";
 import { drawArt, withDecor } from "./lettering-art";
-import { GOLD, GOLD_STOPS, LETTERING_CSS, colorHex, fontFor, layoutLettering, letteringStyle, type FontRoleKey, type Ink, isGreen, keyGreen } from "@/lib/studio-lettering";
+import { loadMetal, withGlow, withMetalDecor } from "./lettering-metal";
+import { GOLD, GOLD_STOPS, LETTERING_CSS, colorHex, cssFontOf, layoutLettering, letteringStyle, type FontRoleKey, type Ink, isGreen, keyGreen } from "@/lib/studio-lettering";
 
 export type LetteringDraft = { line1: string; line2: string; style_key: string; color: string; decor: string | null };
-const cssFont = (role: FontRoleKey, text: string, size: number) => { const [f, w] = fontFor(role, text); return `${w} ${size}px "${f}"`; };
+const cssFont = cssFontOf;
 
 const pics = new Map<string, HTMLImageElement>();
 /** รูปของทีมที่ใช้เป็นรูปประกอบ (โหลดก่อนวาด) */
@@ -26,10 +27,11 @@ export async function loadLetteringFonts(d: LetteringDraft): Promise<boolean> {
   });
   try {
     await css;
-    const st = letteringStyle(d.style_key), pic = decorPic(d.decor);
+    const st = letteringStyle(d.style_key), { base } = splitDecor(d.decor), pic = decorPic(base), metal = artStyle(d.style_key)?.group === "metal" || isMetalDecor(base);
     const want: [FontRoleKey, string][] = artStyle(d.style_key) ? (ART_ROLES[d.style_key] ?? ["heavy"]).flatMap((r): [FontRoleKey, string][] => [[r, d.line1], [r, d.line2]]) : [[st.r1, d.line1], [st.r2, d.line2], [st.r1, d.line2]];
-    if (d.decor === "coin") want.push(["heavy", "฿"]);
+    if (base === "coin") want.push(["heavy", "฿"]);
     if (pic && !(await loadPic(pic))) return false;
+    if (metal && !(await loadMetal())) return false;
     const got = await Promise.all(want.filter(([, t]) => t.trim()).map(([r, t]) => document.fonts.load(cssFont(r, t, 60), t)));
     return got.every((f) => f.length > 0);
   } catch { return false; }
@@ -48,8 +50,9 @@ function measure(text: string, role: FontRoleKey, size: number): Ink {
 export function drawLettering(d: LetteringDraft, W = 1600, H = 940): HTMLCanvasElement | null {
   const raw = artStyle(d.style_key) ? drawArt(d.style_key, d.line1, d.line2, colorHex(d.color), W) : drawClassic(d, W, H), art = raw && trim(raw);
   if (!art || !d.decor) return art;
-  const pic = decorPic(d.decor);
-  return trim(withDecor(art, pic ? null : d.decor, pic ? pics.get(pic) : null));
+  const { base, glow } = splitDecor(d.decor), pic = decorPic(base), m = colorHex(d.color);
+  const done = isMetalDecor(base) ? withMetalDecor(art, base, m) : base ? withDecor(art, pic ? null : base, pic ? pics.get(pic) : null) : art;
+  return trim(glow ? withGlow(done, art) : done);
 }
 function drawClassic(d: LetteringDraft, W: number, H: number): HTMLCanvasElement | null {
   const st = letteringStyle(d.style_key), { lines, total } = layoutLettering(st, d.line1, d.line2, W, H, measure);
@@ -90,7 +93,15 @@ export function trim(c: HTMLCanvasElement): HTMLCanvasElement | null {
   x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2); x1 = Math.min(w - 1, x1 + 2); y1 = Math.min(h - 1, y1 + 2);
   const o = mk(x1 - x0 + 1, y1 - y0 + 1); ctx(o).drawImage(c, -x0, -y0); return o;
 }
-export const pngBlob = (c: HTMLCanvasElement) => new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("png"))), "image/png"));
+const rawPng = (c: HTMLCanvasElement) => new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("png"))), "image/png"));
+/** PNG ไม่เกิน 3.8 MB (ด่านรับ 4 MB) — ผิวโลหะละเอียดมากไฟล์จะหนัก ย่อทีละนิดจนผ่าน */
+export async function pngBlob(c: HTMLCanvasElement): Promise<Blob> {
+  let b = await rawPng(c);
+  for (let i = 0; i < 6 && b.size > 3_800_000; i++) {
+    const k = Math.min(0.94, Math.sqrt(3_600_000 / b.size)), o = mk(c.width * k, c.height * k), g = ctx(o); g.imageSmoothingQuality = "high"; g.drawImage(c, 0, 0, o.width, o.height); c = o; b = await rawPng(o);
+  }
+  return b;
+}
 /** รูป AI/รูปที่วางมา → ตัดพื้นเขียว + ขอบใส เก็บเป็น PNG ไม่เกิน 1800 พิกเซล · clear = พื้นใสจริงไหม */
 export async function heroPng(file: Blob): Promise<{ blob: Blob; clear: boolean }> {
   const im = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(im.width, im.height)), c = mk(im.width * k, im.height * k), g = ctx(c);
