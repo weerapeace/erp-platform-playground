@@ -44,7 +44,7 @@ const gradeSpec = (l: JobLook) => {
 };
 /** หน้าตาคำ/โทนทั้งภาพ → ค่าที่แผงทาตามได้เลย (สีคิดเสร็จแล้วใน ink) */
 const lookSpec = (l: JobLook, pieces: TplPiece[] | undefined) => {
-  return { texts: Object.fromEntries([...new Set([...Object.keys(l.texts), ...Object.keys(l.ink)])].map((id) => { const { color: _c, role: _r, ...x } = l.texts[id] ?? {}; return [id, { ...x, ...(l.ink[id] ? { color: l.ink[id] } : {}) }]; })), ...gradeSpec(l), ...(l.pieces && pieces?.length ? { pieces: { defs: pieces.map((p) => ({ id: p.id, th: p.th, slots: p.slots, layers: p.layers, anchor: p.anchor })), looks: l.pieces } } : {}) };
+  return { texts: Object.fromEntries([...new Set([...Object.keys(l.texts), ...Object.keys(l.ink)])].map((id) => { const { color: _c, role: _r, ...x } = l.texts[id] ?? {}; return [id, { ...x, ...(l.ink[id] ? { color: l.ink[id] } : {}) }]; })), ...gradeSpec(l), ...(l.pieces && pieces?.length ? { pieces: { defs: pieces.map((p) => ({ id: p.id, th: p.th, slots: p.slots, layers: p.layers, anchor: p.anchor })), looks: l.pieces } } : {}), ...(l.swatches ? { swatches: l.swatches } : {}) };
 };
 const one = async (id: string) => (await loadPsdJobs(supabaseAdmin(), { ids: [id] }))[0] ?? null;
 

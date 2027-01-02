@@ -8,6 +8,7 @@
 import { applyLutFit, bakeLut, cleanFxLut, type FxLut, type LutFit } from "@/lib/photo-lut";
 import { applyTone, cleanFont, cleanTone, colorRole, hasTone, sceneInk, type AppliedTheme, type ThemeColors, type ThemeFont, type ThemeTone } from "@/lib/studio-themes";
 
+import { cleanSwatchColors, type SwatchColors } from "@/lib/studio-tpl-swatches";
 import { cleanPieceLooks, piecesOf, type DraftPieces, type PieceLooks } from "@/lib/studio-tpl-pieces";
 
 export type TextRole = keyof ThemeColors | "original";
@@ -21,8 +22,8 @@ export type TextLook = {
 export type PartColors = Partial<ThemeColors>;
 /** โทนทั้งภาพ: lut = โทนที่เลือกจากคลังกลาง (ทาก่อน) · tone = ปรับเองเพิ่ม · photoOnly = โดนเฉพาะรูปในช่อง ไม่โดนฉากและคำ */
 export type Grade = { tone: ThemeTone | null; lut?: FxLut | null; photoOnly?: boolean };
-export type JobLook = { texts: Record<string, TextLook>; colors: PartColors; ink: Record<string, string>; /** ชิ้นตกแต่งของแบบที่ย้าย/ซ่อน/ทำสำเนา */ pieces?: PieceLooks } & Grade;
-export type DraftLook = { all: Record<string, TextLook>; by: Record<string, Record<string, TextLook>>; colors: PartColors; pieces?: DraftPieces } & Grade;
+export type JobLook = { texts: Record<string, TextLook>; colors: PartColors; ink: Record<string, string>; /** ชิ้นตกแต่งของแบบที่ย้าย/ซ่อน/ทำสำเนา */ pieces?: PieceLooks; /** เพชรสีที่ต่างจากแบบ */ swatches?: SwatchColors } & Grade;
+export type DraftLook = { all: Record<string, TextLook>; by: Record<string, Record<string, TextLook>>; colors: PartColors; pieces?: DraftPieces; /** เพชรสีที่ต่างจากแบบ ใช้ทุกขนาด */ swatches?: SwatchColors } & Grade;
 export const NO_LOOK: DraftLook = { all: {}, by: {}, colors: {}, tone: null };
 export const LOOK_RANGE = { size: [30, 300], track: [-5, 30], leading: [70, 200], opacity: [5, 100], stroke: [0, 20], shadow: [0, 12], rot: [-180, 180] } as const;
 /** จำแยกแต่ละขนาดเสมอ */
@@ -54,12 +55,12 @@ export function cleanTextLook(raw: unknown): TextLook {
 }
 const cleanColors = (raw: unknown): PartColors => { const r = (raw ?? {}) as Record<string, unknown>; return Object.fromEntries(COLOR_PARTS.flatMap(({ key }) => { const c = hex(r[key]); return c ? [[key, c]] : []; })); };
 /** ตรวจก่อนบันทึก: รับเฉพาะคำที่มีในแบบ · ไม่ได้ตั้งอะไรเลย = null (งานหน้าตาตามแบบ) */
-export function cleanJobLook(raw: unknown, textIds: readonly string[], /** ไม่ส่ง = รับทุกรหัสที่ถูกรูปแบบ */ pieceIds?: readonly string[]): JobLook | null {
+export function cleanJobLook(raw: unknown, textIds: readonly string[], /** ไม่ส่ง = รับทุกรหัสที่ถูกรูปแบบ */ pieceIds?: readonly string[], swatchIds?: readonly string[]): JobLook | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>, rt = (r.texts ?? {}) as Record<string, unknown>, ri = (r.ink ?? {}) as Record<string, unknown>, texts: JobLook["texts"] = {}, ink: JobLook["ink"] = {};
   for (const id of textIds) { const l = Object.hasOwn(rt, id) ? cleanTextLook(rt[id]) : {}, c = Object.hasOwn(ri, id) ? hex(ri[id]) : undefined; if (Object.keys(l).length) texts[id] = l; if (c) ink[id] = c; }
-  const colors = cleanColors(r.colors), grade = cleanGrade(r), pieces = cleanPieceLooks(r.pieces, pieceIds), moved = Object.keys(pieces).length > 0;
-  return Object.keys(texts).length || Object.keys(ink).length || Object.keys(colors).length || grade.tone || grade.lut || moved ? { texts, colors, ink, ...grade, ...(moved ? { pieces } : {}) } : null;
+  const colors = cleanColors(r.colors), grade = cleanGrade(r), pieces = cleanPieceLooks(r.pieces, pieceIds), moved = Object.keys(pieces).length > 0, swatches = cleanSwatchColors(r.swatches, swatchIds), gems = Object.keys(swatches).length > 0;
+  return Object.keys(texts).length || Object.keys(ink).length || Object.keys(colors).length || grade.tone || grade.lut || moved || gems ? { texts, colors, ink, ...grade, ...(moved ? { pieces } : {}), ...(gems ? { swatches } : {}) } : null;
 }
 /** อ่านจากฐานข้อมูล (ตรวจชื่อคำตอนเขียนแล้ว) */
 export const jobLookFrom = (v: unknown): JobLook | null => { const r = (v ?? {}) as { texts?: object; ink?: object }; return cleanJobLook(v, [...new Set([...Object.keys(r.texts ?? {}), ...Object.keys(r.ink ?? {})])]); };
@@ -98,7 +99,7 @@ export const pasteText = (d: DraftLook, id: string, size: string | null, l: Text
   return patchText(d, id, size, { ...blank, ...styleOnly(l) }, cur);
 };
 export const textsIn = (d: DraftLook, size: string): Record<string, TextLook> => Object.fromEntries([...new Set([...Object.keys(d.all), ...Object.keys(d.by[size] ?? {})])].map((id) => [id, lookIn(d, size, id)]));
-export const draftLookOf = (l: JobLook | null, size: string): DraftLook => (l ? { all: {}, by: { [size]: l.texts }, colors: l.colors, ...cleanGrade(l), ...(l.pieces ? { pieces: { all: Object.fromEntries(Object.entries(l.pieces).map(([k, { x: _x, y: _y, size: _s, ...v }]) => [k, v])), by: { [size]: l.pieces } } } : {}) } : NO_LOOK);
+export const draftLookOf = (l: JobLook | null, size: string): DraftLook => (l ? { all: {}, by: { [size]: l.texts }, colors: l.colors, ...cleanGrade(l), ...(l.pieces ? { pieces: { all: Object.fromEntries(Object.entries(l.pieces).map(([k, { x: _x, y: _y, size: _s, ...v }]) => [k, v])), by: { [size]: l.pieces } } } : {}), ...(l.swatches ? { swatches: l.swatches } : {}) } : NO_LOOK);
 
 // ─── สี ───
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -137,5 +138,5 @@ export function inkOf(x: { id: string; color: string; con?: boolean }, l: TextLo
 export const jobLook = (d: DraftLook, size: string, texts: { id: string; color: string; con?: boolean }[], c: Omit<InkCtx, "colors">): JobLook | null => {
   const t = textsIn(d, size), ink: Record<string, string> = {};
   for (const x of texts) { const k = inkOf(x, t[x.id], { ...c, colors: d.colors }); if (k) ink[x.id] = k; }
-  return cleanJobLook({ texts: t, colors: d.colors, tone: d.tone, lut: d.lut, photoOnly: d.photoOnly, ink, pieces: piecesOf(d.pieces, size) }, texts.map((x) => x.id));
+  return cleanJobLook({ texts: t, colors: d.colors, tone: d.tone, lut: d.lut, photoOnly: d.photoOnly, ink, pieces: piecesOf(d.pieces, size), swatches: d.swatches }, texts.map((x) => x.id));
 };

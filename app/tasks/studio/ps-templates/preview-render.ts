@@ -172,7 +172,7 @@ export type RenderLayerOnly = { z: "bg" | "people" | "text"; pad: number };
 /** ชิ้นส่วนที่วางเพิ่ม เรียงหลัง → หน้า */
 export type ElementArt = Pick<JobElement, "x" | "y" | "w" | "rot" | "ratio" | "opacity" | "flip" | "back"> & { src: string };
 /** หน้าตาคำของขนาดนี้ + สีต่อส่วน + โทนทั้งภาพ (อัลบั้มไม่ส่ง = กติกาเดิม) */
-export type RenderLook = Pick<DraftLook, "colors" | "tone" | "lut" | "photoOnly"> & { texts: Record<string, TextLook>; /** ชิ้นตกแต่งของแบบที่ย้าย/ซ่อน */ pieces?: PieceLooks };
+export type RenderLook = Pick<DraftLook, "colors" | "tone" | "lut" | "photoOnly"> & { texts: Record<string, TextLook>; /** ชิ้นตกแต่งของแบบที่ย้าย/ซ่อน */ pieces?: PieceLooks; /** เพชรสีที่เปลี่ยน */ swatches?: Record<string, string> };
 export const photoBoxKey = (slot: string) => `รูป:${slot}`;
 /** กรอบพอดีเนื้อรูปที่มองเห็น (ช่องของคนตัดพื้นใหญ่กว่าตัวคนมาก) · ย่อก่อนนับ = ละเอียดราว 1/300 ของแผ่น */
 function tightBox(c: HTMLCanvasElement, pad: number, w: number, h: number): TextBoxAt | null {
@@ -232,7 +232,7 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
   if (th) await Promise.all([loadThemeFont(th.head), loadThemeFont(th.script)]);
   await Promise.all([...new Map(texts.flatMap((x) => { const f = lkOf(x).font; return f ? [[`${f.font_id}|${f.family}|${f.weight}`, f] as const] : []; })).values()].map((f) => loadThemeFont(f).catch(() => {})));
   const bad: string[] = [];
-  const parts = layers.flatMap((l) => (l.t === "art" ? [l.src] : [l.mask?.src, l.t === "photo" ? l.lut : undefined])).filter((x): x is string => !!x);
+  const parts = layers.flatMap((l) => (l.t === "swatch" ? [] : l.t === "art" ? [l.src] : [l.mask?.src, l.t === "photo" ? l.lut : undefined])).filter((x): x is string => !!x);
   await Promise.all(parts.map(loadImg));
   const photo = new Map<string, HTMLImageElement>();
   await Promise.all([...new Set(layers.filter((l) => l.t === "photo").map((l) => (l as { slot: string }).slot))].map(async (n) => {
@@ -260,6 +260,11 @@ export async function renderPreview(out: HTMLCanvasElement, doc: PreviewDoc, v: 
     if (idx === firstPhoto) putEls(true);
     // คำที่ลบออก: ไม่วาดทั้งคำและรูปที่อยู่ในตัวอักษร (ใน Photoshop = ปิดตาเลเยอร์คำ)
     if (lkOf(l.t === "art" ? l.text : l.mask?.text).hide) continue;
+    if (l.t === "swatch") {
+      // สี่เหลี่ยมมนหมุน 45° (มุมมน 13% ของด้าน เท่ากับใน PSD) · กรอบนอก = 1.3066 เท่าของด้าน
+      const q = l.w / 1.3066; g.save(); g.globalAlpha = l.opacity; g.globalCompositeOperation = "source-over"; g.fillStyle = L?.swatches?.[l.id] ?? l.color; g.translate(l.x + l.w / 2, l.y + l.h / 2); g.rotate(Math.PI / 4); g.beginPath(); g.roundRect(-q / 2, -q / 2, q, q, q * 0.13); g.fill(); g.restore();
+      continue;
+    }
     if (l.t === "art") {
       const [c, k] = sheet();
       const fix = l.text ? inkFor(l.text, l.con) : null, own = colorOf(l.text?.id, l.main), color = fix ?? (l.con ? ink : own && own !== v.defaultColor ? own : null), tx = l.text as PvText;

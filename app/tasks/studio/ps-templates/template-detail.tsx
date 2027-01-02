@@ -21,7 +21,7 @@ import { psdDownloadHref, type JobPhoto, type PsdJob, type PsdTemplate, startSiz
 import { fontRole, type StudioTheme } from "@/lib/studio-themes";
 import { hasHead, isHeadText } from "@/lib/studio-lettering";
 import { typeKey, typeOf } from "@/lib/studio-type-art";
-import { ELEMENT_MAX, addElement, copyElement, elementType, elementUrl, inSize, moveElement, posIn, type DraftElement } from "@/lib/studio-tpl-elements";
+import { ELEMENT_MAX, addElement, patchElement, copyElement, elementType, elementUrl, inSize, moveElement, posIn, type DraftElement } from "@/lib/studio-tpl-elements";
 import type { Legibility } from "@/lib/studio-legibility";
 import { studioWrite } from "../use-studio";
 import { useFileDrop } from "@/components/file-drop";
@@ -37,6 +37,9 @@ import { EditorShell } from "./editor-shell";
 import { ElementPanel, ElementSettings } from "./element-parts";
 import { PieceList, PieceSettings } from "./piece-panel";
 import { PIECE_SIZE, copyPiece, dropPiece, movedPiece, patchPiece, pieceIn, pieceRows, piecesOf, resetPiece, type PieceLook } from "@/lib/studio-tpl-pieces";
+import { matchSlots, setSwatch, swatchGroups } from "@/lib/studio-tpl-swatches";
+import { SwatchList, SwatchSettings } from "./swatch-panel";
+import { fileColor, urlRatio } from "./photo-color";
 import type { ContextMenuItem } from "@/components/context-menu";
 import { SizeStrip } from "./send-sizes";
 import { PartColorsPick, ThemeCards, TonePick } from "./look-panel";
@@ -63,8 +66,8 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   // คลังคำลงทุกช่องของทุกขนาด (บางขนาดมีช่องที่ขนาดอื่นไม่มี)
   const allTexts = [...size.texts, ...tpl.sizes.flatMap((z) => z.texts).filter((x, i, a) => !size.texts.some((y) => y.id === x.id) && a.findIndex((y) => y.id === x.id) === i)];
   const [slot, setSlot] = useState("1");
-  const [lib, setLib] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [lib, setLib] = useState<true | { piece: string } | false>(false);
+  const [busy, setBusy] = useState<string | null>(null), [step, setStep] = useState("");
   const [cat, setCat] = useState("photo"), [sel, setSel] = useState<Sel>(null);
   const project = projects.find((p) => p.id === draft.project_id) ?? null;
   const { cur, set, hist } = useEditorDraft(draft, onDraft, (d) => { const z = tpl.sizes.find((s) => s.key === d.size_key); return z ? { ...d, words: wordsFor(z, d.words) } : d; });
@@ -84,7 +87,8 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   };
   const cutNow = async (ns: string[]) => {
     let fail = 0;
-    for (const n of ns) {
+    for (const [i, n] of ns.entries()) {
+      setStep(ns.length > 1 ? ` ${i + 1}/${ns.length}` : "");
       const p = cur.current.photos[n];
       if (!p || p.raw || !cutSlots.has(n)) continue;
       setBusy("cut");
@@ -93,7 +97,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
         if (now?.key === p.key) set({ photos: { ...cur.current.photos, [n]: { ...now, key, raw: p.key } } });
       } catch { fail++; }
     }
-    setBusy(null);
+    setBusy(null); setStep("");
     if (fail) toast.error(t(`ตัดพื้นหลังไม่สำเร็จ ${fail} รูป ใช้รูปเดิมไปก่อน กด "ตัดพื้นหลัง" ลองใหม่ได้`, `${fail} photo(s) couldn't be cut out. The original is used for now; press "Cut out" to try again`));
   };
   /** รูปจากคลัง/รหัสสินค้า: ใส่ช่อง แล้วตัดพื้นให้ถ้าเป็นช่องไดคัต */
@@ -102,21 +106,30 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     const d = await rz.resolve();
     if (!d) return;
     // รูปแรกลงช่องที่เลือก รูปถัดไปลงช่องว่างที่เหลือ
-    const order = [slot, ...size.slots.map((s) => s.n).filter((n) => n !== slot && !draft.photos[n])];
-    const add: Record<string, JobPhoto> = {}, toCut: string[] = [];
+    let order: (string | null)[] = [slot, ...size.slots.map((s) => s.n).filter((n) => n !== slot && !draft.photos[n])];
+    const add: Record<string, JobPhoto> = {}, toCut: string[] = [], before = draft.photos;
     setBusy("upload");
+    // แบบที่แต่ละช่องมีสีประจำ: โยนหลายรูป → เทียบสีรูปกับสีของช่อง แล้ววางให้ตรงช่อง (ว่างก่อน · เต็มแล้ว = ใส่ใหม่ทั้งชุด)
+    const byColor = size.slots.filter((s) => s.match), free = byColor.filter((s) => !draft.photos[s.n]), smart = files.length > 1 && byColor.length > 1;
+    if (smart) order = matchSlots(await Promise.all(files.map(fileColor)), (free.length ? free : byColor).map((s) => ({ n: s.n, color: draft.look.swatches?.[s.match as string] ?? size.swatches?.find((x) => x.id === s.match)?.color ?? "#808080" })));
+    const jobs = files.flatMap((f, i) => { const n = order[i]; return n ? [{ f, n }] : []; });
     try {
-      for (let i = 0; i < Math.min(files.length, order.length); i++) {
-        const isCut = cutSlots.has(order[i]), clear = isCut && await hasAlpha(files[i]), fd = new FormData();
-        fd.append("file", clear && files[i].size < 4e6 ? files[i] : (await resizeAndCap(files[i], d, "long")).file); fd.append("title", files[i].name); fd.append("tags", "Creative Studio");
+      let at = 0, done = 0;
+      const work = async () => { while (at < jobs.length) {
+        const { f, n } = jobs[at++];
+        const isCut = cutSlots.has(n), clear = isCut && await hasAlpha(f), fd = new FormData();
+        fd.append("file", clear && f.size < 4e6 ? f : (await resizeAndCap(f, d, "long")).file); fd.append("title", f.name); fd.append("tags", "Creative Studio");
         const res = await apiFetch("/api/assets", { method: "POST", body: fd }), j = await res.json().catch(() => ({}));
         if (!res.ok || j.error || !j.data?.r2_key) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
-        add[order[i]] = { key: j.data.r2_key as string, label: files[i].name };
-        if (isCut && !clear) toCut.push(order[i]);
-      }
-      if (files.length > order.length) toast.info(t(`แบบนี้ใช้ ${size.slots.length} รูป ที่เกินมาไม่ได้ใช้`, `This design uses ${size.slots.length} photo(s); the extra ones were not used`));
+        add[n] = { key: j.data.r2_key as string, label: f.name };
+        if (isCut && !clear) toCut.push(n);
+        setStep(jobs.length > 1 ? ` ${++done}/${jobs.length}` : "");
+      } };
+      const all = await Promise.allSettled([work(), work(), work()]), bad = all.find((x) => x.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason;
+      if (files.length > jobs.length) toast.info(t(`แบบนี้ใช้ ${size.slots.length} รูป ที่เกินมาไม่ได้ใช้`, `This design uses ${size.slots.length} photo(s); the extra ones were not used`));
     } catch (e) { toast.error((e as Error).message); }
-    finally { if (Object.keys(add).length) putPhotos(add); setBusy(null); }
+    finally { if (Object.keys(add).length) putPhotos(add); setBusy(null); setStep(""); }
+    if (smart && Object.keys(add).length) toast.undo(t("วางรูปตามสีของแต่ละช่องแล้ว ลากรูปทับกันบนภาพเพื่อสลับ", "Photos placed by colour. Drag one onto another to swap them"), () => set({ photos: before }));
     await cutNow(toCut);
   };
 
@@ -125,11 +138,11 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   const baked = useFxArt([...draft.elements.map((e) => ({ id: `e:${e.id}`, key: e.key, look: typeArt.version >= 0 && elementUrl(e.key, 100) ? e.look : undefined, pad: true })), ...Object.entries(draft.photos).map(([n, p]) => ({ id: `p:${n}`, key: p.key, look: p.look, pad: cutSlots.has(n) }))]);
   const art = useMemo(() => (plain ? Object.fromEntries(Object.entries(baked).filter(([k]) => k !== plain)) : baked), [baked, plain]);
   const urls = useMemo(() => Object.fromEntries(Object.entries(draft.photos).map(([n, p]) => [n, art[`p:${n}`]?.url ?? r2ImageUrl(p.key, 1200) ?? ""])), [draft.photos, art]);
-  const missing = size?.slots.filter((s) => !draft.photos[s.n]) ?? [];
+  const missing = size?.slots.filter((s) => !s.opt && !draft.photos[s.n]) ?? [];
   const openSize = (k: string) => { const z = tpl.sizes.find((s) => s.key === k); if (z) set({ size_key: k, words: wordsFor(z, draft.words) }); };
   const send = async () => {
     if (!sending.length) { toast.warning(t("ติ๊กขนาดที่จะส่งอย่างน้อย 1 ขนาด", "Tick at least one size to send")); return; }
-    const lack = sending.find((z) => z.slots.some((s) => !draft.photos[s.n]));
+    const lack = sending.find((z) => z.slots.some((s) => !s.opt && !draft.photos[s.n]));
     if (lack && !missing.length) { toast.warning(t(`ขนาด ${lack.label} ยังขาดรูป`, `${lack.label} still needs a photo`)); openSize(lack.key); return; }
     if (missing.length) { toast.warning(t(`ใส่รูปช่อง ${missing.map((s) => s.n).join(", ")} ก่อน`, `Add photo ${missing.map((s) => s.n).join(", ")} first`)); setSlot(missing[0].n); return; }
     setBusy("send");
@@ -164,7 +177,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     setSel(v); if (!v) return; if (v.t === "photo") setSlot(v.id);
     const e = v.t === "el" ? cur.current.elements.find((x) => x.id === v.id) : null, type = v.t === "letter" || !!(e && elementType(e));
     if (e && type) setTypeId(e.id); if (type || v.t === "text") setWordTab(type ? "type" : "words");
-    setCat(v.t === "photo" ? "photo" : v.t === "piece" || (v.t === "el" && !type) ? "element" : "word");
+    setCat(v.t === "swatch" ? "look" : v.t === "photo" ? "photo" : v.t === "piece" || (v.t === "el" && !type) ? "element" : "word");
   };
   // ─── Typography: ทุกขนาดมีหัวเรื่อง = แทนหัวเรื่อง · ไม่มี = วางเป็นชิ้นใหม่ ลากย้ายได้ ───
   const asHead = tpl.sizes.length > 0 && tpl.sizes.every((z) => hasHead(z.texts)), typeEls = draft.elements.filter((e) => elementType(e) || e.id === typeId);
@@ -222,8 +235,23 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   const dupPiece = (id: string) => { const r = copyPiece(cur.current.look.pieces, tpl.sizes.map((z) => z.key), id); if (!r) { toast.warning(t("ชิ้นนี้ทำสำเนาครบจำนวนแล้ว", "This piece has reached its copy limit")); return; } putLook((c) => ({ ...c, pieces: r.pieces })); pickSel({ t: "piece", id: r.id }); };
   const cutPiece = (id: string) => { setSel(null); undoLook(t(`ลบ "${pieceName(id)}" แล้ว`, `"${pieceName(id)}" deleted`), (c) => ({ ...c, pieces: dropPiece(c.pieces, id) })); };
   const homePiece = (id: string) => undoLook(t(`คืน "${pieceName(id)}" ไว้ที่เดิมแล้ว`, `"${pieceName(id)}" is back in place`), (c) => ({ ...c, pieces: resetPiece(c.pieces, size.key, id) }));
+  /** เปลี่ยนรูปของชิ้น: ซ่อนชิ้นเดิม แล้ววางรูปใหม่เป็นชิ้นส่วนหลังรูปสินค้า ตรงที่เดิมของทุกขนาด (ย้อนครั้งเดียวได้ทั้งสองอย่าง) */
+  const swapPiece = async (id: string, x: { key: string; label: string }) => {
+    const before = { elements: cur.current.elements, look: cur.current.look };
+    if (before.elements.length >= ELEMENT_MAX) { toast.warning(t(`วางได้สูงสุด ${ELEMENT_MAX} ชิ้น`, `Up to ${ELEMENT_MAX} elements`)); return; }
+    let ratio = 1; try { ratio = await urlRatio(r2ImageUrl(x.key, 400) ?? ""); } catch { toast.error(t("โหลดรูปนี้ไม่ได้ เลือกรูปอื่น", "This picture couldn't be loaded. Pick another")); return; }
+    const now = cur.current, r = addElement(now.elements, size.key, { ...x, ratio }); let list = patchElement(r.list, r.id, { back: true });
+    for (const z of tpl.sizes) { const at = pieceRows(z.pieces, piecesOf(now.look.pieces, z.key)).find((p) => p.id === id)?.at; if (at) list = moveElement(list, r.id, z.key, { x: at[0] + at[2] / 2, y: at[1] + at[3] / 2, w: Math.min(at[2], (at[3] * z.h * ratio) / z.w), rot: 0 }); }
+    set({ elements: list, look: { ...now.look, pieces: patchPiece(now.look.pieces, size.key, id, { hide: true }) } }); pickSel({ t: "el", id: r.id });
+    toast.undo(t(`เปลี่ยนรูป "${pieceName(id)}" แล้ว`, `"${pieceName(id)}" replaced`), () => { set(before); setSel(null); });
+  };
+  const swapPhotos = (a: string, b: string) => { const { [a]: pa, [b]: pb, ...rest } = cur.current.photos; set({ photos: { ...rest, ...(pb ? { [a]: pb } : {}), ...(pa ? { [b]: pa } : {}) } }); pickSel({ t: "photo", id: b }); };
+  // ─── เพชรสี (อินโฟกราฟิก) ───
+  const gems = useMemo(() => swatchGroups(size?.swatches ?? []), [size]), gem = sel?.t === "swatch" ? size?.swatches?.find((s) => s.id === sel.id) ?? null : null, gemGroup = gem ? gems.find((g) => g.items.some((x) => x.id === gem.id)) ?? null : null;
+  const resetGems = () => undoLook(t("คืนสีตามตำราทุกเม็ดแล้ว", "All colours reset"), (c) => ({ ...c, swatches: undefined }));
   const pieceMenu = (id: string): ContextMenuItem[] => { const l = pieceIn(cur.current.look.pieces, size.key, id), copy = id.includes("~"); return [
     { key: "hide", label: l.hide ? t("โชว์", "Show") : t("ซ่อน", "Hide"), icon: l.hide ? "i:eye" : "i:eye-off", onSelect: () => hidePiece(id, !l.hide) },
+    { key: "swap", label: t("เปลี่ยนรูป", "Replace picture"), icon: "i:photo", onSelect: () => setLib({ piece: id }) },
     { key: "front", label: t("ขึ้นหน้า", "To front"), icon: "i:chevron-up", onSelect: () => putPiece(id, { z: 1 }) }, { key: "back", label: t("ไปหลัง", "To back"), icon: "i:chevron-down", onSelect: () => putPiece(id, { z: -1 }) },
     { key: "copy", label: t("ทำสำเนา", "Duplicate"), icon: "i:copy", onSelect: () => dupPiece(id) },
     copy ? { key: "drop", label: t("ลบสำเนา", "Delete copy"), icon: "i:trash", danger: true, onSelect: () => cutPiece(id) } : { key: "reset", label: t("คืนที่เดิม", "Put back"), icon: "i:arrow-back-up", disabled: !movedPiece(cur.current.look.pieces, size.key, id), onSelect: () => homePiece(id) },
@@ -263,18 +291,23 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
   };
   const toggleCut = (n: string) => { const p = cur.current.photos[n]; if (p?.raw) set({ photos: { ...cur.current.photos, [n]: { key: p.raw, label: p.label, ...(p.look ? { look: p.look } : {}) } } }); else void cutNow([n]); };
   const dropPhoto = (n: string) => { const before = cur.current.photos, photos = { ...before }; delete photos[n]; set({ photos }); setSlot(n); toast.undo(t("เอารูปออกแล้ว", "Photo removed"), () => set({ photos: before })); };
+  const dropBox = <ImageDropBox rz={rz} busy={busy === "upload" || busy === "cut"} onFiles={(f) => void upload(f)} title={busy === "cut" ? t("กำลังตัดพื้นหลัง…", "Removing the background…") + step : busy === "upload" ? t("กำลังอัปโหลด…", "Uploading…") + step : size.slots.some((s) => s.match) ? t("โยนรูปทีเดียวหลายรูป ระบบวางตามสีให้", "Drop several photos; they are placed by colour") : t(`โยนรูปลงช่อง ${slot}`, `Drop a photo for slot ${slot}`)}
+            extra={<button type="button" className={BTN} onClick={() => setLib(true)}><Icon name="library" /> {t("จากคลังรูป", "From the library")}</button>} />;
   const photoCat = <section className="space-y-2">
           <h3 className="text-sm font-semibold text-slate-700">{t("ช่องรูปของแบบนี้", "Photo slots")}</h3>
+          {/* หลายช่อง: กล่องโยนรูปอยู่บนสุด ไม่ต้องเลื่อนหา */}
+          {size.slots.length > 4 && dropBox}
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2">
             {size.slots.map((s) => {
               const p = draft.photos[s.n];
               return (
-                <div key={s.n} className={`flex items-center gap-2 rounded-lg border p-1.5 ${slot === s.n ? "border-violet-500 ring-1 ring-violet-500" : "border-slate-200"}`}>
+                <div key={s.n} draggable={!!p && size.slots.length > 1} onDragStart={(e) => { e.dataTransfer.setData("text/slot", s.n); e.dataTransfer.effectAllowed = "move"; }} onDragOver={(e) => { if (e.dataTransfer.types.includes("text/slot")) e.preventDefault(); }} onDrop={(e) => { const from = e.dataTransfer.getData("text/slot"); if (!from) return; e.preventDefault(); if (from !== s.n && cutSlots.has(from) === cutSlots.has(s.n)) swapPhotos(from, s.n); }}
+                  className={`flex items-center gap-2 rounded-lg border p-1.5 ${slot === s.n ? "border-violet-500 ring-1 ring-violet-500" : "border-slate-200"}`}>
                   <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-pressed={slot === s.n} onClick={() => pickSel({ t: "photo", id: s.n })}>
                     {p // eslint-disable-next-line @next/next/no-img-element
                       ? <img src={r2ImageUrl(p.key, 160) ?? ""} alt="" className="h-14 w-11 shrink-0 rounded object-cover" />
                       : <span className="flex h-14 w-11 shrink-0 items-center justify-center rounded border border-dashed border-slate-300 text-slate-400">{s.n}</span>}
-                    <span className="min-w-0 text-[13px] text-slate-700">{t(s.th, s.en)}</span>
+                    <span className="min-w-0 text-[13px] text-slate-700">{t(s.th, s.en)}{s.opt && !p && <span className="block text-[12px] text-slate-500">{t("ไม่ใส่ก็ได้ ใช้รูปของแบบ", "Optional. The sample is used")}</span>}</span>
                   </button>
                   {p && cutSlots.has(s.n) && <button type="button" disabled={!!busy} className="shrink-0 text-[12px] text-slate-500 hover:text-violet-700 disabled:opacity-40" onClick={() => toggleCut(s.n)}>{p.raw ? t("ใช้รูปเดิม", "Use original") : t("ตัดพื้นหลัง", "Cut out")}</button>}
                   {p && <button type="button" aria-label={t("เอารูปออก", "Remove photo")} title={t("เอารูปออก", "Remove photo")} className="p-1 text-slate-400 hover:text-rose-600" onClick={() => dropPhoto(s.n)}><Icon name="x" /></button>}
@@ -282,8 +315,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
               );
             })}
           </div>
-          <ImageDropBox rz={rz} busy={busy === "upload" || busy === "cut"} onFiles={(f) => void upload(f)} title={busy === "cut" ? t("กำลังตัดพื้นหลัง…", "Removing the background…") : busy === "upload" ? t("กำลังอัปโหลด…", "Uploading…") : t(`โยนรูปลงช่อง ${slot}`, `Drop a photo for slot ${slot}`)}
-            extra={<button type="button" className={BTN} onClick={() => setLib(true)}><Icon name="library" /> {t("จากคลังรูป", "From the library")}</button>} />
+          {size.slots.length <= 4 && dropBox}
           <SkuPicker value={null} placeholder={t("หรือใช้รูปสินค้า: ค้นรหัส SKU", "Or use a product photo: search SKU")} onChange={(v) => {
             if (!v) return;
             if (!v.image_key) { toast.error(t(`${v.code} ยังไม่มีรูป`, `${v.code} has no photo yet`)); return; }
@@ -319,7 +351,8 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
         </section>;
   const fxOf = (id: string) => ({ hist: { undo: hist.undo, canUndo: hist.canUndo }, onCompare: (on: boolean) => setPlain(on ? id : null) });
   const patchPhoto = (n: string, p: Partial<JobPhoto>) => { const was = cur.current.photos[n]; if (was) set({ photos: { ...cur.current.photos, [n]: { ...was, ...p } } }); };
-  const right = piece ? { key: `piece:${piece.id}`, title: t(piece.th, piece.en), body: <PieceSettings key={piece.id} row={piece} sizeLabel={size.label} many={tpl.sizes.length > 1} slots={piece.slots.map((n) => { const s = size.slots.find((x) => x.n === n); return s ? t(s.th, s.en) : n; })} moved={movedPiece(draft.look.pieces, size.key, piece.id)}
+  const right = gem && gemGroup ? { key: `gem:${gemGroup.key}`, title: t(gemGroup.th, gemGroup.en), body: <SwatchSettings s={gem} group={gemGroup} colors={draft.look.swatches} onPick={(id) => pickSel({ t: "swatch", id })} onColor={(v) => putLook((c) => ({ ...c, swatches: setSwatch(c.swatches, gem, v) }))} onResetAll={resetGems} /> }
+    : piece ? { key: `piece:${piece.id}`, title: t(piece.th, piece.en), body: <PieceSettings key={piece.id} row={piece} sizeLabel={size.label} many={tpl.sizes.length > 1} slots={piece.slots.map((n) => { const s = size.slots.find((x) => x.n === n); return s ? t(s.th, s.en) : n; })} moved={movedPiece(draft.look.pieces, size.key, piece.id)}
         onPatch={(p) => (p.hide ? hidePiece(piece.id, true) : putPiece(piece.id, p))} onReset={() => homePiece(piece.id)} onCopy={() => dupPiece(piece.id)} onDrop={piece.look.copy ? () => cutPiece(piece.id) : undefined} /> }
     : el ? { key: `el:${el.id}`, title: t("ปรับชิ้นส่วน", "Element"), body: <ElementSettings key={el.id} fx={fxOf(`e:${el.id}`)} swatches={swatches} e={el} size={size.key} list={draft.elements} onList={els} onMove={(p) => els((c) => moveElement(c, el.id, size.key, p))} onCopy={() => copyEl(el.id)} onDelete={() => dropEl(el.id)} onWords={elementType(el) ? openType : undefined} /> }
     : sel?.t === "letter" && (canLetter || draft.lettering) ? { key: "letter", title: t("ตัวหนังสือแต่ง", "Lettering"), body: <LetteringSection value={draft.lettering} usable={canLetter} size={size.key} look={look} onWords={asHead ? openType : undefined} onChange={(lettering) => set({ lettering })} /> }
@@ -350,7 +383,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
     <WorkStage ws={ws} className="min-h-0 flex-1" viewportClassName="bg-slate-200/70" viewportProps={{ onPointerDown: (e) => { if (e.target === e.currentTarget || e.target === e.currentTarget.firstElementChild) setSel(null); } }}>
       <div ref={sheet} {...drop.zone("stage")} className="absolute inset-0">
       <div className="absolute inset-0 overflow-hidden shadow" style={{ background: "#fff" }}><TemplatePreview bare thumb templateId={tpl.id} size={size} photos={urls} words={draft.words} color={draft.color} theme={theme} lettering={lettering} elements={behind} look={shownLook} onTexts={setBoxes} onLook={setLook} onState={onState} /></div>
-      <StageOverlay art={art} doc={doc} size={size} W={size.w * ws.scale} H={size.h * ws.scale} elements={here} lettering={lettering?.rect ?? null} sel={sel} onSel={pickSel} canEdit={can.edit} boxes={boxes} gone={gone} onText={moveText} looks={shownLook.pieces} onPiece={movePiece} pieceMenu={pieceMenu}
+      <StageOverlay art={art} doc={doc} size={size} W={size.w * ws.scale} H={size.h * ws.scale} elements={here} lettering={lettering?.rect ?? null} sel={sel} onSel={pickSel} canEdit={can.edit} boxes={boxes} gone={gone} onText={moveText} looks={shownLook.pieces} onPiece={movePiece} pieceMenu={pieceMenu} photos={urls} onSwap={swapPhotos} canSwap={(a, b) => cutSlots.has(a) === cutSlots.has(b)}
         onElement={(id, p) => els((c) => moveElement(c, id, size.key, p))}
         onLetter={dragLetter} />
       {(drop.over === "stage" || placing) && <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-violet-600/15 outline outline-2 outline-violet-600"><span className="rounded-lg bg-white px-3 py-1.5 text-[13px] font-medium text-violet-700 shadow">{placing ? (cutDrop ? t("กำลังตัดพื้นหลังและวาง…", "Cutting out and placing…") : t("กำลังวาง…", "Placing…")) : t("ปล่อยเพื่อวางเป็นชิ้นส่วน", "Drop to place as an element")}</span></div>}
@@ -369,7 +402,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
         cats={can.edit ? [
           { key: "photo", icon: "i:photo", label: t("รูป", "Photos"), body: photoCat }, { key: "word", icon: "i:typography", label: t("คำ", "Words"), body: wordCat },
           { key: "element", icon: "i:puzzle", label: t("ชิ้นส่วน", "Elements"), body: <><PieceList rows={pcs} doc={doc} size={size} active={piece?.id ?? null} onPick={(id) => pickSel({ t: "piece", id })} onHide={hidePiece} menuOf={pieceMenu} /><ElementPanel swatches={swatches} list={draft.elements} active={el?.id ?? null} onPick={(id) => pickSel({ t: "el", id })} onAdd={addEl} onList={(elements) => set({ elements })} onDelete={dropEl} /></> },
-          { key: "look", icon: "i:palette", label: t("ธีม สี", "Theme"), body: <><ThemeCards th={th} draft={draft} set={set} /><PartColorsPick look={draft.look} onLook={(look) => set({ look })} theme={theme} size={size.key} texts={texts.map((x) => ({ id: x.id, name: t(x.label, x.label_en || x.label) }))} /><TonePick grade={draft.look} onGrade={(g) => putLook((c) => ({ ...c, lut: null, photoOnly: false, ...g }))} cover={size.cover_key} theme={theme} /><ColorPick draft={draft} set={set} theme={th.theme} base={size.color} scenes={doc?.scenes} /></> },
+          { key: "look", icon: "i:palette", label: t("ธีม สี", "Theme"), body: <><SwatchList groups={gems} colors={draft.look.swatches} active={gem?.id ?? null} onPick={(id) => pickSel({ t: "swatch", id })} onResetAll={resetGems} /><ThemeCards th={th} draft={draft} set={set} /><PartColorsPick look={draft.look} onLook={(look) => set({ look })} theme={theme} size={size.key} texts={texts.map((x) => ({ id: x.id, name: t(x.label, x.label_en || x.label) }))} /><TonePick grade={draft.look} onGrade={(g) => putLook((c) => ({ ...c, lut: null, photoOnly: false, ...g }))} cover={size.cover_key} theme={theme} /><ColorPick draft={draft} set={set} theme={th.theme} base={size.color} scenes={doc?.scenes} /></> },
         ] : [{ key: "info", icon: "i:photo", label: t("แบบ", "Design"), body: <p className="text-sm text-slate-500">{t("คุณมีสิทธิ์ดูอย่างเดียว", "You have view-only access")}</p> }]}
         right={right && can.edit ? { ...right, onClear: () => setSel(null) } : { key: "job", title: t("งานนี้", "This job"), body: jobBody }}
         stage={stage}
@@ -383,7 +416,7 @@ export function TemplateDetail({ tpl, draft, onDraft, bar, can, projects, themes
         </div>
         } />
       {lib && <AssetPicker open typeFilter="image" title={t("เลือกรูปใส่เทมเพลต", "Pick a photo for the template")} favoriteKey="studio-template" onClose={() => setLib(false)}
-        onSelect={(a) => { setLib(false); const x = a[0]; if (x?.r2_key) pick({ key: x.r2_key, label: x.title ?? x.file_name }); }} />}
+        onSelect={(a) => { setLib(false); const x = a[0]; if (!x?.r2_key) return; const v = { key: x.r2_key, label: x.title ?? x.file_name }; if (lib !== true) void swapPiece(lib.piece, v); else pick(v); }} />}
     </>
   );
 }

@@ -40,8 +40,8 @@ const LessonModal = dynamic(() => import("./template-modals").then((m) => m.Less
 const EditTemplateModal = dynamic(() => import("./template-modals").then((m) => m.EditTemplateModal), { ssr: false });
 const BTN = "inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50";
 
-type Kind = "all" | "one" | "many" | "album";
-const kindOf = (r: PsdTemplate): Kind => (r.kind === "album" ? "album" : (r.sizes[0]?.slots.length ?? 0) > 1 ? "many" : "one");
+type Kind = "all" | "one" | "many" | "album" | "info";
+const kindOf = (r: PsdTemplate): Kind => (r.kind === "album" ? "album" : r.sizes[0]?.swatches?.length ? "info" : (r.sizes[0]?.slots.length ?? 0) > 1 ? "many" : "one");
 
 export function TemplatesView() {
   const t = useT();
@@ -192,7 +192,7 @@ export function TemplatesView() {
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาเทมเพลต", "Search templates")} className="min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
             <Choice use="one" value={kind} onChange={setKind} options={[
               { key: "all", label: "ทั้งหมด", label_en: "All", count: count("all") }, { key: "one", label: "รูปเดียว", label_en: "One photo", count: count("one") },
-              { key: "many", label: "หลายรูป", label_en: "Several photos", count: count("many") }, { key: "album", label: "อัลบั้ม", label_en: "Album", count: count("album") }]} />
+              { key: "many", label: "หลายรูป", label_en: "Several photos", count: count("many") }, { key: "album", label: "อัลบั้ม", label_en: "Album", count: count("album") }, { key: "info", label: "อินโฟกราฟิก", label_en: "Infographic", count: count("info") }]} />
           </div>
           {!trash && <FestBar fest={fest} codes={api.rows.map((r) => r.code)} value={festPick} onChange={setFestPick} />}
           {list}

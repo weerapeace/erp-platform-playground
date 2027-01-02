@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "15"; }
+function isgVersion() { return "16"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -701,6 +701,26 @@ function isgPieces(doc, p) {
   try { if (front) front.remove(); } catch (e2) { }
   return warn;
 }
+/** 💎 เพชรสี "[สี <รหัส>] …" (รูปทรงสีล้วน) → เปลี่ยนสีตามที่ตั้งบนเว็บ · colors = { รหัส: "#rrggbb" } · กติกาใน lib/studio-tpl-swatches.ts */
+function isgSwatches(doc, colors) {
+  var warn = [], hit = {}, id;
+  function walk(set) {
+    for (var q = 0; q < set.layers.length; q++) {
+      var l = set.layers[q]; if (l.typename === "LayerSet") { walk(l); continue; }
+      var m = /^\[สี ([\w\-]+)\]/.exec(l.name); if (!m || !colors.hasOwnProperty(m[1])) continue;
+      try {
+        var vis = l.visible, h = colors[m[1]], c = new ActionDescriptor(), u = new ActionDescriptor(), d = new ActionDescriptor(), r = new ActionReference();
+        c.putDouble(cid("Rd  "), parseInt(h.substr(1, 2), 16)); c.putDouble(cid("Grn "), parseInt(h.substr(3, 2), 16)); c.putDouble(cid("Bl  "), parseInt(h.substr(5, 2), 16));
+        u.putObject(cid("Clr "), cid("RGBC"), c); d.putObject(cid("T   "), sid("solidColorLayer"), u);
+        doc.activeLayer = l; r = new ActionReference(); r.putEnumerated(sid("contentLayer"), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), r);
+        executeAction(cid("setd"), d, DialogModes.NO); l.visible = vis; hit[m[1]] = true;
+      } catch (e) { warn.push("เปลี่ยนสี " + l.name + " ไม่ได้"); hit[m[1]] = true; }
+    }
+  }
+  walk(doc);
+  for (id in colors) if (colors.hasOwnProperty(id) && !hit[id]) warn.push("ไฟล์นี้ไม่มีเพชรสี " + id);
+  return warn;
+}
 /** ชิ้นส่วนที่วางบนหน้าเว็บ (เรียงหลัง → หน้า) → เลเยอร์แยกชิ้นละ 1 ขยับ/ลบต่อได้
     e = { path, name, ratio, x, y, w (จุดกลางและความกว้าง เป็นสัดส่วนของแผ่น), rot, opacity, flip, back } · back = ใต้ช่องรูปล่างสุด · กติกาเดียวกับ preview-render.ts */
 function isgElements(doc, list) {
@@ -760,6 +780,7 @@ function isgTemplate(tplPath, job, files, outPath) {
     var warn = TP.applyNamed(doc, r, { words: job.words, color: job.color, theme: job.theme || null, files: files, look: look ? look.texts : null, photoTone: look ? look.photoTone || null : null }), missing = TP.fonts(r);
     if (look) warn = warn.concat(isgLook(doc, r.texts, was, look.texts));
     if (look && look.pieces) warn = warn.concat(isgPieces(doc, look.pieces)); /* ก่อนตัวหนังสือแต่ง โทน และชิ้นส่วนที่วางเพิ่ม */
+    if (look && look.swatches) warn = warn.concat(isgSwatches(doc, look.swatches));
     if (job.lettering) { var lw = isgLettering(doc, r.texts, job.lettering); if (lw) warn.push(lw); }
     if (look && look.tone) isgTone(doc, look.tone);
     if (job.elements && job.elements.length) warn = warn.concat(isgElements(doc, job.elements));

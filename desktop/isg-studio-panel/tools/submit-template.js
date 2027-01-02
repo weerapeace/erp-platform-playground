@@ -54,7 +54,7 @@ async function main() {
     var id = was ? was.psd_file_id : await Erp.uploadResumable(d.data.upload_url, s.psd, function (n, all) { process.stdout.write("\r" + name + " ขึ้น Drive " + Math.round((n / all) * 100) + "%  "); });
     var up = async function (kind, type) { return s[kind] ? (await Erp.api("POST", "/api/studio/psd-templates/files?kind=" + kind, fs.readFileSync(s[kind]), { "Content-Type": type })).data.key : null; };
     var o = { key: s.key, label: s.label, label_en: s.label_en, psd_file_id: id, cover_key: await up("cover", "image/jpeg"), preview_key: await up("preview", "application/json"), slots: s.slots, texts: s.texts, color: s.color };
-    if (s.pieces) o.pieces = s.pieces;
+    if (s.pieces) o.pieces = s.pieces; if (s.swatches) o.swatches = s.swatches;
     console.log("เสร็จ");
     return o;
   };
